@@ -65,3 +65,12 @@ run_role_k8s_stash: true
 k8s_stash:
   volumes:
     - {name: library, path: /srv/media}
+
+# XBVR in its own namespace, with the media of the servarr role as its library, see roles/servarr/xbvr.
+# http://xbvr.localhost:8083/ (user admin, password vagrant-only)
+run_role_k8s_xbvr: true
+k8s_xbvr:
+  volumes:
+    - {name: vr, path: /srv/media}
+  # test VM only; on a real host the password goes in the inventory secrets
+  ui: {username: admin, password: vagrant-only}

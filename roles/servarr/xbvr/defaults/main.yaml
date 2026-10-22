@@ -1,0 +1,56 @@
+---
+# ============================================================================================================
+# XBVR Role Defaults
+# ============================================================================================================
+# XBVR (VR video organizer) in its own namespace. Its data directory and the libraries stay in host directories:
+# root turns them into PersistentVolumes reserved for the namespace (roles/k8s/About.md). See About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose xbvr role uses
+# run_role_xbvr and xbvr for its bare-OS install on the same hosts.
+
+# Role execution control
+run_role_k8s_xbvr: false
+
+# User configuration override (will be merged with k8s_xbvr_defaults)
+k8s_xbvr: {}
+
+# Default configuration structure
+k8s_xbvr_defaults:
+  # present, or absent to delete the namespace and everything in it (the host directories stay)
+  state: present
+
+  namespace: xbvr
+
+  # ghcr.io/xbapps/xbvr image tag
+  version: 0.4.40
+
+  # User and group xbvr runs as. To share the libraries with Samba and the other apps, set gid to the media group
+  # (autobott's smbmedia: 800).
+  uid: 568
+  gid: 568
+  umask: "0002"
+
+  # XBVR's data directory (-app_dir): database, previews, ffmpeg. Mounted at the same path in the pod: the database
+  # stores absolute paths into it. Root creates it, owned by uid:gid, mode 0750.
+  data_dir: /var/lib/autobott-k8s/xbvr
+
+  # Basic auth of the web UI: set both to turn it on, the password in the inventory secrets
+  # (k8s_xbvr.ui.password). Empty: the UI is open to everyone the ingress reaches.
+  ui:
+    username: ""
+    password: ""
+
+  # Libraries, mounted at their host path: [{name, path, read_only: false, create: false}]. They must exist, unless
+  # create: true (root then creates the directory, owned by uid:gid, mode 2770).
+  volumes: []
+
+  ingress:
+    # Host xbvr answers on. *.localhost works without DNS on the vagrant VM: http://xbvr.localhost:8083/
+    host: xbvr.localhost
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 2Gi

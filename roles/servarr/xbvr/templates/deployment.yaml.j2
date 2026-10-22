@@ -1,0 +1,96 @@
+{% set config = k8s_xbvr_config %}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xbvr
+spec:
+  replicas: 1
+  # XBVR keeps an SQLite database: never two pods on it at once
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: xbvr
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: xbvr
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The uid:gid that owns the host directories; no fsGroup, it would chown the libraries
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ config.uid }}
+        runAsGroup: {{ config.gid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        # On start, xbvr downloads ffmpeg and ffprobe 4.2.1 into <data_dir>/bin when they are missing
+        - name: xbvr
+          image: ghcr.io/xbapps/xbvr:{{ config.version }}
+          # The image's command, with the umask of the files xbvr writes; the args go to xbvr
+          command:
+            - /bin/sh
+            - -c
+            - "umask {{ config.umask }} && exec /usr/bin/xbvr \"$@\""
+            - sh
+          # The websocket listens on localhost only: xbvr proxies it through the web port, at /ws/
+          args:
+            - -app_dir
+            - {{ config.data_dir }}
+            - -web_port
+            - "9999"
+            - -ws_addr
+            - "127.0.0.1:9998"
+{% if config.ui.username and config.ui.password %}
+          envFrom:
+            - secretRef:
+                name: xbvr
+{% endif %}
+          env:
+            # the root filesystem is read-only
+            - name: HOME
+              value: /tmp
+{% if k8s_config.timezone %}
+            - name: TZ
+              value: "{{ k8s_config.timezone }}"
+{% endif %}
+          ports:
+            - name: http
+              containerPort: 9999
+          readinessProbe:
+            tcpSocket:
+              port: http
+          resources: {{ config.resources | to_json }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # at its host path: the database stores absolute paths into it
+            - name: data
+              mountPath: {{ config.data_dir }}
+            - name: tmp
+              mountPath: /tmp
+{% for volume in config.volumes %}
+            # at its host path: the paths in the database keep working
+            - name: {{ volume.name }}
+              mountPath: {{ volume.path }}
+              readOnly: {{ volume.read_only | default(false) | bool | to_json }}
+{% endfor %}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+        - name: tmp
+          emptyDir: {}
+{% for volume in config.volumes %}
+        - name: {{ volume.name }}
+          persistentVolumeClaim:
+            claimName: {{ volume.name }}
+            readOnly: {{ volume.read_only | default(false) | bool | to_json }}
+{% endfor %}
