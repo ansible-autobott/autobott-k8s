@@ -1,1 +1,50 @@
-# autobott-k8s
+# AutoBott K8s
+Ansible playbooks to deploy self-hosted apps to Kubernetes, on the hosts managed by
+[AutoBott](https://github.com/ansible-autobott/autobott).
+
+## About:
+
+AutoBott sets up Debian servers, including a single-node k3s cluster. AutoBott-k8s deploys apps onto that cluster:
+every role generates Kubernetes manifests and applies them through the cluster API. Nothing is installed on the host,
+and the cluster must already be there.
+
+It runs with the same inventory as AutoBott, so one inventory describes both the hosts and the apps on their
+clusters.
+
+## AutoBott-k8s includes:
+* a check that the host runs a cluster ready for deployments
+* per app: its own namespace, with Pod Security enforced and no API tokens in its pods
+* deployments as an unprivileged user with a short-lived token that is admin in the app namespaces only:
+  never with the cluster admin key
+* dry runs with the diff of every changed resource (`--check --diff`)
+* a sample app (a static page behind the ingress) as the starting point for new roles
+
+### This is for you if:
+* you run AutoBott, with its k3s role on at least one host
+* you want your self-hosted apps in Kubernetes, configured from the same inventory as the rest of the server
+
+## Usage
+
+```bash
+make prepare
+source venv/bin/activate
+
+# same inventory as AutoBott
+make run INV=../inventory/main.yaml HOST=myhost TAG=role_k8s_sample_content
+```
+
+Try it on AutoBott's k3s vagrant VM (needs the autobott repo next to this one):
+
+```bash
+make vagrant-up            # start the VM
+make vagrant-provision     # install k3s on it with AutoBott
+make vagrant-run           # deploy the apps enabled in inventory/host_vars/
+```
+
+Then open http://sample.localhost:8083/. `make help` lists every command.
+
+## Documentation
+
+Start with [roles/k8s/About.md](roles/k8s/About.md) (deploy model, what the cluster must provide) and
+[AGENTS.md](AGENTS.md) (conventions, adding a role). For AutoBott and its k3s role check the
+[documentation](https://ansible-autobott.github.io/docs/).

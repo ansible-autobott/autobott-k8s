@@ -1,0 +1,19 @@
+---
+#============================================================================================================
+# Kubernetes apps
+#============================================================================================================
+# Every role deploys to the Kubernetes cluster that already runs on the host (e.g. the autobott k3s role):
+# Ansible connects to the host over SSH, like autobott, and talks to the cluster API from there, because the
+# API is not reachable from outside. See roles/k8s/About.md.
+#
+# No facts: the roles only talk to the Kubernetes API, and a host with no role enabled is never contacted.
+- hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    # ===============  Cluster  =============== #
+    # checks the cluster the apps deploy to; app roles import its tasks/namespace.yaml
+    - k8s
+
+    # ===============  Web  =============== #
+    - webservices/sample-content

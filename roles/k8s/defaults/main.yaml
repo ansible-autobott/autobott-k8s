@@ -1,0 +1,57 @@
+---
+# ============================================================================================================
+# K8s
+# ============================================================================================================
+# The Kubernetes cluster the app roles deploy to. This repo does not install Kubernetes: it expects a cluster
+# that already runs on the host and is set up the way the autobott k3s role does it (deployer robot account,
+# kubeops user, public copy of the server CA). See About.md.
+
+# current version
+autobott_k8s_version: v0.1.0
+
+# Role execution control. Same inventory as autobott: on by default on the hosts where autobott runs its k3s
+# role. Set it to true for a cluster that autobott does not install.
+run_role_k8s: "{{ run_role_k3s | default(false) }}"
+
+# User configuration override (will be merged with k8s_defaults)
+k8s: {}
+
+# Default configuration structure: matches what the autobott k3s role sets up
+k8s_defaults:
+  # Full-admin kubeconfig on the host, readable by root only. Used as root to create app namespaces and to mint
+  # deployer tokens, never to deploy apps.
+  admin_kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+  # kubectl on the host, used with the admin kubeconfig to mint deployer tokens
+  kubectl: /usr/local/bin/kubectl
+
+  # API server, as reached from the host
+  api_host: https://127.0.0.1:6443
+
+  # Public copy of the API server CA certificate: lets the deploy user check the API server
+  ca_cert: /etc/rancher/k3s/server-ca.crt
+
+  # Unprivileged Linux user that deploys the apps (no password, no SSH keys, no sudo)
+  deploy_user: kubeops
+
+  # Robot account the deploy user acts as: admin only inside the app namespaces that tasks/namespace.yaml binds
+  # it to. Its tokens are minted per app role and kept in memory only.
+  deployer:
+    namespace: autobott-system
+    service_account: autobott-deployer
+    token_duration: 1h
+
+  # Ingress controller: the IngressClass of the app Ingresses, and the controller pods that the app
+  # NetworkPolicies let in
+  ingress:
+    class: traefik
+    namespace: kube-system
+    pod_labels:
+      app.kubernetes.io/name: traefik
+
+# Inputs of tasks/namespace.yaml, set per app in the vars of the import:
+# Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let
+# the deployer robot become root on the node.
+k8s_namespace_pod_security: baseline
+# present, or absent to delete the app namespace and everything in it
+k8s_namespace_state: present

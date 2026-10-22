@@ -1,0 +1,9 @@
+---
+all:
+  # Overlay on autobott's sample inventory for its vagrant VMs. Same inventory as autobott: the hosts, their
+  # connection settings and their sops secrets come from the autobott repo (its inventory/vagrant.yaml and the
+  # inventory vagrant generates in its vagrant/.vagrant/). This file only adds the hosts' autobott-k8s settings, in
+  # host_vars/<host>/ next to it. 'make vagrant-run' passes all three inventories; this one last, so it wins.
+  hosts:
+    # debian-13 with the autobott k3s role (make vagrant-up)
+    ansible-autobott2-linux-debian-13-k3s:

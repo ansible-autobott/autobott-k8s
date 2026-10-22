@@ -1,0 +1,62 @@
+---
+# ============================================================================================================
+# K8s Role
+# ============================================================================================================
+# Checks that the host runs the Kubernetes cluster the app roles deploy to, and fails early with a clear message
+# when a piece that the cluster's installer (the autobott k3s role) sets up is missing. Installs nothing: the app
+# roles import tasks/namespace.yaml to deploy. See About.md.
+
+- name: Check the Kubernetes cluster
+  tags:
+    - role_k8s
+  when: run_role_k8s | bool
+  block:
+    - name: Set merged k8s configuration
+      ansible.builtin.set_fact:
+        k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
+
+    - name: Find the admin kubeconfig and the public server CA
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ k8s_config.admin_kubeconfig }}"
+        - "{{ k8s_config.ca_cert }}"
+      register: k8s_cluster_files
+
+    - name: Fail if there is no Kubernetes cluster on this host
+      ansible.builtin.assert:
+        that:
+          - k8s_cluster_files.results | rejectattr('stat.exists') | length == 0
+        fail_msg: >-
+          {{ k8s_cluster_files.results | rejectattr('stat.exists') | map(attribute='item') | join(' and ') }}
+          not found: autobott-k8s deploys to a cluster that already runs on the host. Install it first (autobott:
+          run_role_k3s: true), or point the k8s settings at it.
+        quiet: true
+
+    - name: Find the deploy user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ k8s_config.deploy_user }}"
+        fail_key: false
+
+    - name: Find the deployer robot account
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+        api_version: v1
+        kind: ServiceAccount
+        namespace: "{{ k8s_config.deployer.namespace }}"
+        name: "{{ k8s_config.deployer.service_account }}"
+      register: k8s_deployer_account
+
+    # The token task of namespace.yaml is no_log: without this check, a missing robot account fails there with
+    # the error hidden.
+    - name: Fail if the cluster is not set up for deploying apps
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.getent_passwd[k8s_config.deploy_user] is not none
+          - k8s_deployer_account.resources | length > 0
+        fail_msg: >-
+          The cluster needs the deploy user '{{ k8s_config.deploy_user }}' and the robot account
+          {{ k8s_config.deployer.namespace }}/{{ k8s_config.deployer.service_account }}: the autobott k3s role
+          creates both, run it first.
+        quiet: true

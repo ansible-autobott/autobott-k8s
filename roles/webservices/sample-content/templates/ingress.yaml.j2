@@ -1,0 +1,28 @@
+{% set ingress_host = k8s_sample_content_config.ingress.host %}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sample-content
+{% if not ingress_host %}
+  annotations:
+    # no host: lowest priority, any other Ingress that matches the request wins
+    traefik.ingress.kubernetes.io/router.priority: "1"
+{% endif %}
+spec:
+  ingressClassName: {{ k8s_config.ingress.class }}
+  rules:
+{% if ingress_host %}
+    - host: {{ ingress_host }}
+      http:
+{% else %}
+    - http:
+{% endif %}
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sample-content
+                port:
+                  name: http

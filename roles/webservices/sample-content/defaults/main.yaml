@@ -1,0 +1,34 @@
+---
+# ============================================================================================================
+# Sample content Role Defaults
+# ============================================================================================================
+# Sample page that shows the stack working, and the starting point for new app roles: nginx serving a static page
+# from a ConfigMap, behind a ClusterIP Service and an Ingress, in its own namespace. Same app as the sample content
+# of the autobott k3s role, deployed through the API instead of the k3s manifests dir.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use
+# run_role_<name> and <name> for their bare-OS installs on the same hosts.
+
+# Role execution control
+run_role_k8s_sample_content: false
+
+# User configuration override (will be merged with k8s_sample_content_defaults)
+k8s_sample_content: {}
+
+# Default configuration structure
+k8s_sample_content_defaults:
+  # present, or absent to delete the namespace and everything in it
+  state: present
+
+  # Namespace of the app. Not autobott-sample: that one belongs to the k3s role's sample content.
+  namespace: sample-content
+
+  # nginx-unprivileged image tag
+  nginx_version: 1.30.5-alpine
+
+  ingress:
+    # Host the page answers on. Browsers and curl resolve *.localhost to the local machine, so on the vagrant VM
+    # it works without DNS: http://sample.localhost:8083/ (vagrant forwards 8083 to the VM's port 80).
+    # Empty: no host and the lowest priority, so the page answers every request that no other Ingress matches,
+    # like the k3s role's sample content (turn that one off then: k3s.sample_content: false).
+    host: sample.localhost

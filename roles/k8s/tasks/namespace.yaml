@@ -1,0 +1,164 @@
+---
+# ============================================================================================================
+# K8s app namespace (shared task file for app roles)
+# ============================================================================================================
+# Root side of deploying an app, with the admin kubeconfig: creates the app's namespace, lets the deployer robot
+# work inside it, and mints a short-lived token for the robot. The app role then deploys as the unprivileged
+# deploy user with that token. With k8s_namespace_state: absent it deletes the namespace instead (the robot cannot
+# delete namespaces). See About.md ("App deployment").
+#
+# Inputs:
+#   k8s_namespace               the app's namespace (required)
+#   k8s_namespace_pod_security  Pod Security level enforced on it: baseline (default) or restricted
+#   k8s_namespace_state         present (default), or absent to delete the namespace and everything in it
+# Output:
+#   k8s_config                  the merged cluster settings (k8s_defaults + k8s)
+#   k8s_deployer_token          the token is k8s_deployer_token.stdout, kept in memory only (present only)
+#
+# Usage, in the app role's block. It runs as root: keep it out of the deploy user's block.
+#
+#   - name: Bootstrap the app namespace and mint a deployer token
+#     ansible.builtin.import_role:
+#       name: k8s
+#       tasks_from: namespace.yaml
+#     vars:
+#       k8s_namespace: whoami
+#
+#   - name: Deploy as the deploy user
+#     become: true
+#     become_user: "{{ k8s_config.deploy_user }}"
+#     module_defaults:
+#       group/kubernetes.core.k8s:          # add the same under group/kubernetes.core.helm for charts
+#         host: "{{ k8s_config.api_host }}"
+#         ca_cert: "{{ k8s_config.ca_cert }}"
+#         api_key: "{{ k8s_deployer_token.stdout }}"
+#     block:
+#       - name: App resources
+#         kubernetes.core.k8s:
+#           namespace: whoami
+#           definition: "{{ item }}"
+#           apply: true
+#           server_side_apply:
+#             field_manager: autobott-k8s
+#             force_conflicts: true
+#           wait: true
+#         loop: >-
+#           {{ query('ansible.builtin.template', *k8s_whoami_manifests)
+#              | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+#         loop_control:
+#           label: "{{ item.kind }}/{{ item.metadata.name }}"
+#         vars:
+#           k8s_whoami_manifests:     # one template per resource kind, in apply order
+#             - deployment.yaml.j2
+#             - service.yaml.j2
+#             - ingress.yaml.j2
+#             - netpol.yaml.j2
+
+# Also set by the k8s role itself, but app roles can run alone (-t role_k8s_<app>)
+- name: Set merged k8s configuration
+  ansible.builtin.set_fact:
+    k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
+
+- name: Fail if this host has no Kubernetes cluster to deploy to
+  ansible.builtin.assert:
+    that:
+      - run_role_k8s | bool
+    fail_msg: >-
+      Deploying to the namespace '{{ k8s_namespace | default('') }}' needs a Kubernetes cluster on this host:
+      set run_role_k8s: true (it defaults to run_role_k3s).
+    quiet: true
+
+# The robot is namespace admin: in a system namespace that is the same as cluster admin
+- name: Fail if the namespace is missing or reserved
+  ansible.builtin.assert:
+    that:
+      - k8s_namespace | default('') | length > 0
+      - k8s_namespace is not match('kube-')
+      - k8s_namespace not in ['default', 'autobott-system', 'autobott-users', k8s_config.deployer.namespace]
+    fail_msg: >-
+      k8s_namespace must name the app's own namespace, not one of default, kube-*, autobott-system,
+      autobott-users or {{ k8s_config.deployer.namespace }} (got '{{ k8s_namespace | default('') }}').
+    quiet: true
+
+# privileged would let the robot start pods that mount the host's / or join its network: root on the node
+- name: Fail if the Pod Security level is not baseline or restricted
+  ansible.builtin.assert:
+    that:
+      - k8s_namespace_pod_security in ['baseline', 'restricted']
+    fail_msg: "k8s_namespace_pod_security must be baseline or restricted, got '{{ k8s_namespace_pod_security }}'."
+    quiet: true
+
+- name: Fail if the namespace state is not present or absent
+  ansible.builtin.assert:
+    that:
+      - k8s_namespace_state in ['present', 'absent']
+    fail_msg: "k8s_namespace_state must be present or absent, got '{{ k8s_namespace_state }}'."
+    quiet: true
+
+- name: Bootstrap the namespace {{ k8s_namespace }}
+  when: k8s_namespace_state == 'present'
+  module_defaults:
+    group/kubernetes.core.k8s:
+      kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+  block:
+    - name: Create the namespace and let the deployer robot work in it
+      kubernetes.core.k8s:
+        definition:
+          - apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: "{{ k8s_namespace }}"
+              labels:
+                app.kubernetes.io/managed-by: autobott-k8s
+                pod-security.kubernetes.io/enforce: "{{ k8s_namespace_pod_security }}"
+          - apiVersion: rbac.authorization.k8s.io/v1
+            kind: RoleBinding
+            metadata:
+              name: "{{ k8s_config.deployer.service_account }}"
+              namespace: "{{ k8s_namespace }}"
+            roleRef:
+              apiGroup: rbac.authorization.k8s.io
+              kind: ClusterRole
+              name: admin
+            subjects:
+              - kind: ServiceAccount
+                name: "{{ k8s_config.deployer.service_account }}"
+                namespace: "{{ k8s_config.deployer.namespace }}"
+
+    # Pods that don't talk to Kubernetes don't need an API token. Server-side apply: Kubernetes creates the default
+    # ServiceAccount right after the namespace, and apply merges into it whichever comes first.
+    - name: Do not give the namespace's pods an API token by default
+      kubernetes.core.k8s:
+        apply: true
+        server_side_apply:
+          field_manager: autobott-k8s
+          force_conflicts: true
+        definition:
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: default
+            namespace: "{{ k8s_namespace }}"
+          automountServiceAccountToken: false
+
+    # Each app role mints its own token, so a long playbook run never hits an expired one. Also in check mode: the
+    # app role's dry run needs the token, and minting one changes nothing in the cluster.
+    - name: Mint a short-lived deployer token
+      ansible.builtin.command: >-
+        {{ k8s_config.kubectl }} --kubeconfig {{ k8s_config.admin_kubeconfig }}
+        create token {{ k8s_config.deployer.service_account }}
+        -n {{ k8s_config.deployer.namespace }} --duration={{ k8s_config.deployer.token_duration }}
+      register: k8s_deployer_token
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+- name: Delete the app with its namespace {{ k8s_namespace }}
+  when: k8s_namespace_state == 'absent'
+  kubernetes.core.k8s:
+    kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+    api_version: v1
+    kind: Namespace
+    name: "{{ k8s_namespace }}"
+    state: absent
+    wait: true

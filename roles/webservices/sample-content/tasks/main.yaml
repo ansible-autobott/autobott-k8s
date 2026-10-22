@@ -1,0 +1,65 @@
+---
+# ============================================================================================================
+# Sample content Role
+# ============================================================================================================
+# nginx serving a static page from a ConfigMap, behind a ClusterIP Service and an Ingress. Root bootstraps the
+# namespace and mints a deployer token (k8s role, tasks/namespace.yaml); the manifests are then applied as the
+# unprivileged deploy user with that token. See roles/k8s/About.md ("App deployment").
+
+- name: Main sample content deployment
+  tags:
+    - role_k8s_sample_content
+  when: run_role_k8s_sample_content | bool
+  block:
+    - name: Set merged sample content configuration
+      ansible.builtin.set_fact:
+        k8s_sample_content_config: "{{ k8s_sample_content_defaults | combine(k8s_sample_content, recursive=true) }}"
+
+    - name: Bootstrap the app namespace and mint a deployer token
+      ansible.builtin.import_role:
+        name: k8s
+        tasks_from: namespace.yaml
+      vars:
+        k8s_namespace: "{{ k8s_sample_content_config.namespace }}"
+        k8s_namespace_pod_security: restricted
+        k8s_namespace_state: "{{ k8s_sample_content_config.state }}"
+
+    - name: Deploy as the deploy user
+      when: k8s_sample_content_config.state == 'present'
+      become: true
+      become_user: "{{ k8s_config.deploy_user }}"
+      module_defaults:
+        group/kubernetes.core.k8s:
+          host: "{{ k8s_config.api_host }}"
+          ca_cert: "{{ k8s_config.ca_cert }}"
+          api_key: "{{ k8s_deployer_token.stdout }}"
+      block:
+        # One template per resource kind, applied in the order of k8s_sample_content_manifests: the ConfigMap before
+        # the Deployment that mounts it (wait: true waits for its pod). A file can hold several resources of its
+        # kind. The manifests don't set the namespace: the task does.
+        # One resource per loop item, so the output shows which resources changed and --diff shows their diffs.
+        # Rendered with the template lookup: the module's own template option triggers an ansible-core 2.23
+        # deprecation warning in kubernetes.core (6.6.0 too).
+        # Server-side apply as autobott-k8s: fields removed from a template are removed from the cluster too,
+        # and changes made by hand (e.g. kubectl edit) are taken back.
+        - name: Apply the sample content manifests
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_sample_content_config.namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: true
+          loop: >-
+            {{ query('ansible.builtin.template', *k8s_sample_content_manifests)
+               | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          vars:
+            k8s_sample_content_manifests:
+              - configmap.yaml.j2
+              - deployment.yaml.j2
+              - service.yaml.j2
+              - ingress.yaml.j2
+              - netpol.yaml.j2

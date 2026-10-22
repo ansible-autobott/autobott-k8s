@@ -1,0 +1,20 @@
+.directory
+log
+logs/*.log
+*.retry
+
+venv
+
+# ansible-lint / ansible-galaxy cache
+.ansible
+
+#IDES
+.idea/
+*.iml
+
+# local convenience config for `make run-local` (copy from run-local.env.example)
+run-local.env
+
+# AI shenanigans
+.tokensave
+docs

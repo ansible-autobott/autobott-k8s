@@ -1,0 +1,14 @@
+---
+#============================================================================================================
+# autobott-k8s
+#============================================================================================================
+# Apps deployed by autobott-k8s on the k3s cluster that autobott installs on this VM (its host_vars/k3s.yaml).
+# Every variable starts with k8s_, so it never switches on an autobott role for this host.
+# The k8s role is on because autobott's run_role_k3s is, and its defaults fit autobott's k3s as is.
+
+#============================================================================================================
+# Sample content
+#============================================================================================================
+# nginx serving a static page behind an Ingress, see roles/webservices/sample-content.
+# From your machine: http://sample.localhost:8083/ (vagrant forwards 8083 to the VM's port 80)
+run_role_k8s_sample_content: true
