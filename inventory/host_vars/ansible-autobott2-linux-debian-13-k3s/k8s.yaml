@@ -12,3 +12,20 @@
 # nginx serving a static page behind an Ingress, see roles/webservices/sample-content.
 # From your machine: http://sample.localhost:8083/ (vagrant forwards 8083 to the VM's port 80)
 run_role_k8s_sample_content: true
+
+#============================================================================================================
+# Servarr
+#============================================================================================================
+# The *arr apps in the servarr namespace, see roles/servarr/servarr. http://<app>.localhost:8083/
+# The VM has no media disks: root creates /srv/media and /srv/downloads, which the other servarr roles reuse.
+run_role_k8s_servarr: true
+k8s_servarr:
+  volumes:
+    - {name: media, path: /srv/media, create: true}
+    - {name: downloads, path: /srv/downloads, create: true}
+  apps:
+    sonarr: {state: present, volumes: [media, downloads]}
+    radarr: {state: present, volumes: [media, downloads]}
+    lidarr: {state: present, volumes: [media, downloads]}
+    whisparr: {state: present, volumes: [media, downloads]}
+    prowlarr: {state: present}

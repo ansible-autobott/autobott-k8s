@@ -1,0 +1,129 @@
+---
+# ============================================================================================================
+# Servarr Role Defaults
+# ============================================================================================================
+# The *arr apps (sonarr, radarr, lidarr, whisparr, prowlarr) together in one namespace, each switched on with its
+# own state. Their config stays in host directories, and they share the media and download directories with the
+# other servarr roles and Samba through Unix permissions: root turns these directories into PersistentVolumes
+# reserved for the namespace (roles/k8s/About.md). See About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose servarr roles use
+# run_role_<app> and <app> for their bare-OS installs on the same hosts.
+
+# Role execution control
+run_role_k8s_servarr: false
+
+# User configuration override (will be merged with k8s_servarr_defaults)
+k8s_servarr: {}
+
+# Default configuration structure
+k8s_servarr_defaults:
+  # present, or absent to delete the namespace with every app in it (the host directories stay)
+  state: present
+
+  namespace: servarr
+
+  # Each app keeps its config in <data_dir>/<app>, unless it sets config_dir. Root creates that directory, owned by
+  # the app's uid:gid, mode 0750.
+  data_dir: /var/lib/autobott-k8s/servarr
+
+  # User and group the apps run as, and the umask of the files they write. To share files with Samba and the other
+  # apps, set gid to the media group (autobott's smbmedia: 800). Each app can override them.
+  uid: 568
+  gid: 568
+  umask: "0002"
+
+  # Host directories shared by the apps that list them (media libraries, downloads), mounted at their host path:
+  #   - name: media             claim name (a DNS label), listed in the volumes of the apps
+  #     path: /srv/media        absolute host directory
+  #     read_only: false        mount it read-only
+  #     create: false           true: root creates it, owned by uid:gid with mode 2770 (setgid). Otherwise it must
+  #                             exist, and autobott-k8s never changes it.
+  volumes: []
+
+  apps:
+    sonarr:
+      # present or absent: absent deletes the app, its config directory stays on the host
+      state: absent
+      # ghcr.io/home-operations/sonarr: the last v4 build. v5 is a pre-release whose database upgrade is one way.
+      version: 4.0.20.3012
+      port: 8989
+      # Host the app answers on. *.localhost works without DNS on the vagrant VM: http://sonarr.localhost:8083/
+      host: sonarr.localhost
+      # Forms (login page), Basic, External (an auth proxy in front of it) or None
+      auth_method: Forms
+      # Empty: <data_dir>/sonarr
+      config_dir: ""
+      # Names of the shared volumes the app mounts
+      volumes: []
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          memory: 1Gi
+
+    # Same settings as sonarr
+    radarr:
+      state: absent
+      # ghcr.io/home-operations/radarr: upstream's stable release
+      version: 6.4.4.10685
+      port: 7878
+      host: radarr.localhost
+      auth_method: Forms
+      config_dir: ""
+      volumes: []
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          memory: 1Gi
+
+    lidarr:
+      state: absent
+      # ghcr.io/home-operations/lidarr: develop channel, the image has no stable builds
+      version: 3.1.6.5078
+      port: 8686
+      host: lidarr.localhost
+      auth_method: Forms
+      config_dir: ""
+      volumes: []
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          memory: 1Gi
+
+    whisparr:
+      state: absent
+      # ghcr.io/home-operations/whisparr: nightly channel, as in autobott
+      version: 2.0.0.2151
+      port: 6969
+      host: whisparr.localhost
+      auth_method: Forms
+      config_dir: ""
+      volumes: []
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          memory: 1Gi
+
+    prowlarr:
+      state: absent
+      # ghcr.io/home-operations/prowlarr: upstream's stable release
+      version: 2.6.5.5623
+      port: 9696
+      host: prowlarr.localhost
+      auth_method: Forms
+      config_dir: ""
+      volumes: []
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          memory: 1Gi

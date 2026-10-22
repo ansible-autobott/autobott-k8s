@@ -1,0 +1,151 @@
+---
+# ============================================================================================================
+# Servarr Role
+# ============================================================================================================
+# sonarr, radarr, lidarr, whisparr and prowlarr in the servarr namespace. Root bootstraps the namespace, mints a
+# deployer token and reserves the host directories as PersistentVolumes (k8s role, tasks/namespace.yaml); the
+# manifests are then applied as the unprivileged deploy user with that token. See About.md.
+
+- name: Main servarr deployment
+  tags:
+    - role_k8s_servarr
+  when: run_role_k8s_servarr | bool
+  block:
+    - name: Set merged servarr configuration
+      ansible.builtin.set_fact:
+        k8s_servarr_config: "{{ k8s_servarr_defaults | combine(k8s_servarr, recursive=true) }}"
+
+    - name: Fail if the state of an app is not present or absent
+      ansible.builtin.assert:
+        that:
+          - item.value.state in ['present', 'absent']
+        fail_msg: "k8s_servarr.apps.{{ item.key }}.state must be present or absent, got '{{ item.value.state }}'."
+        quiet: true
+      loop: "{{ k8s_servarr_config.apps | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Fail if an app mounts a volume that is not declared
+      ansible.builtin.assert:
+        that:
+          - k8s_servarr_undeclared | length == 0
+        fail_msg: >-
+          k8s_servarr.apps.{{ item.key }}.volumes lists {{ k8s_servarr_undeclared | join(', ') }}: declare it in
+          k8s_servarr.volumes.
+        quiet: true
+      loop: "{{ k8s_servarr_config.apps | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      vars:
+        k8s_servarr_undeclared: "{{ item.value.volumes | difference(k8s_servarr_config.volumes | map(attribute='name') | list) }}"
+
+    # The pods name their volumes after the claims, next to the emptyDir tmp
+    - name: Fail if a shared volume takes a reserved name
+      ansible.builtin.assert:
+        that:
+          - item.name not in k8s_servarr_reserved
+        fail_msg: >-
+          k8s_servarr.volumes: the name '{{ item.name }}' is reserved ({{ k8s_servarr_reserved | join(', ') }}: the
+          apps' config volumes and tmp), pick another one.
+        quiet: true
+      loop: "{{ k8s_servarr_config.volumes }}"
+      loop_control:
+        label: "{{ item.name }}"
+      vars:
+        k8s_servarr_reserved: "{{ k8s_servarr_config.apps.keys() | map('regex_replace', '$', '-config') | list + ['tmp'] }}"
+
+    - name: Sort the apps by state
+      ansible.builtin.set_fact:
+        k8s_servarr_present: >-
+          {{ k8s_servarr_config.apps | dict2items | selectattr('value.state', 'equalto', 'present')
+             | map(attribute='key') | list }}
+        k8s_servarr_absent: >-
+          {{ k8s_servarr_config.apps | dict2items | selectattr('value.state', 'equalto', 'absent')
+             | map(attribute='key') | list }}
+
+    # Shared volumes as they are, or as directories root creates (create: true); a config directory per present app
+    - name: List the host directories of the namespace
+      ansible.builtin.set_fact:
+        k8s_servarr_volumes: >-
+          {%- set ns = namespace(volumes=[]) -%}
+          {%- for volume in k8s_servarr_config.volumes -%}
+          {%- set ns.volumes = ns.volumes + [{'name': volume.name, 'path': volume.path}
+                | combine({'owner': k8s_servarr_config.uid, 'group': k8s_servarr_config.gid, 'mode': '2770'}
+                          if volume.create | default(false) | bool else {})] -%}
+          {%- endfor -%}
+          {%- for app in k8s_servarr_present -%}
+          {%- set settings = k8s_servarr_config.apps[app] -%}
+          {%- set ns.volumes = ns.volumes + [{'name': app ~ '-config',
+                'path': settings.config_dir or k8s_servarr_config.data_dir ~ '/' ~ app,
+                'owner': settings.uid | default(k8s_servarr_config.uid),
+                'group': settings.gid | default(k8s_servarr_config.gid), 'mode': '0750'}] -%}
+          {%- endfor -%}
+          {{ ns.volumes }}
+
+    - name: Bootstrap the app namespace and mint a deployer token
+      ansible.builtin.import_role:
+        name: k8s
+        tasks_from: namespace.yaml
+      vars:
+        k8s_namespace: "{{ k8s_servarr_config.namespace }}"
+        k8s_namespace_pod_security: restricted
+        k8s_namespace_state: "{{ k8s_servarr_config.state }}"
+        k8s_namespace_volumes: "{{ k8s_servarr_volumes }}"
+
+    - name: Deploy as the deploy user
+      when: k8s_servarr_config.state == 'present'
+      become: true
+      become_user: "{{ k8s_config.deploy_user }}"
+      module_defaults:
+        group/kubernetes.core.k8s:
+          host: "{{ k8s_config.api_host }}"
+          ca_cert: "{{ k8s_config.ca_cert }}"
+          api_key: "{{ k8s_deployer_token.stdout }}"
+      block:
+        # The Deployment goes first: its claim is only deleted once the pod no longer uses it. Root has already
+        # dropped the claim's PV, which goes with the claim; the config directory stays on the host.
+        - name: Delete the apps set to absent
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_servarr_config.namespace }}"
+            api_version: "{{ item.1.api_version }}"
+            kind: "{{ item.1.kind }}"
+            name: "{{ item.0 }}{{ item.1.suffix }}"
+            state: absent
+            wait: true
+          loop: "{{ k8s_servarr_absent | product(k8s_servarr_app_resources) | list }}"
+          loop_control:
+            label: "{{ item.1.kind }}/{{ item.0 }}{{ item.1.suffix }}"
+          vars:
+            k8s_servarr_app_resources:
+              - {api_version: apps/v1, kind: Deployment, suffix: ""}
+              - {api_version: v1, kind: Service, suffix: ""}
+              - {api_version: networking.k8s.io/v1, kind: Ingress, suffix: ""}
+              - {api_version: v1, kind: PersistentVolumeClaim, suffix: "-config"}
+
+        # One template per resource kind, applied in the order of k8s_servarr_manifests: the claims before the
+        # Deployments that mount them (wait: true waits for their pods). The manifests don't set the namespace: the
+        # task does. Same apply as roles/webservices/sample-content.
+        - name: Apply the servarr manifests
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_servarr_config.namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: true
+            # first image pulls are large
+            wait_timeout: 600
+          loop: >-
+            {{ query('ansible.builtin.template', *k8s_servarr_manifests)
+               | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          no_log: "{{ item.kind == 'Secret' }}"
+          vars:
+            k8s_servarr_manifests:
+              - pvc.yaml.j2
+              - deployment.yaml.j2
+              - service.yaml.j2
+              - ingress.yaml.j2
+              - netpol.yaml.j2

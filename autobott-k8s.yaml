@@ -17,3 +17,6 @@
 
     # ===============  Web  =============== #
     - webservices/sample-content
+
+    # ===============  Servarr  =============== #
+    - servarr/servarr

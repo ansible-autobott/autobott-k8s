@@ -1,0 +1,20 @@
+{% for app in k8s_servarr_present %}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ app }}
+spec:
+  ingressClassName: {{ k8s_config.ingress.class }}
+  rules:
+    - host: {{ k8s_servarr_config.apps[app].host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ app }}
+                port:
+                  name: http
+{% endfor %}
