@@ -24,18 +24,21 @@
         fail_msg: "Set the transmission RPC password in the inventory secrets: k8s_transmission.rpc.password"
         quiet: true
 
-    # The cleanup job only mounts the download directory
+    # The cleanup job only mounts the download directory. days must be a whole number of days: anything that reads as
+    # 0 would delete every completed torrent under the target.
     - name: Fail if a cleanup target is not valid
       ansible.builtin.assert:
         that:
           - item.name is defined and item.target is defined and item.days is defined
           - item.name | string is match('^[-._a-zA-Z0-9]+$')
+          - item.days | string is match('^[0-9]+$') and item.days | int > 0
           - >-
             item.target == k8s_transmission_config.downloads.path
             or item.target is match(k8s_transmission_config.downloads.path | regex_escape ~ '/')
         fail_msg: >-
-          k8s_transmission.autoclean: every entry needs a name (letters, digits, '-', '_', '.'), days and a target
-          under {{ k8s_transmission_config.downloads.path }} (downloads.path), got {{ item }}.
+          k8s_transmission.autoclean: every entry needs a name (letters, digits, '-', '_', '.'), days (a whole number,
+          at least 1) and a target under {{ k8s_transmission_config.downloads.path }} (downloads.path), got
+          {{ item }}.
         quiet: true
       loop: "{{ k8s_transmission_config.autoclean }}"
       loop_control:
