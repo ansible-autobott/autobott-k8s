@@ -39,8 +39,13 @@ namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: l
      volumes:                     # the libraries listed in config.yaml, as they are: no create
        - {name: library, path: /media/library/stash}
    ```
-3. autobott's template set `plugins_path` to `/opt/stash/plugins`, which the pod can't see: move the plugins under
-   `data_dir` (e.g. `<data_dir>/plugins`) and change `plugins_path` in the config file.
+3. The pod only sees `data_dir` and the libraries, and the role sets the generated files, cache and blobs to
+   `<data_dir>/generated`, `<data_dir>/cache` and `<data_dir>/blobs` (stash's environment overrides win over the
+   config file). autobott kept them, and the scrapers, in paths of their own (`stash.paths.*`, under
+   `/opt/stash/data/` by default, whatever `data_dir` was) and the plugins in `/opt/stash/plugins`. Move each into
+   that place in `data_dir` first, and point `scrapers_path` and `plugins_path` in the config file at
+   `<data_dir>/scrapers` and `<data_dir>/plugins`. The blobs hold the scene covers and the performer and studio
+   images: left behind, stash starts without them.
 4. Deploy (`make run ... TAG=role_k8s_stash`).
 
 ## Configuration Reference

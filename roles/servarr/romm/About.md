@@ -36,8 +36,10 @@ the host, MariaDB in the Docker volume `romm_mysql_data`.
    (`run_role_romm: false`).
 2. Move `/opt/romm/data/{assets,resources,redis}` up one level, next to `config` and `library`, and set
    `data_dir: /opt/romm`.
-3. Copy MariaDB's data from the Docker volume `romm_mysql_data` into `db_dir`, with the same MariaDB version line,
-   or dump the database and restore it into the new server.
+3. Copy MariaDB's data from the Docker volume `romm_mysql_data` into `db_dir`, then `chown -R <uid>:<gid> <db_dir>`:
+   the files belong to the image's `mysql` user (999), and MariaDB runs as `uid` here. Set `mariadb_version` to the
+   version the old server ran (autobott used `mariadb:latest`): MariaDB doesn't start on data from a newer version.
+   Or dump the database and restore it into the new server instead.
 4. Set `uid`/`gid` to the old `romm` user (`id -u romm`, `id -g romm`), or chown the directories, and move the
    secrets: `db_pass`, `app_secret` and the `integration` keys. autobott's `steamgridd_api_key` (a typo) is
    `steamgriddb_api_key` here.
