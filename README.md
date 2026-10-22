@@ -18,6 +18,9 @@ clusters.
   never with the cluster admin key
 * dry runs with the diff of every changed resource (`--check --diff`)
 * a sample app (a static page behind the ingress) as the starting point for new roles
+* the media apps of AutoBott's servarr roles: the *arrs (sonarr, radarr, lidarr, whisparr, prowlarr) together in the
+  `servarr` namespace, and transmission, jellyfin, kavita, stash, xbvr and romm each in a namespace of its own. Their
+  data stays in host directories, shared with Samba and between the apps through Unix permissions
 
 ### This is for you if:
 * you run AutoBott, with its k3s role on at least one host

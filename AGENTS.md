@@ -87,6 +87,7 @@ The robot account, `kubeops` and the public server CA are created by autobott's 
 roles/
   k8s/           # cluster checks; tasks/namespace.yaml is shared by all app roles
   webservices/   # sample-content
+  servarr/       # servarr (*arrs), transmission, jellyfin, kavita, stash, xbvr, romm
 ```
 
 ### Role Conventions
@@ -122,6 +123,9 @@ Key rules:
 - Manifests: no `namespace:` (the task sets it); ClusterIP Services behind an Ingress (class
   `k8s_config.ingress.class`); a NetworkPolicy that only lets the ingress controller in; non-root pods with a
   read-only root filesystem and no ServiceAccount token
+- Host directories (app data, media): pass them to `namespace.yaml` as `k8s_namespace_volumes`, which turns each into
+  a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim (`volumeName:
+  <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in `roles/k8s/About.md`
 - Apply manifests as the deploy user, one resource per loop item, with server-side apply
   (field manager `autobott-k8s`) — copy the deploy block of `roles/webservices/sample-content`
 
@@ -156,6 +160,7 @@ inventory vagrant generates.
 | `autobott-k8s.yaml` | Main playbook — add new roles here |
 | `roles/k8s/defaults/main.yaml` | Cluster settings; contains `autobott_k8s_version` — bump before release |
 | `roles/k8s/tasks/namespace.yaml` | Shared by app roles: namespace, robot access, deployer token |
+| `roles/k8s/tasks/volumes.yaml` | Imported by `namespace.yaml`: host directories as local PVs reserved for the app's claims |
 | `roles/webservices/sample-content` | Sample app — the template for new app roles |
 | `Makefile` | All commands — read before running anything |
 | `inventory/vagrant.yaml` | Overlay on autobott's vagrant inventory |
