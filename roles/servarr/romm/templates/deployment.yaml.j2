@@ -1,0 +1,165 @@
+{% set config = k8s_romm_config %}
+---
+# MariaDB first: RomM migrates its database on start
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mariadb
+spec:
+  replicas: 1
+  # One server on the data directory at a time
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mariadb
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mariadb
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The uid:gid that owns the host directories
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ config.uid }}
+        runAsGroup: {{ config.gid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mariadb
+          image: docker.io/library/mariadb:{{ config.mariadb_version }}
+          env:
+            - name: MARIADB_DATABASE
+              value: romm
+            - name: MARIADB_USER
+              value: romm-user
+{% if k8s_config.timezone %}
+            - name: TZ
+              value: "{{ k8s_config.timezone }}"
+{% endif %}
+          # MARIADB_PASSWORD and MARIADB_ROOT_PASSWORD
+          envFrom:
+            - secretRef:
+                name: mariadb
+          ports:
+            - name: mysql
+              containerPort: 3306
+          readinessProbe:
+            tcpSocket:
+              port: mysql
+          resources: {{ config.mariadb_resources | to_json }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: db
+              mountPath: /var/lib/mysql
+            # the server's socket and pid file
+            - name: run
+              mountPath: /run/mysqld
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: db
+          persistentVolumeClaim:
+            claimName: db
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: romm
+spec:
+  replicas: 1
+  # One RomM on the data directory (and its valkey snapshot) at a time
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: romm
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: romm
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The uid:gid that owns the host directories; no fsGroup, it would chown the library
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ config.uid }}
+        runAsGroup: {{ config.gid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: romm
+          image: docker.io/rommapp/romm:{{ config.version }}
+          # The image's entrypoint and command, with the umask of the files RomM writes
+          command:
+            - /bin/sh
+            - -c
+            - "umask {{ config.umask }} && exec /docker-entrypoint.sh /init"
+          env:
+            - name: DB_HOST
+              value: mariadb
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_NAME
+              value: romm
+            - name: DB_USER
+              value: romm-user
+            # the root filesystem is read-only
+            - name: HOME
+              value: /tmp
+{% if k8s_config.timezone %}
+            - name: TZ
+              value: "{{ k8s_config.timezone }}"
+{% endif %}
+          # DB_PASSWD, ROMM_AUTH_SECRET_KEY and the metadata providers' keys
+          envFrom:
+            - secretRef:
+                name: romm
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/heartbeat
+              port: http
+          resources: {{ config.resources | to_json }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # library, assets, resources and config in one mount: RomM hardlinks between them
+            - name: data
+              mountPath: /romm
+            # the internal valkey's snapshots
+            - name: data
+              mountPath: /redis-data
+              subPath: redis
+            # RomM's init keeps its pids, gunicorn config and cache there
+            - name: tmp
+              mountPath: /tmp
+            # the entrypoint renders nginx's config there
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+        - name: tmp
+          emptyDir: {}
+        - name: nginx-conf
+          emptyDir: {}

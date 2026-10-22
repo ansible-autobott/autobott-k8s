@@ -74,3 +74,10 @@ k8s_xbvr:
     - {name: vr, path: /srv/media}
   # test VM only; on a real host the password goes in the inventory secrets
   ui: {username: admin, password: vagrant-only}
+
+# RomM with its MariaDB in its own namespace, see roles/servarr/romm. http://romm.localhost:8083/
+run_role_k8s_romm: true
+k8s_romm:
+  # test VM only; on a real host both go in the inventory secrets
+  db_pass: vagrantonly
+  app_secret: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

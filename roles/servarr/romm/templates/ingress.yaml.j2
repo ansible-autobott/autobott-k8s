@@ -1,0 +1,18 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: romm
+spec:
+  ingressClassName: {{ k8s_config.ingress.class }}
+  rules:
+    - host: {{ k8s_romm_config.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: romm
+                port:
+                  name: http
