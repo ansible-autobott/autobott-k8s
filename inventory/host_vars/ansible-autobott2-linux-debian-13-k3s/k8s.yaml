@@ -42,3 +42,12 @@ k8s_transmission:
   rpc: {password: vagrant-only}
   autoclean:
     - {name: sonarr, target: /srv/downloads/tv-sonarr, days: 16}
+
+# Jellyfin in its own namespace, with the media of the servarr role read-only, see roles/servarr/jellyfin.
+# http://jellyfin.localhost:8083/
+run_role_k8s_jellyfin: true
+k8s_jellyfin:
+  volumes:
+    - {name: media, path: /srv/media}
+  # the *arrs refresh the libraries
+  allowed_namespaces: [servarr]

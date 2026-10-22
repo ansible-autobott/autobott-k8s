@@ -21,3 +21,4 @@
     # ===============  Servarr  =============== #
     - servarr/servarr
     - servarr/transmission
+    - servarr/jellyfin
