@@ -15,6 +15,17 @@
       ansible.builtin.set_fact:
         k8s_stash_config: "{{ k8s_stash_defaults | combine(k8s_stash, recursive=true) }}"
 
+    # Without quotes a umask is a YAML number: 0027 reads as 23, which sh applies as 0023
+    - name: Fail if the umask is not an octal string
+      ansible.builtin.assert:
+        that:
+          - k8s_stash_config.umask is string
+          - k8s_stash_config.umask is match('^0?[0-7]{3}$')
+        fail_msg: >-
+          k8s_stash.umask must be an octal number in quotes, e.g. "0002", got {{ k8s_stash_config.umask }}:
+          without quotes YAML reads 0027 as the number 23.
+        quiet: true
+
     # The pod names its volumes after the claims, next to the emptyDir tmp
     - name: Fail if a library volume takes a reserved name
       ansible.builtin.assert:

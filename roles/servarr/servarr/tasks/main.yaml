@@ -15,6 +15,25 @@
       ansible.builtin.set_fact:
         k8s_servarr_config: "{{ k8s_servarr_defaults | combine(k8s_servarr, recursive=true) }}"
 
+    # Without quotes a umask is a YAML number: 0027 reads as 23, which sh applies as 0023
+    - name: Fail if a umask is not an octal string
+      ansible.builtin.assert:
+        that:
+          - item.value is string
+          - item.value is match('^0?[0-7]{3}$')
+        fail_msg: >-
+          {{ item.key }} must be an octal number in quotes, e.g. "0002", got {{ item.value }}: without quotes YAML
+          reads 0027 as the number 23.
+        quiet: true
+      loop: >-
+        {%- set ns = namespace(umasks=[{'key': 'k8s_servarr.umask', 'value': k8s_servarr_config.umask}]) -%}
+        {%- for app, settings in k8s_servarr_config.apps.items() if settings.umask is defined -%}
+        {%- set ns.umasks = ns.umasks + [{'key': 'k8s_servarr.apps.' ~ app ~ '.umask', 'value': settings.umask}] -%}
+        {%- endfor -%}
+        {{ ns.umasks }}
+      loop_control:
+        label: "{{ item.key }}"
+
     - name: Fail if the state of an app is not present or absent
       ansible.builtin.assert:
         that:

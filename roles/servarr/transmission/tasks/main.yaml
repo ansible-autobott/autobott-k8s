@@ -17,6 +17,17 @@
         k8s_transmission_config: "{{ k8s_transmission_defaults | combine(k8s_transmission, recursive=true) }}"
       no_log: true
 
+    # Without quotes a umask is a YAML number: 0027 reads as 23, which would end up as 0023
+    - name: Fail if the umask is not an octal string
+      ansible.builtin.assert:
+        that:
+          - k8s_transmission_config.umask is string
+          - k8s_transmission_config.umask is match('^0?[0-7]{3}$')
+        fail_msg: >-
+          k8s_transmission.umask must be an octal number in quotes, e.g. "0002", got
+          {{ k8s_transmission_config.umask }}: without quotes YAML reads 0027 as the number 23.
+        quiet: true
+
     - name: Fail if the RPC password is not set
       ansible.builtin.assert:
         that:
