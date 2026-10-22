@@ -1,0 +1,88 @@
+---
+# ============================================================================================================
+# Kavita Role
+# ============================================================================================================
+# Kavita in its own namespace. Root bootstraps the namespace, mints a deployer token and reserves the host
+# directories as PersistentVolumes (k8s role, tasks/namespace.yaml); the manifests are then applied as the
+# unprivileged deploy user with that token. See About.md.
+
+- name: Main kavita deployment
+  tags:
+    - role_k8s_kavita
+  when: run_role_k8s_kavita | bool
+  block:
+    - name: Set merged kavita configuration
+      ansible.builtin.set_fact:
+        k8s_kavita_config: "{{ k8s_kavita_defaults | combine(k8s_kavita, recursive=true) }}"
+
+    # The pod names its volumes after the claims, next to the emptyDir tmp
+    - name: Fail if a library volume takes a reserved name
+      ansible.builtin.assert:
+        that:
+          - item.name not in ['config', 'tmp']
+        fail_msg: "k8s_kavita.volumes: the name '{{ item.name }}' is reserved (config, tmp), pick another one."
+        quiet: true
+      loop: "{{ k8s_kavita_config.volumes }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # The config directory; the libraries as they are, or as directories root creates (create: true)
+    - name: List the host directories of the namespace
+      ansible.builtin.set_fact:
+        k8s_kavita_volumes: >-
+          {%- set ns = namespace(volumes=[{'name': 'config', 'path': k8s_kavita_config.config_dir,
+                'owner': k8s_kavita_config.uid, 'group': k8s_kavita_config.gid, 'mode': '0750'}]) -%}
+          {%- for volume in k8s_kavita_config.volumes -%}
+          {%- set ns.volumes = ns.volumes + [{'name': volume.name, 'path': volume.path}
+                | combine({'owner': k8s_kavita_config.uid, 'group': k8s_kavita_config.gid, 'mode': '2770'}
+                          if volume.create | default(false) | bool else {})] -%}
+          {%- endfor -%}
+          {{ ns.volumes }}
+
+    - name: Bootstrap the app namespace and mint a deployer token
+      ansible.builtin.import_role:
+        name: k8s
+        tasks_from: namespace.yaml
+      vars:
+        k8s_namespace: "{{ k8s_kavita_config.namespace }}"
+        k8s_namespace_pod_security: restricted
+        k8s_namespace_state: "{{ k8s_kavita_config.state }}"
+        k8s_namespace_volumes: "{{ k8s_kavita_volumes }}"
+
+    - name: Deploy as the deploy user
+      when: k8s_kavita_config.state == 'present'
+      become: true
+      become_user: "{{ k8s_config.deploy_user }}"
+      module_defaults:
+        group/kubernetes.core.k8s:
+          host: "{{ k8s_config.api_host }}"
+          ca_cert: "{{ k8s_config.ca_cert }}"
+          api_key: "{{ k8s_deployer_token.stdout }}"
+      block:
+        # One template per resource kind, applied in the order of k8s_kavita_manifests: the claims before the
+        # Deployment that mounts them (wait: true waits for its pod). The manifests don't set the namespace: the
+        # task does. Same apply as roles/webservices/sample-content.
+        - name: Apply the kavita manifests
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_kavita_config.namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: true
+            # first image pulls are large
+            wait_timeout: 600
+          loop: >-
+            {{ query('ansible.builtin.template', *k8s_kavita_manifests)
+               | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          no_log: "{{ item.kind == 'Secret' }}"
+          vars:
+            k8s_kavita_manifests:
+              - pvc.yaml.j2
+              - deployment.yaml.j2
+              - service.yaml.j2
+              - ingress.yaml.j2
+              - netpol.yaml.j2

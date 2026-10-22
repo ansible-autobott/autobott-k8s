@@ -1,0 +1,51 @@
+---
+# ============================================================================================================
+# Kavita Role Defaults
+# ============================================================================================================
+# Kavita (books, comics and manga reader) in its own namespace. Its config and the libraries stay in host
+# directories: root turns them into PersistentVolumes reserved for the namespace (roles/k8s/About.md). See
+# About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose kavita role uses
+# run_role_kavita and kavita for its bare-OS install on the same hosts.
+
+# Role execution control
+run_role_k8s_kavita: false
+
+# User configuration override (will be merged with k8s_kavita_defaults)
+k8s_kavita: {}
+
+# Default configuration structure
+k8s_kavita_defaults:
+  # present, or absent to delete the namespace and everything in it (the host directories stay)
+  state: present
+
+  namespace: kavita
+
+  # docker.io/jvmilazz0/kavita image tag
+  version: "0.9.1"
+
+  # User and group Kavita runs as. To share the libraries with Samba and the other apps, set gid to the media group
+  # (autobott's smbmedia: 800).
+  uid: 568
+  gid: 568
+  umask: "0002"
+
+  # Mounted on /kavita/config: settings (appsettings.json), database, covers, logs. Root creates it, owned by
+  # uid:gid, mode 0750.
+  config_dir: /var/lib/autobott-k8s/kavita
+
+  # Libraries, mounted at their host path: [{name, path, read_only: false, create: false}]. They must exist, unless
+  # create: true (root then creates the directory, owned by uid:gid, mode 2770).
+  volumes: []
+
+  ingress:
+    # Host Kavita answers on. *.localhost works without DNS on the vagrant VM: http://kavita.localhost:8083/
+    host: kavita.localhost
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 1Gi

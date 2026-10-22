@@ -51,3 +51,10 @@ k8s_jellyfin:
     - {name: media, path: /srv/media}
   # the *arrs refresh the libraries
   allowed_namespaces: [servarr]
+
+# Kavita in its own namespace, with the media of the servarr role as its library, see roles/servarr/kavita.
+# http://kavita.localhost:8083/
+run_role_k8s_kavita: true
+k8s_kavita:
+  volumes:
+    - {name: books, path: /srv/media}
