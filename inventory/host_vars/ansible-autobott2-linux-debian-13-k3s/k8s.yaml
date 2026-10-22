@@ -29,3 +29,16 @@ k8s_servarr:
     lidarr: {state: present, volumes: [media, downloads]}
     whisparr: {state: present, volumes: [media, downloads]}
     prowlarr: {state: present}
+
+# Transmission in its own namespace, see roles/servarr/transmission.
+# http://transmission.localhost:8083/transmission/web/ (user transmission, password vagrant-only)
+run_role_k8s_transmission: true
+k8s_transmission:
+  # not the *arrs' user: the shared downloads work through the group
+  uid: 569
+  # created by the servarr role above (create: true there only)
+  downloads: {path: /srv/downloads}
+  # test VM only; on a real host it goes in the inventory secrets
+  rpc: {password: vagrant-only}
+  autoclean:
+    - {name: sonarr, target: /srv/downloads/tv-sonarr, days: 16}

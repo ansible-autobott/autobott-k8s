@@ -1,0 +1,92 @@
+---
+# ============================================================================================================
+# Transmission Role Defaults
+# ============================================================================================================
+# Transmission (BitTorrent client) in its own namespace, with the flood web UI and a daily cleanup of old
+# torrents. It shares the download directory with the *arrs (servarr role) through Unix permissions: root turns
+# the host directories into PersistentVolumes reserved for the namespace (roles/k8s/About.md). See About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose transmission role uses
+# run_role_transmission and transmission for its bare-OS install on the same hosts.
+
+# Role execution control
+run_role_k8s_transmission: false
+
+# User configuration override (will be merged with k8s_transmission_defaults)
+k8s_transmission: {}
+
+# Default configuration structure
+k8s_transmission_defaults:
+  # present, or absent to delete the namespace and everything in it (the host directories stay)
+  state: present
+
+  namespace: transmission
+
+  # ghcr.io/home-operations/transmission image tag
+  version: 4.1.3
+
+  # User and group transmission runs as. To share the downloads with the *arrs and Samba, set gid to the media
+  # group (autobott's smbmedia: 800).
+  uid: 568
+  gid: 568
+  # umask of the downloaded files, as an octal string: transmission's own umask setting
+  umask: "0002"
+
+  # Mounted on /config: settings.json, resume and torrent files, the web UI. Root creates it, owned by uid:gid,
+  # mode 0750.
+  config_dir: /var/lib/autobott-k8s/transmission
+
+  # Download directory, shared with the *arrs and mounted at the same path in the pod. It must exist, unless
+  # create: true (root then creates it, owned by uid:gid, mode 2770).
+  downloads:
+    path: /srv/downloads
+    create: false
+
+  # RPC (web UI and API) login
+  rpc:
+    username: transmission
+    # Required: set it in the inventory secrets (k8s_transmission.rpc.password)
+    password: ""
+
+  # Namespaces whose pods may reach the RPC port, e.g. the *arrs' (their download client:
+  # transmission.transmission:9091)
+  rpc_clients:
+    - servarr
+
+  # BitTorrent port for incoming peer connections (TCP and UDP)
+  peer_port: 51413
+  # true: publish the peer port on the host's address (LoadBalancer Service, published by k3s's ServiceLB). Add the
+  # port to autobott's k3s.servicelb_ports. false: only outgoing peer connections.
+  expose_peer_port: false
+
+  # flood-for-transmission web UI, downloaded into the config dir at start and checked against sha256. false: the
+  # stock web UI of the image.
+  web_ui:
+    flood: true
+    version: v1.0.1
+    sha256: 0797c3d7c081665bfa876cbc78938204e1c811d5e1d09a3cb7040f365c19aa27
+
+  # Any other key of settings.json that the image's template knows (/defaults/settings.json.j2 in the image), e.g.
+  # {"speed-limit-up": 100, "speed-limit-up-enabled": true}. Numbers are whole numbers there. Also overrides the
+  # keys this role sets (download-dir, incomplete-dir, ...).
+  settings: {}
+
+  # Delete completed torrents (with their data) older than days, as in autobott:
+  #   - name: sonarr                        a name for the logs (letters, digits, '-', '_', '.')
+  #     target: /srv/downloads/tv-sonarr    only torrents saved under it; must be under downloads.path
+  #     days: 16
+  autoclean: []
+  # When the cleanup runs (CronJob schedule)
+  autoclean_schedule: "0 4 * * *"
+
+  ingress:
+    # Host the web UI answers on. *.localhost works without DNS on the vagrant VM:
+    # http://transmission.localhost:8083/transmission/web/
+    host: transmission.localhost
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 1Gi

@@ -1,0 +1,103 @@
+---
+# ============================================================================================================
+# Transmission Role
+# ============================================================================================================
+# Transmission with the flood web UI and a cleanup CronJob, in its own namespace. Root bootstraps the namespace,
+# mints a deployer token and reserves the host directories as PersistentVolumes (k8s role, tasks/namespace.yaml);
+# the manifests are then applied as the unprivileged deploy user with that token. See About.md.
+
+- name: Main transmission deployment
+  tags:
+    - role_k8s_transmission
+  when: run_role_k8s_transmission | bool
+  block:
+    # no_log: from -v on, the result would print the whole configuration, the RPC password included
+    - name: Set merged transmission configuration
+      ansible.builtin.set_fact:
+        k8s_transmission_config: "{{ k8s_transmission_defaults | combine(k8s_transmission, recursive=true) }}"
+      no_log: true
+
+    - name: Fail if the RPC password is not set
+      ansible.builtin.assert:
+        that:
+          - k8s_transmission_config.rpc.password | length > 0
+        fail_msg: "Set the transmission RPC password in the inventory secrets: k8s_transmission.rpc.password"
+        quiet: true
+
+    # The cleanup job only mounts the download directory
+    - name: Fail if a cleanup target is not valid
+      ansible.builtin.assert:
+        that:
+          - item.name is defined and item.target is defined and item.days is defined
+          - item.name | string is match('^[-._a-zA-Z0-9]+$')
+          - >-
+            item.target == k8s_transmission_config.downloads.path
+            or item.target is match(k8s_transmission_config.downloads.path | regex_escape ~ '/')
+        fail_msg: >-
+          k8s_transmission.autoclean: every entry needs a name (letters, digits, '-', '_', '.'), days and a target
+          under {{ k8s_transmission_config.downloads.path }} (downloads.path), got {{ item }}.
+        quiet: true
+      loop: "{{ k8s_transmission_config.autoclean }}"
+      loop_control:
+        label: "{{ item.name | default('') }}"
+
+    - name: Bootstrap the app namespace and mint a deployer token
+      ansible.builtin.import_role:
+        name: k8s
+        tasks_from: namespace.yaml
+      vars:
+        k8s_namespace: "{{ k8s_transmission_config.namespace }}"
+        k8s_namespace_pod_security: restricted
+        k8s_namespace_state: "{{ k8s_transmission_config.state }}"
+        k8s_namespace_volumes:
+          - name: config
+            path: "{{ k8s_transmission_config.config_dir }}"
+            owner: "{{ k8s_transmission_config.uid }}"
+            group: "{{ k8s_transmission_config.gid }}"
+            mode: "0750"
+          - >-
+            {{ {'name': 'downloads', 'path': k8s_transmission_config.downloads.path}
+               | combine({'owner': k8s_transmission_config.uid, 'group': k8s_transmission_config.gid, 'mode': '2770'}
+                         if k8s_transmission_config.downloads.create | default(false) | bool else {}) }}
+
+    - name: Deploy as the deploy user
+      when: k8s_transmission_config.state == 'present'
+      become: true
+      become_user: "{{ k8s_config.deploy_user }}"
+      module_defaults:
+        group/kubernetes.core.k8s:
+          host: "{{ k8s_config.api_host }}"
+          ca_cert: "{{ k8s_config.ca_cert }}"
+          api_key: "{{ k8s_deployer_token.stdout }}"
+      block:
+        # One template per resource kind, applied in the order of k8s_transmission_manifests: the Secrets, the
+        # ConfigMap and the claims before the Deployment and the CronJob that use them (wait: true waits for the
+        # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/sample-content;
+        # the Secrets are applied with no_log.
+        - name: Apply the transmission manifests
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_transmission_config.namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: true
+            # first image pulls are large
+            wait_timeout: 600
+          loop: >-
+            {{ query('ansible.builtin.template', *k8s_transmission_manifests)
+               | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          no_log: "{{ item.kind == 'Secret' }}"
+          vars:
+            k8s_transmission_manifests:
+              - secret.yaml.j2
+              - configmap.yaml.j2
+              - pvc.yaml.j2
+              - deployment.yaml.j2
+              - service.yaml.j2
+              - ingress.yaml.j2
+              - cronjob.yaml.j2
+              - netpol.yaml.j2
