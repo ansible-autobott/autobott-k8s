@@ -41,6 +41,12 @@ spec:
               value: "{{ settings.auth_method }}"
             - name: {{ app | upper }}__AUTH__REQUIRED
               value: Enabled
+            # The environment wins over config.xml: one from a bare-OS install binds to 127.0.0.1 (autobott's
+            # bind_ip), and may have another port
+            - name: {{ app | upper }}__SERVER__BINDADDRESS
+              value: "*"
+            - name: {{ app | upper }}__SERVER__PORT
+              value: "{{ settings.port }}"
 {% if k8s_config.timezone %}
             - name: TZ
               value: "{{ k8s_config.timezone }}"

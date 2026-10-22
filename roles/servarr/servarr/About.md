@@ -30,6 +30,9 @@ namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: l
   every app asks for its own login: `<APP>__AUTH__METHOD` (`auth_method`, default `Forms`) and
   `<APP>__AUTH__REQUIRED=Enabled`, which the apps read from the environment. On the first visit, the app asks for a
   user and password. Everything else is set in the app's UI and stored in its config directory.
+- **Listen address and port from the environment:** `<APP>__SERVER__BINDADDRESS=*` and `<APP>__SERVER__PORT=<port>`
+  win over `config.xml`. A `config.xml` from autobott's bare-OS install binds to `127.0.0.1` (its `bind_ip`, behind
+  Caddy): without them the migrated app would only listen inside its pod and never get ready.
 - **umask wrapper:** the container runs `sh -c 'umask <umask> && exec /usr/bin/catatonit -- /entrypoint.sh'` (the
   image's entrypoint), so the files the app writes stay group-writable (`0002`) for the other apps of the media
   group.
