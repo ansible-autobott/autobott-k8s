@@ -58,3 +58,10 @@ run_role_k8s_kavita: true
 k8s_kavita:
   volumes:
     - {name: books, path: /srv/media}
+
+# Stash in its own namespace, with the media of the servarr role as its library, see roles/servarr/stash.
+# http://stash.localhost:8083/ (setup wizard on the first visit)
+run_role_k8s_stash: true
+k8s_stash:
+  volumes:
+    - {name: library, path: /srv/media}
