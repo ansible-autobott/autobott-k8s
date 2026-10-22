@@ -49,9 +49,18 @@ k8s_defaults:
     pod_labels:
       app.kubernetes.io/name: traefik
 
+  # Node that holds the host directories of the app volumes (tasks/volumes.yaml): their pods run there. Empty: the
+  # cluster's only node. Set it on a multi-node cluster.
+  storage_node: ""
+
+  # TZ of the app containers: autobott's host timezone. Empty: UTC.
+  timezone: "{{ linux_basic.timezone | default('') }}"
+
 # Inputs of tasks/namespace.yaml, set per app in the vars of the import:
 # Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let
 # the deployer robot become root on the node.
 k8s_namespace_pod_security: baseline
 # present, or absent to delete the app namespace and everything in it
 k8s_namespace_state: present
+# Host directories the app mounts, as local PersistentVolumes: see the header of tasks/namespace.yaml
+k8s_namespace_volumes: []

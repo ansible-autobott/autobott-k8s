@@ -66,6 +66,41 @@ Same model as the k3s role ("App deployment" in its About.md); this role holds t
 - **No pruning:** a resource removed from a template stays in the cluster. Delete it by hand, or remove the app
   (`state: absent`) and deploy it again.
 
+## Host directories: local PersistentVolumes
+
+Apps whose data stays on the host (media libraries, downloads, app state on ZFS) mount it through `local`
+PersistentVolumes that root sets up: `tasks/volumes.yaml`, imported by `namespace.yaml` with the input
+`k8s_namespace_volumes` (fields in the header of `namespace.yaml`).
+
+- **Root creates them:** the deployer robot cannot create PersistentVolumes (they are cluster-wide), and Pod
+  Security (`baseline` and `restricted`) forbids `hostPath` volumes in app pods. A `local` PV lets a pod mount a host
+  directory that root chose, and only that one.
+- **Pre-bound to one claim:** each volume becomes a PV named `<namespace>-<name>`, whose `claimRef` names the claim
+  `<name>` of the app's namespace. The app role creates that claim with `volumeName: <namespace>-<name>` and
+  `storageClassName: ""`. A claim with the same name in another namespace doesn't match the `claimRef` and stays
+  `Pending`: an app only gets the directories root reserved for its namespace.
+- **A shared directory gets one PV per namespace:** a PV binds a single claim, so a directory that several namespaces
+  use (downloads: the *arrs and transmission; media: the *arrs, jellyfin, ...) has a PV in each of them, all pointing
+  at it.
+- **Node:** every PV has a `nodeAffinity` on the node that holds the directories, so the app's pods run there:
+  `k8s.storage_node`, or the cluster's only node when it is empty. On a cluster with several nodes it must be set.
+- **State directories and shared directories:**
+  - a volume with `owner` is a state directory (app config, databases): root creates it and its `subdirs` with that
+    owner, group and mode (default `0750`), and keeps them so;
+  - a volume without `owner` is shared data: it must already exist, and root never changes it. A missing one fails
+    the run, naming the volume and the path, instead of leaving the pod stuck in `ContainerCreating`.
+- **Lifecycle** (PVs use `Retain`: deleting a PV or a claim never deletes host data):
+  - the PVs of the namespace that the role no longer lists are deleted; a bound one goes once the app's claim is
+    gone;
+  - a `Released` PV (its claim was deleted: app removed, claim deleted by hand) still carries the old claim's uid,
+    so no claim can bind it. The role deletes it and creates it again: a new claim binds it and finds the old data;
+  - a PV's path can't change (its volume source is immutable): the run fails and says how to recover, by removing
+    the app (`state: absent`) and deploying it again, or by deleting its claim and the PV by hand;
+  - `k8s_namespace_state: absent` deletes the namespace, then its PVs. Host directories are never touched.
+- **No `fsGroup`:** the kubelet would chown every file of the volume to it, whole media libraries included. Pods run
+  as the uid/gid that owns the directories instead (`runAsUser`/`runAsGroup`), and apps share files the Unix way:
+  a common group, setgid directories, a umask that keeps files group-writable.
+
 ## Limits
 
 - **`-vvv` prints the deployer token.** kubernetes.core's action plugin copies the raw task arguments, `api_key`
@@ -82,3 +117,4 @@ Same model as the k3s role ("App deployment" in its About.md); this role holds t
 | `defaults/main.yaml` | Cluster settings (`k8s`), `autobott_k8s_version`, inputs of `namespace.yaml` |
 | `tasks/main.yaml` | Cluster checks, first role of the play |
 | `tasks/namespace.yaml` | Shared by app roles: namespace, robot access to it, 1h deployer token; or deletes the namespace |
+| `tasks/volumes.yaml` | Imported by `namespace.yaml`: the app's host directories as local PVs reserved for its claims |

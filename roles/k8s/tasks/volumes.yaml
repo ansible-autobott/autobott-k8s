@@ -1,0 +1,253 @@
+---
+# ============================================================================================================
+# K8s app volumes (imported by namespace.yaml)
+# ============================================================================================================
+# Root side, with the admin kubeconfig: turns the host directories of k8s_namespace_volumes into local
+# PersistentVolumes named <namespace>-<name>, each reserved (claimRef) for the claim <name> of the app's namespace.
+# The app role then creates that claim, with volumeName: <namespace>-<name>. The deployer robot cannot create
+# PersistentVolumes, and Pod Security keeps hostPath out of app pods. See About.md ("Host directories: local
+# PersistentVolumes").
+#
+# Reads k8s_namespace, k8s_namespace_volumes, k8s_namespace_state and k8s_config (set by namespace.yaml).
+
+# Runs with an empty list too: the PVs of volumes the role dropped get deleted
+- name: PersistentVolumes for the host directories of {{ k8s_namespace }}
+  when: k8s_namespace_state == 'present'
+  module_defaults:
+    group/kubernetes.core.k8s:
+      kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+  block:
+    - name: Fail if a volume has no valid name or no absolute path
+      ansible.builtin.assert:
+        that:
+          - k8s_volumes_names | unique | length == k8s_volumes_names | length
+          - k8s_volumes_names | reject('match', '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$') | list | length == 0
+          - k8s_namespace_volumes | map(attribute='path') | map('string') | reject('match', '/') | list | length == 0
+        fail_msg: >-
+          k8s_namespace_volumes of {{ k8s_namespace }}: every volume needs a unique name (a DNS label: lowercase
+          letters, digits and '-') and an absolute path, got
+          {{ k8s_namespace_volumes | map(attribute='name') | zip(k8s_namespace_volumes | map(attribute='path'))
+             | map('join', ': ') | join(', ') }}.
+        quiet: true
+      vars:
+        k8s_volumes_names: "{{ k8s_namespace_volumes | map(attribute='name') | map('string') | list }}"
+
+    # The file module gives the parent directories it creates the owner and mode of the target: create the missing
+    # ones as root first, so the app's uid owns its own directories only. Existing parents are never changed.
+    - name: Find the parents of the state directories
+      ansible.builtin.stat:
+        path: "{{ item.path | dirname }}"
+      loop: "{{ k8s_namespace_volumes | selectattr('owner', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.name }}: {{ item.path | dirname }}"
+      register: k8s_volumes_parents
+
+    - name: Create the missing parents of the state directories
+      ansible.builtin.file:
+        path: "{{ item.item.path | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: "{{ k8s_volumes_parents.results | rejectattr('stat.exists') | list }}"
+      loop_control:
+        label: "{{ item.item.name }}: {{ item.item.path | dirname }}"
+
+    # State directories (app config, databases): root keeps them, and their subdirectories, as the app's own
+    - name: Create the state directories of {{ k8s_namespace }}
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group | default(omit) }}"
+        mode: "{{ item.mode | default('0750') }}"
+      loop: "{{ k8s_namespace_volumes | selectattr('owner', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.name }}: {{ item.path }}"
+
+    - name: Create the subdirectories of the state directories
+      ansible.builtin.file:
+        path: "{{ item.0.path }}/{{ item.1 }}"
+        state: directory
+        owner: "{{ item.0.owner }}"
+        group: "{{ item.0.group | default(omit) }}"
+        mode: "{{ item.0.mode | default('0750') }}"
+      loop: "{{ k8s_namespace_volumes | selectattr('owner', 'defined') | subelements('subdirs', skip_missing=true) }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.0.path }}/{{ item.1 }}"
+
+    # Shared directories (media, downloads) hold data of other apps and of Samba: never created or changed here.
+    # Without this check a missing one leaves the app's pod stuck in ContainerCreating.
+    - name: Find the shared directories of {{ k8s_namespace }}
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+        follow: true
+      loop: "{{ k8s_namespace_volumes | rejectattr('owner', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.name }}: {{ item.path }}"
+      register: k8s_volumes_shared_dirs
+
+    - name: Fail if a shared directory does not exist
+      ansible.builtin.assert:
+        that:
+          - item.stat.isdir | default(false)
+        fail_msg: >-
+          Volume '{{ item.item.name }}' of namespace {{ k8s_namespace }}: host directory {{ item.item.path }} does not
+          exist. It holds shared data, so autobott-k8s does not create it: create it on the host, or set create: true
+          on the volume.
+        quiet: true
+      loop: "{{ k8s_volumes_shared_dirs.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    # A local PV is pinned to the node that holds its directory (nodeAffinity): its pods only run there
+    - name: Pick the node that holds the host directories
+      when: k8s_namespace_volumes | length > 0
+      block:
+        - name: Find the nodes of the cluster
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Node
+          register: k8s_volumes_nodes
+
+        - name: Fail if k8s.storage_node is not a node of the cluster
+          when: k8s_config.storage_node | length > 0
+          ansible.builtin.assert:
+            that:
+              - k8s_config.storage_node in k8s_volumes_node_names
+            fail_msg: >-
+              k8s.storage_node '{{ k8s_config.storage_node }}' is not a node of this cluster
+              (nodes: {{ k8s_volumes_node_names | join(', ') }})
+            quiet: true
+          vars:
+            k8s_volumes_node_names: "{{ k8s_volumes_nodes.resources | map(attribute='metadata.name') | list }}"
+
+        - name: Fail if the cluster has several nodes and k8s.storage_node is not set
+          when: k8s_config.storage_node | length == 0
+          ansible.builtin.assert:
+            that:
+              - k8s_volumes_nodes.resources | length == 1
+            fail_msg: >-
+              this cluster has {{ k8s_volumes_nodes.resources | length }} nodes: set k8s.storage_node to the node that
+              holds the host directories
+            quiet: true
+
+        - name: Use the hostname label of the storage node
+          ansible.builtin.set_fact:
+            k8s_volumes_hostname: >-
+              {{ (k8s_volumes_nodes.resources
+                  | selectattr('metadata.name', 'equalto', k8s_config.storage_node or k8s_volumes_nodes.resources[0].metadata.name)
+                  | first).metadata.labels['kubernetes.io/hostname'] }}
+
+    - name: Find the PersistentVolumes of {{ k8s_namespace }}
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: PersistentVolume
+        label_selectors:
+          - autobott-k8s/namespace={{ k8s_namespace }}
+      register: k8s_volumes_existing
+
+    # The volume source of a PV is immutable. A Released PV is deleted and created again below, with the new path.
+    - name: Fail if the host directory of a volume changed
+      when:
+        - k8s_volumes_pv | length > 0
+        - k8s_volumes_pv.status.phase != 'Released'
+      ansible.builtin.assert:
+        that:
+          - k8s_volumes_pv.spec.local.path == item.path
+        fail_msg: >-
+          PV {{ k8s_volumes_pv.metadata.name }} points at {{ k8s_volumes_pv.spec.local.path }}, the role now wants
+          {{ item.path }}. A PV's path can't change: remove the app (state: absent) and deploy it again, or delete its
+          claim and the PV by hand (the host data stays).
+        quiet: true
+      loop: "{{ k8s_namespace_volumes }}"
+      loop_control:
+        label: "{{ item.name }}"
+      vars:
+        k8s_volumes_pv: >-
+          {{ k8s_volumes_existing.resources | selectattr('metadata.name', 'equalto', k8s_namespace ~ '-' ~ item.name)
+             | first | default({}) }}
+
+    # Retain keeps a PV Released, with the old claim's uid, after its claim is deleted (app removed, claim deleted
+    # by hand): no claim can bind it again. Deleting it keeps the host data, and the apply below creates it again.
+    - name: Delete the released PersistentVolumes of {{ k8s_namespace }}
+      kubernetes.core.k8s:
+        api_version: v1
+        kind: PersistentVolume
+        name: "{{ item.metadata.name }}"
+        state: absent
+        wait: true
+      loop: "{{ k8s_volumes_existing.resources | selectattr('status.phase', 'equalto', 'Released') | list }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    # No wait: a bound PV is only deleted once the app role has deleted its claim
+    - name: Delete the PersistentVolumes of volumes no longer listed for {{ k8s_namespace }}
+      kubernetes.core.k8s:
+        api_version: v1
+        kind: PersistentVolume
+        name: "{{ item }}"
+        state: absent
+        wait: false
+      loop: >-
+        {{ k8s_volumes_existing.resources | rejectattr('status.phase', 'equalto', 'Released')
+           | map(attribute='metadata.name') | list | difference(k8s_volumes_pv_names) }}
+      vars:
+        k8s_volumes_pv_names: >-
+          {{ k8s_namespace_volumes | map(attribute='name') | map('regex_replace', '^', k8s_namespace ~ '-') | list }}
+
+    - name: Reserve a PersistentVolume for each volume of {{ k8s_namespace }}
+      kubernetes.core.k8s:
+        apply: true
+        server_side_apply:
+          field_manager: autobott-k8s
+          force_conflicts: true
+        definition:
+          apiVersion: v1
+          kind: PersistentVolume
+          metadata:
+            name: "{{ k8s_namespace }}-{{ item.name }}"
+            labels:
+              app.kubernetes.io/managed-by: autobott-k8s
+              autobott-k8s/namespace: "{{ k8s_namespace }}"
+          spec:
+            # Nominal: a local PV doesn't limit the space its pods use
+            capacity:
+              storage: 1Gi
+            accessModes:
+              - ReadWriteOnce
+            storageClassName: ""
+            persistentVolumeReclaimPolicy: Retain
+            volumeMode: Filesystem
+            # Only the claim <name> of this namespace can bind it
+            claimRef:
+              kind: PersistentVolumeClaim
+              namespace: "{{ k8s_namespace }}"
+              name: "{{ item.name }}"
+            local:
+              path: "{{ item.path }}"
+            nodeAffinity:
+              required:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: In
+                        values:
+                          - "{{ k8s_volumes_hostname }}"
+      loop: "{{ k8s_namespace_volumes }}"
+      loop_control:
+        label: "{{ k8s_namespace }}-{{ item.name }}: {{ item.path }}"
+
+# After namespace.yaml deleted the namespace: its claims are gone, so the PVs are Released. The host directories
+# stay as they are.
+- name: Delete the PersistentVolumes of the namespace {{ k8s_namespace }}
+  when: k8s_namespace_state == 'absent'
+  kubernetes.core.k8s:
+    kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+    api_version: v1
+    kind: PersistentVolume
+    label_selectors:
+      - autobott-k8s/namespace={{ k8s_namespace }}
+    delete_all: true
+    state: absent
+    wait: true

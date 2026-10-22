@@ -11,6 +11,17 @@
 #   k8s_namespace               the app's namespace (required)
 #   k8s_namespace_pod_security  Pod Security level enforced on it: baseline (default) or restricted
 #   k8s_namespace_state         present (default), or absent to delete the namespace and everything in it
+#   k8s_namespace_volumes       host directories the app mounts (default []), each a local PersistentVolume named
+#                               <namespace>-<name> that only the claim <name> of the namespace can bind
+#                               (tasks/volumes.yaml). A list of:
+#                                 name     the claim name (a DNS label)
+#                                 path     absolute host directory
+#                                 owner    with owner, a state directory: root keeps path and each path/<subdir>
+#                                 group    as directories with owner, group and mode (default "0750")
+#                                 mode
+#                                 subdirs
+#                               Without owner, a shared directory: it must already exist, and root never changes it.
+#                               With absent, the namespace's PVs are deleted; host directories are never touched.
 # Output:
 #   k8s_config                  the merged cluster settings (k8s_defaults + k8s)
 #   k8s_deployer_token          the token is k8s_deployer_token.stdout, kept in memory only (present only)
@@ -162,3 +173,7 @@
     name: "{{ k8s_namespace }}"
     state: absent
     wait: true
+
+# Last: with absent, the namespace deletion above releases the claims before their PVs are deleted
+- name: Host directories of the app as PersistentVolumes
+  ansible.builtin.import_tasks: volumes.yaml
