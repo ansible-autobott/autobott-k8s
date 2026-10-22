@@ -20,7 +20,10 @@
 #                                 group    as directories with owner, group and mode (default "0750")
 #                                 mode
 #                                 subdirs
+#                                 create   with true, a shared directory that root creates when it is missing, with
+#                                          owner, group and mode, and never changes afterwards
 #                               Without owner, a shared directory: it must already exist, and root never changes it.
+#                               A state directory belongs to one volume of one namespace: the run fails otherwise.
 #                               With absent, the namespace's PVs are deleted; host directories are never touched.
 # Output:
 #   k8s_config                  the merged cluster settings (k8s_defaults + k8s)

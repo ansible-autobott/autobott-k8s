@@ -59,7 +59,8 @@
           {%- endfor -%}
           {%- for volume in k8s_jellyfin_config.volumes -%}
           {%- set ns.volumes = ns.volumes + [{'name': volume.name, 'path': volume.path}
-                | combine({'owner': k8s_jellyfin_config.uid, 'group': k8s_jellyfin_config.gid, 'mode': '2770'}
+                | combine({'owner': k8s_jellyfin_config.uid, 'group': k8s_jellyfin_config.gid, 'mode': '2770',
+                           'create': true}
                           if volume.create | default(false) | bool else {})] -%}
           {%- endfor -%}
           {{ ns.volumes }}

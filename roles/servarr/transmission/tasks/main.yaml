@@ -57,7 +57,8 @@
             mode: "0750"
           - >-
             {{ {'name': 'downloads', 'path': k8s_transmission_config.downloads.path}
-               | combine({'owner': k8s_transmission_config.uid, 'group': k8s_transmission_config.gid, 'mode': '2770'}
+               | combine({'owner': k8s_transmission_config.uid, 'group': k8s_transmission_config.gid, 'mode': '2770',
+                          'create': true}
                          if k8s_transmission_config.downloads.create | default(false) | bool else {}) }}
 
     - name: Deploy as the deploy user

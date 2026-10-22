@@ -45,7 +45,8 @@
                 'owner': k8s_xbvr_config.uid, 'group': k8s_xbvr_config.gid, 'mode': '0750'}]) -%}
           {%- for volume in k8s_xbvr_config.volumes -%}
           {%- set ns.volumes = ns.volumes + [{'name': volume.name, 'path': volume.path}
-                | combine({'owner': k8s_xbvr_config.uid, 'group': k8s_xbvr_config.gid, 'mode': '2770'}
+                | combine({'owner': k8s_xbvr_config.uid, 'group': k8s_xbvr_config.gid, 'mode': '2770',
+                           'create': true}
                           if volume.create | default(false) | bool else {})] -%}
           {%- endfor -%}
           {{ ns.volumes }}

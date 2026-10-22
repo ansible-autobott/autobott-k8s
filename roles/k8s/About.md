@@ -88,7 +88,12 @@ PersistentVolumes that root sets up: `tasks/volumes.yaml`, imported by `namespac
   - a volume with `owner` is a state directory (app config, databases): root creates it and its `subdirs` with that
     owner, group and mode (default `0750`), and keeps them so;
   - a volume without `owner` is shared data: it must already exist, and root never changes it. A missing one fails
-    the run, naming the volume and the path, instead of leaving the pod stuck in `ContainerCreating`.
+    the run, naming the volume and the path, instead of leaving the pod stuck in `ContainerCreating`;
+  - a volume with `owner` and `create: true` is shared data that root creates when it is missing (the app roles'
+    `create: true`: `uid:gid`, mode `2770`). An existing one is never changed, so two namespaces can declare it
+    with different users;
+  - a state directory belongs to one volume of one namespace. The run fails if another volume, or a PV of another
+    namespace, already uses it (e.g. after renaming a role's namespace): two apps on one SQLite database corrupt it.
 - **Lifecycle** (PVs use `Retain`: deleting a PV or a claim never deletes host data):
   - the PVs of the namespace that the role no longer lists are deleted; a bound one goes once the app's claim is
     gone;

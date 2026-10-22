@@ -37,8 +37,8 @@ k8s_servarr_defaults:
   #   - name: media             claim name (a DNS label), listed in the volumes of the apps
   #     path: /srv/media        absolute host directory
   #     read_only: false        mount it read-only
-  #     create: false           true: root creates it, owned by uid:gid with mode 2770 (setgid). Otherwise it must
-  #                             exist, and autobott-k8s never changes it.
+  #     create: false           true: root creates it when it is missing, owned by uid:gid with mode 2770
+  #                             (setgid). Otherwise it must exist. An existing directory is never changed.
   volumes: []
 
   apps:
