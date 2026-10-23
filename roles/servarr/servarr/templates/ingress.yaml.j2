@@ -31,6 +31,9 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ app }}-bypass
+  annotations:
+    # HTTPS only: the API key never travels over plain HTTP (the main route takes the request there, Authelia refuses)
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
 spec:
   ingressClassName: {{ k8s_config.ingress.class }}
   rules:

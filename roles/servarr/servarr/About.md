@@ -60,7 +60,7 @@ behind the cluster's Authelia, without a login of their own.
     them to anyone.
   - An entry is an absolute path of letters, digits and `._~/-`, without a trailing `/`, and not `/` alone: `/` would
     put the whole app outside Authelia. The run fails otherwise, naming the app and the entry.
-  - A bypassed path also answers over plain HTTP (no Authelia in front to refuse it): send the API key over HTTPS.
+  - Bypassed paths answer over HTTPS only (`websecure` entrypoint): over plain HTTP Authelia refuses them (`400`).
   - This repo doesn't prune, so the role deletes `<app>-bypass` itself, before it applies anything else: when
     `bypass` is emptied, and with the app when its `state` is `absent`. A shorter list is applied as it is.
 - **whisparr's settings in its `config.xml`:** whisparr 2.0 reads no `WHISPARR__*` variable (its binaries have no
