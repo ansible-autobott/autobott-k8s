@@ -145,9 +145,11 @@
               - {api_version: networking.k8s.io/v1, kind: Ingress, suffix: ""}
               - {api_version: v1, kind: PersistentVolumeClaim, suffix: "-config"}
 
-        # One template per resource kind, applied in the order of k8s_servarr_manifests: the claims before the
-        # Deployments that mount them (wait: true waits for their pods). The manifests don't set the namespace: the
-        # task does. Same apply as roles/webservices/sample-content.
+        # One template per resource kind, applied in the order of k8s_servarr_manifests. The apps have no login of
+        # their own: the NetworkPolicies go first, so no pod starts unisolated, and the Ingresses, with Authelia's
+        # Middleware, before the Deployments. The claims also go before the Deployments that mount them (wait: true
+        # waits for their pods). The manifests don't set the namespace: the task does. Same apply as
+        # roles/webservices/sample-content.
         - name: Apply the servarr manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_servarr_config.namespace }}"
@@ -167,8 +169,8 @@
           no_log: "{{ item.kind == 'Secret' }}"
           vars:
             k8s_servarr_manifests:
+              - netpol.yaml.j2
               - pvc.yaml.j2
-              - deployment.yaml.j2
               - service.yaml.j2
               - ingress.yaml.j2
-              - netpol.yaml.j2
+              - deployment.yaml.j2

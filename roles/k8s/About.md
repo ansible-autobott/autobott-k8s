@@ -110,6 +110,9 @@ behind the Middleware.
   the Middleware up (the robot can't read Middlewares) and fails the run when it's missing: deploy Authelia first
   (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A dry run (`--check`) with `run_role_k8s_authelia` on
   passes without it: Authelia's own dry run doesn't create the Middleware, its real run does, before the apps.
+- **Isolated before it starts:** an app whose own login is off applies its NetworkPolicy and its Ingress before its
+  workload. Otherwise its first pods (a new namespace has no NetworkPolicy) would answer any pod of the cluster, and
+  pods rolled out before their Ingress gets the Middleware would answer through Traefik, without Authelia.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
   VM's port 443), with Traefik's self-signed certificate.

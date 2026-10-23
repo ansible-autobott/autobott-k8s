@@ -78,7 +78,9 @@ contacted):
 
 Ansible connects over SSH like autobott and talks to the API from the host (it is not reachable from outside):
 - **root** (admin kubeconfig) only bootstraps: `roles/k8s/tasks/namespace.yaml` creates the app's namespace, binds
-  the robot account `autobott-system/autobott-deployer` to it, and mints a 1h token kept in memory;
+  the robot account `autobott-system/autobott-deployer` to it, and mints a 1h token kept in memory; for an app behind
+  single sign-on it first checks that the cluster's Authelia Middleware exists. The robot can't create Traefik
+  Middlewares, so root also applies that one (`web-base/authelia`);
 - **the app role** then applies its manifests as the unprivileged `kubeops` user with that token.
 
 The robot account, `kubeops` and the public server CA are created by autobott's k3s role. See `roles/k8s/About.md`.
@@ -128,6 +130,10 @@ Key rules:
   read-only root filesystem and no ServiceAccount token
 - An app's default Ingress host is `<app>.{{ k8s_config.domain }}`, in the cluster domain `k8s.domain` (see "Domain"
   in `roles/k8s/About.md`); the app's own host setting overrides it
+- An app behind the cluster's Authelia turns its own login off, annotates its Ingress with
+  `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`, passes `k8s_namespace_sso: true`
+  in the `namespace.yaml` import, and applies its NetworkPolicy and Ingress before its workload (see "Single sign-on"
+  in `roles/k8s/About.md`)
 - Host directories (app data, media): pass them to `namespace.yaml` as `k8s_namespace_volumes`, which turns each into
   a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim (`volumeName:
   <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in `roles/k8s/About.md`
@@ -164,7 +170,7 @@ inventory vagrant generates.
 |------|---------|
 | `autobott-k8s.yaml` | Main playbook — add new roles here |
 | `roles/k8s/defaults/main.yaml` | Cluster settings; contains `autobott_k8s_version` — bump before release |
-| `roles/k8s/tasks/namespace.yaml` | Shared by app roles: namespace, robot access, deployer token |
+| `roles/k8s/tasks/namespace.yaml` | Shared by app roles: namespace, robot access, deployer token, Middleware check |
 | `roles/k8s/tasks/volumes.yaml` | Imported by `namespace.yaml`: host directories as local PVs reserved for the app's claims |
 | `roles/webservices/sample-content` | Sample app — the template for new app roles |
 | `Makefile` | All commands — read before running anything |

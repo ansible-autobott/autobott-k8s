@@ -41,7 +41,9 @@ behind the cluster's Authelia, without a login of their own.
     namespace, checks that the Middleware exists and fails the run otherwise (`k8s_namespace_sso`, set when an app is
     `present`).
   - `External` is safe because only Traefik reaches the apps from outside their namespace: the NetworkPolicies let
-    in the ingress controller and the namespace's own pods, nothing else.
+    in the ingress controller and the namespace's own pods, nothing else. The role applies them first, and the
+    Ingresses before the Deployments, so no app runs without its login before it is isolated and behind Authelia
+    (a first deploy, or the Ingress of an older deploy that has no Middleware yet).
 - **whisparr's settings in its `config.xml`:** whisparr 2.0 reads no `WHISPARR__*` variable (its binaries have no
   support for options from the environment, unlike sonarr's), so the environment above does nothing for it. An init
   container, `config-xml` (whisparr's image, with its own `sh`, `sed` and `grep`), writes `AuthenticationMethod
