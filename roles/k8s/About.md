@@ -66,6 +66,25 @@ Same model as the k3s role ("App deployment" in its About.md); this role holds t
 - **No pruning:** a resource removed from a template stays in the cluster. Delete it by hand, or remove the app
   (`state: absent`) and deploy it again.
 
+## Domain
+
+`k8s.domain` (default `k3s.localhost`) is the domain the apps answer under: the default Ingress host of every app
+role is `<app>.<domain>` (`sample`, `sonarr`, `radarr`, `lidarr`, `whisparr`, `prowlarr`, `transmission`, `jellyfin`,
+`kavita`, `stash`, `xbvr`, `romm`). An app's own host setting (`ingress.host`, `apps.<app>.host` in the servarr role)
+still overrides it, and an empty `ingress.host` in sample-content still means "no host": the catch-all page.
+
+- **One line for a real host:** `k8s: {domain: example.com}` in the host's inventory moves every app to
+  `<app>.example.com`. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
+- **One domain for all the apps:** a single cookie on the domain can then cover them all, which is what Authelia's
+  single sign-on needs. A cookie domain needs a dot (Authelia refuses one without), so the domain needs one too.
+- **The default fits the vagrant VM:** browsers and curl resolve every `*.localhost` name to the local machine, so
+  `http://<app>.k3s.localhost:8083/` reaches the VM (vagrant forwards 8083 to its port 80) without DNS. Plain
+  `localhost` would have no dot, hence `k3s.localhost`.
+- **`k8s_config` is also a default of this role:** the app roles' defaults read `k8s_config.domain`, and their config
+  merge runs before `tasks/namespace.yaml` sets `k8s_config` as a fact. As a role default (the same merge of
+  `k8s_defaults` and `k8s`) it resolves in an app role that runs alone (`-t role_k8s_<app>`), when no task of this
+  role has run.
+
 ## Host directories: local PersistentVolumes
 
 Apps whose data stays on the host (media libraries, downloads, app state on ZFS) mount it through `local`

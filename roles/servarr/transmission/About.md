@@ -73,7 +73,7 @@ local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local Persiste
 | `web_ui` | flood `v1.0.1` | `{flood, version, sha256}` |
 | `settings` | `{}` | other settings.json keys |
 | `autoclean`, `autoclean_schedule` | `[]`, `"0 4 * * *"` | cleanup targets `{name, target, days}` and schedule |
-| `ingress.host` | `transmission.localhost` | web UI at `http://<host>/transmission/web/` |
+| `ingress.host` | `transmission.<k8s.domain>` | web UI at `http://<host>/transmission/web/` |
 | `resources` | 10m CPU / 64Mi requested, 1Gi limit | |
 
 | File | Purpose |

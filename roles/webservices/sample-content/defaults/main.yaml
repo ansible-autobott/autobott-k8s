@@ -27,8 +27,9 @@ k8s_sample_content_defaults:
   nginx_version: 1.30.5-alpine
 
   ingress:
-    # Host the page answers on. Browsers and curl resolve *.localhost to the local machine, so on the vagrant VM
-    # it works without DNS: http://sample.localhost:8083/ (vagrant forwards 8083 to the VM's port 80).
+    # Host the page answers on, in the cluster domain (k8s.domain). Browsers and curl resolve *.localhost to the local
+    # machine, so on the vagrant VM it works without DNS: http://sample.k3s.localhost:8083/ (vagrant forwards 8083 to
+    # the VM's port 80).
     # Empty: no host and the lowest priority, so the page answers every request that no other Ingress matches,
     # like the k3s role's sample content (turn that one off then: k3s.sample_content: false).
-    host: sample.localhost
+    host: "sample.{{ k8s_config.domain }}"

@@ -40,8 +40,9 @@ k8s_kavita_defaults:
   volumes: []
 
   ingress:
-    # Host Kavita answers on. *.localhost works without DNS on the vagrant VM: http://kavita.localhost:8083/
-    host: kavita.localhost
+    # Host Kavita answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
+    # http://kavita.k3s.localhost:8083/
+    host: "kavita.{{ k8s_config.domain }}"
 
   resources:
     requests:

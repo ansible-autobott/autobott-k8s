@@ -44,7 +44,7 @@ make vagrant-provision     # install k3s on it with AutoBott
 make vagrant-run           # deploy the apps enabled in inventory/host_vars/
 ```
 
-Then open http://sample.localhost:8083/. `make help` lists every command.
+Then open http://sample.k3s.localhost:8083/. `make help` lists every command.
 
 ## Documentation
 

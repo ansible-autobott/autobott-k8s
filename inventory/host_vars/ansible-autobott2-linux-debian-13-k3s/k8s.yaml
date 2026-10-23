@@ -10,13 +10,13 @@
 # Sample content
 #============================================================================================================
 # nginx serving a static page behind an Ingress, see roles/webservices/sample-content.
-# From your machine: http://sample.localhost:8083/ (vagrant forwards 8083 to the VM's port 80)
+# From your machine: http://sample.k3s.localhost:8083/ (vagrant forwards 8083 to the VM's port 80)
 run_role_k8s_sample_content: true
 
 #============================================================================================================
 # Servarr
 #============================================================================================================
-# The *arr apps in the servarr namespace, see roles/servarr/servarr. http://<app>.localhost:8083/
+# The *arr apps in the servarr namespace, see roles/servarr/servarr. http://<app>.k3s.localhost:8083/
 # The VM has no media disks: root creates /srv/media and /srv/downloads, which the other servarr roles reuse.
 run_role_k8s_servarr: true
 k8s_servarr:
@@ -31,7 +31,7 @@ k8s_servarr:
     prowlarr: {state: present}
 
 # Transmission in its own namespace, see roles/servarr/transmission.
-# http://transmission.localhost:8083/transmission/web/ (user transmission, password vagrant-only)
+# http://transmission.k3s.localhost:8083/transmission/web/ (user transmission, password vagrant-only)
 run_role_k8s_transmission: true
 k8s_transmission:
   # not the *arrs' user: the shared downloads work through the group
@@ -44,7 +44,7 @@ k8s_transmission:
     - {name: sonarr, target: /srv/downloads/tv-sonarr, days: 16}
 
 # Jellyfin in its own namespace, with the media of the servarr role read-only, see roles/servarr/jellyfin.
-# http://jellyfin.localhost:8083/
+# http://jellyfin.k3s.localhost:8083/
 run_role_k8s_jellyfin: true
 k8s_jellyfin:
   volumes:
@@ -53,21 +53,21 @@ k8s_jellyfin:
   allowed_namespaces: [servarr]
 
 # Kavita in its own namespace, with the media of the servarr role as its library, see roles/servarr/kavita.
-# http://kavita.localhost:8083/
+# http://kavita.k3s.localhost:8083/
 run_role_k8s_kavita: true
 k8s_kavita:
   volumes:
     - {name: books, path: /srv/media}
 
 # Stash in its own namespace, with the media of the servarr role as its library, see roles/servarr/stash.
-# http://stash.localhost:8083/ (setup wizard on the first visit)
+# http://stash.k3s.localhost:8083/ (setup wizard on the first visit)
 run_role_k8s_stash: true
 k8s_stash:
   volumes:
     - {name: library, path: /srv/media}
 
 # XBVR in its own namespace, with the media of the servarr role as its library, see roles/servarr/xbvr.
-# http://xbvr.localhost:8083/ (user admin, password vagrant-only)
+# http://xbvr.k3s.localhost:8083/ (user admin, password vagrant-only)
 run_role_k8s_xbvr: true
 k8s_xbvr:
   volumes:
@@ -75,7 +75,7 @@ k8s_xbvr:
   # test VM only; on a real host the password goes in the inventory secrets
   ui: {username: admin, password: vagrant-only}
 
-# RomM with its MariaDB in its own namespace, see roles/servarr/romm. http://romm.localhost:8083/
+# RomM with its MariaDB in its own namespace, see roles/servarr/romm. http://romm.k3s.localhost:8083/
 run_role_k8s_romm: true
 k8s_romm:
   # test VM only; on a real host both go in the inventory secrets

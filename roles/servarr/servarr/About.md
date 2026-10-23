@@ -84,7 +84,7 @@ For each app, on a host where autobott installed it:
 | `volumes` | `[]` | shared host directories: `{name, path, read_only: false, create: false}` |
 | `apps.<app>.state` | `absent` | `present` deploys the app |
 | `apps.<app>.version` | see the table above | image tag |
-| `apps.<app>.port`, `host` | app port, `<app>.localhost` | Service port and Ingress host |
+| `apps.<app>.port`, `host` | app port, `<app>.<k8s.domain>` | Service port and Ingress host |
 | `apps.<app>.auth_method` | `Forms` | `Forms`, `Basic`, `External` or `None` |
 | `apps.<app>.config_dir` | `""` (`<data_dir>/<app>`) | the app's config directory |
 | `apps.<app>.volumes` | `[]` | names of the shared volumes it mounts |

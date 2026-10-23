@@ -80,9 +80,9 @@ k8s_transmission_defaults:
   autoclean_schedule: "0 4 * * *"
 
   ingress:
-    # Host the web UI answers on. *.localhost works without DNS on the vagrant VM:
-    # http://transmission.localhost:8083/transmission/web/
-    host: transmission.localhost
+    # Host the web UI answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
+    # http://transmission.k3s.localhost:8083/transmission/web/
+    host: "transmission.{{ k8s_config.domain }}"
 
   resources:
     requests:

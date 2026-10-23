@@ -58,5 +58,5 @@ namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: l
 | `data_dir` | `/var/lib/autobott-k8s/stash` | stash's data, at its host path |
 | `config_file` | `config.yml` | config file in `data_dir` |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
-| `ingress.host` | `stash.localhost` | |
+| `ingress.host` | `stash.<k8s.domain>` | |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |

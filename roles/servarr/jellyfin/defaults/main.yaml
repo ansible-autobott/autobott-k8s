@@ -54,8 +54,9 @@ k8s_jellyfin_defaults:
   published_url: ""
 
   ingress:
-    # Host jellyfin answers on. *.localhost works without DNS on the vagrant VM: http://jellyfin.localhost:8083/
-    host: jellyfin.localhost
+    # Host jellyfin answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
+    # http://jellyfin.k3s.localhost:8083/
+    host: "jellyfin.{{ k8s_config.domain }}"
 
   resources:
     requests:

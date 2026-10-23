@@ -42,8 +42,9 @@ k8s_stash_defaults:
   volumes: []
 
   ingress:
-    # Host stash answers on. *.localhost works without DNS on the vagrant VM: http://stash.localhost:8083/
-    host: stash.localhost
+    # Host stash answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
+    # http://stash.k3s.localhost:8083/
+    host: "stash.{{ k8s_config.domain }}"
 
   resources:
     requests:

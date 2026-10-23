@@ -48,8 +48,9 @@ k8s_servarr_defaults:
       # ghcr.io/home-operations/sonarr: the last v4 build. v5 is a pre-release whose database upgrade is one way.
       version: 4.0.20.3012
       port: 8989
-      # Host the app answers on. *.localhost works without DNS on the vagrant VM: http://sonarr.localhost:8083/
-      host: sonarr.localhost
+      # Host the app answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
+      # http://sonarr.k3s.localhost:8083/
+      host: "sonarr.{{ k8s_config.domain }}"
       # Forms (login page), Basic, External (an auth proxy in front of it) or None
       auth_method: Forms
       # Empty: <data_dir>/sonarr
@@ -69,7 +70,7 @@ k8s_servarr_defaults:
       # ghcr.io/home-operations/radarr: upstream's stable release
       version: 6.4.4.10685
       port: 7878
-      host: radarr.localhost
+      host: "radarr.{{ k8s_config.domain }}"
       auth_method: Forms
       config_dir: ""
       volumes: []
@@ -85,7 +86,7 @@ k8s_servarr_defaults:
       # ghcr.io/home-operations/lidarr: develop channel, the image has no stable builds
       version: 3.1.6.5078
       port: 8686
-      host: lidarr.localhost
+      host: "lidarr.{{ k8s_config.domain }}"
       auth_method: Forms
       config_dir: ""
       volumes: []
@@ -101,7 +102,7 @@ k8s_servarr_defaults:
       # ghcr.io/home-operations/whisparr: nightly channel, as in autobott
       version: 2.0.0.2151
       port: 6969
-      host: whisparr.localhost
+      host: "whisparr.{{ k8s_config.domain }}"
       auth_method: Forms
       config_dir: ""
       volumes: []
@@ -117,7 +118,7 @@ k8s_servarr_defaults:
       # ghcr.io/home-operations/prowlarr: upstream's stable release
       version: 2.6.5.5623
       port: 9696
-      host: prowlarr.localhost
+      host: "prowlarr.{{ k8s_config.domain }}"
       auth_method: Forms
       config_dir: ""
       volumes: []

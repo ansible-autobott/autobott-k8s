@@ -57,5 +57,5 @@ the host, MariaDB in the Docker volume `romm_mysql_data`.
 | `db_dir` | `/var/lib/autobott-k8s/romm/mariadb` | MariaDB's data |
 | `db_pass`, `app_secret` | `""` | required, inventory secrets |
 | `integration` | all `""` | metadata providers' keys, inventory secrets |
-| `ingress.host` | `romm.localhost` | |
+| `ingress.host` | `romm.<k8s.domain>` | |
 | `resources`, `mariadb_resources` | 50m / 512Mi, 2Gi limit; 10m / 128Mi, 1Gi limit | |

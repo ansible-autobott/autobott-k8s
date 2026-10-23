@@ -41,6 +41,11 @@ k8s_defaults:
     service_account: autobott-deployer
     token_duration: 1h
 
+  # Domain of the apps: each app's default host is <app>.<domain>, and Authelia's cookie covers it. It needs a dot:
+  # Authelia refuses a cookie domain without one. Any *.localhost name reaches the vagrant VM without DNS, hence the
+  # default. On a real host set your own, e.g. k8s: {domain: example.com}.
+  domain: k3s.localhost
+
   # Ingress controller: the IngressClass of the app Ingresses, and the controller pods that the app
   # NetworkPolicies let in
   ingress:
@@ -55,6 +60,10 @@ k8s_defaults:
 
   # TZ of the app containers: autobott's host timezone. Empty: UTC.
   timezone: "{{ linux_basic.timezone | default('') }}"
+
+# The merged settings (k8s_defaults + k8s) that every role reads. The tasks of this role also set it as a fact, but
+# an app role run alone (-t role_k8s_<app>) reads it for its default host before any of them ran.
+k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
 
 # Inputs of tasks/namespace.yaml, set per app in the vars of the import:
 # Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let

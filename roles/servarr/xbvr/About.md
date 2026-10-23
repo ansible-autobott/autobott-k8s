@@ -49,5 +49,5 @@ directory and the libraries stay in host directories, reserved for the namespace
 | `data_dir` | `/var/lib/autobott-k8s/xbvr` | XBVR's data, at its host path |
 | `ui` | `{username: "", password: ""}` | basic auth of the web UI: both or neither |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
-| `ingress.host` | `xbvr.localhost` | |
+| `ingress.host` | `xbvr.<k8s.domain>` | |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |
