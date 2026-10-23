@@ -28,6 +28,44 @@ spec:
         runAsGroup: {{ settings.gid | default(k8s_servarr_config.gid) }}
         seccompProfile:
           type: RuntimeDefault
+{% if app == 'whisparr' %}
+      initContainers:
+        # whisparr 2.0 reads no WHISPARR__* variable: what the env below sets for the other apps goes into its
+        # config.xml before every start. An element is replaced when present and added before </Config> when
+        # missing; a missing config.xml (fresh install) starts as <Config></Config>, and whisparr adds the rest.
+        - name: config-xml
+          image: ghcr.io/home-operations/{{ app }}:{{ settings.version }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              umask {{ settings.umask | default(k8s_servarr_config.umask) }}
+              f=/config/config.xml
+              [ -f "$f" ] || printf '<Config>\n</Config>\n' > "$f"
+              set_element() {
+                if grep -q "<$1>" "$f"; then
+                  sed -i "s|<$1>[^<]*</$1>|<$1>$2</$1>|" "$f"
+                else
+                  sed -i "s|</Config>|  <$1>$2</$1>\n</Config>|" "$f"
+                fi
+              }
+              set_element AuthenticationMethod External
+              set_element AuthenticationRequired Enabled
+              set_element BindAddress '*'
+              set_element Port {{ settings.port }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: {{ app }}-config
+              mountPath: /config
+            - name: tmp
+              mountPath: /tmp
+{% endif %}
       containers:
         - name: {{ app }}
           image: ghcr.io/home-operations/{{ app }}:{{ settings.version }}
@@ -37,8 +75,9 @@ spec:
             - -c
             - "umask {{ settings.umask | default(k8s_servarr_config.umask) }} && exec /usr/bin/catatonit -- /entrypoint.sh"
           env:
+            # Behind the cluster's Authelia (the Ingress's Middleware): the app's own login is off
             - name: {{ app | upper }}__AUTH__METHOD
-              value: "{{ settings.auth_method }}"
+              value: External
             - name: {{ app | upper }}__AUTH__REQUIRED
               value: Enabled
             # The environment wins over config.xml: one from a bare-OS install binds to 127.0.0.1 (autobott's

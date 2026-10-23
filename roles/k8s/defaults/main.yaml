@@ -85,3 +85,6 @@ k8s_namespace_pod_security: baseline
 k8s_namespace_state: present
 # Host directories the app mounts, as local PersistentVolumes: see the header of tasks/namespace.yaml
 k8s_namespace_volumes: []
+# true when the app's Ingresses sit behind the cluster's Authelia (k8s_sso_middleware_ref): root then refuses to
+# deploy the app while the Middleware doesn't exist
+k8s_namespace_sso: false

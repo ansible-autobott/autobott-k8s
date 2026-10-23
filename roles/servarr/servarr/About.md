@@ -5,7 +5,8 @@
 Deploys the *arr apps — sonarr, radarr, lidarr, whisparr and prowlarr — together in the `servarr` namespace. Same apps
 as autobott's bare-OS `roles/servarr/*`: their config stays in host directories, and they share the media and download
 directories with transmission, jellyfin and Samba through Unix permissions. Root reserves these directories for the
-namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local PersistentVolumes").
+namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local PersistentVolumes"). The apps sit
+behind the cluster's Authelia, without a login of their own.
 
 ## Decisions
 
@@ -26,13 +27,32 @@ namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: l
   | whisparr | `2.0.0.2151` | nightly, as in autobott |
   | prowlarr | `2.6.5.5623` | upstream stable |
 
-- **Forms login:** there is no SSO front door on the cluster (autobott puts Authelia in front of the bare-OS apps), so
-  every app asks for its own login: `<APP>__AUTH__METHOD` (`auth_method`, default `Forms`) and
-  `<APP>__AUTH__REQUIRED=Enabled`, which the apps read from the environment. On the first visit, the app asks for a
-  user and password. Everything else is set in the app's UI and stored in its config directory.
+- **Behind the cluster's Authelia:** as on autobott's bare-OS hosts, one Authelia login opens every app, and the apps
+  have no login of their own.
+  - Every app's Ingress carries the annotation of the cluster's forwardAuth Middleware (`k8s_sso_middleware_ref`,
+    `roles/k8s/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
+    logged in goes to its portal. The apps answer over HTTPS, at `https://<app>.<k8s.domain>/` (on the vagrant VM
+    `https://<app>.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`).
+  - The apps' own login is off: `<APP>__AUTH__METHOD=External` (an auth proxy in front of the app) and
+    `<APP>__AUTH__REQUIRED=Enabled`, from the environment. Everything else is set in the app's UI and stored in its
+    config directory.
+  - Authelia comes first (`run_role_k8s_authelia: true`, role `web-base/authelia`): Traefik drops a route whose
+    Middleware doesn't exist, and its requests go to whatever else answers the host. So root, before it creates the
+    namespace, checks that the Middleware exists and fails the run otherwise (`k8s_namespace_sso`, set when an app is
+    `present`).
+  - `External` is safe because only Traefik reaches the apps from outside their namespace: the NetworkPolicies let
+    in the ingress controller and the namespace's own pods, nothing else.
+- **whisparr's settings in its `config.xml`:** whisparr 2.0 reads no `WHISPARR__*` variable (its binaries have no
+  support for options from the environment, unlike sonarr's), so the environment above does nothing for it. An init
+  container, `config-xml` (whisparr's image, with its own `sh`, `sed` and `grep`), writes `AuthenticationMethod
+  External`, `AuthenticationRequired Enabled`, `BindAddress *` and `Port <port>` into `/config/config.xml` before
+  every start: it replaces an element that is there, adds a missing one before `</Config>`, and starts a missing file
+  (fresh install) as `<Config></Config>`, which whisparr completes, API key included. It runs as the app's user, with
+  its umask.
 - **Listen address and port from the environment:** `<APP>__SERVER__BINDADDRESS=*` and `<APP>__SERVER__PORT=<port>`
-  win over `config.xml`. A `config.xml` from autobott's bare-OS install binds to `127.0.0.1` (its `bind_ip`, behind
-  Caddy): without them the migrated app would only listen inside its pod and never get ready.
+  win over `config.xml` (whisparr's init container writes them into it). A `config.xml` from autobott's bare-OS
+  install binds to `127.0.0.1` (its `bind_ip`, behind Caddy): without them the migrated app would only listen inside
+  its pod and never get ready.
 - **umask wrapper:** the container runs `sh -c 'umask <umask> && exec /usr/bin/catatonit -- /entrypoint.sh'` (the
   image's entrypoint), so the files the app writes stay group-writable (`0002`) for the other apps of the media
   group.
@@ -70,8 +90,10 @@ For each app, on a host where autobott installed it:
          uid: 1001                  # id -u sonarr
          volumes: [tv, downloads]
    ```
-3. Deploy (`make run ... TAG=role_k8s_servarr`). The app keeps its database, settings and API key. Download client
-   and inter-app URLs change to the in-cluster ones above.
+3. Deploy (`make run ... TAG=role_k8s_servarr`), with the cluster's Authelia already deployed or enabled in the same
+   run. The app keeps its database, settings and the API key of its `config.xml`. Its login and listen address come
+   from the role: the environment wins over `config.xml`, and whisparr's init container rewrites its auth and bind
+   settings at every start. Download client and inter-app URLs change to the in-cluster ones above.
 
 ## Configuration Reference
 
@@ -85,7 +107,6 @@ For each app, on a host where autobott installed it:
 | `apps.<app>.state` | `absent` | `present` deploys the app |
 | `apps.<app>.version` | see the table above | image tag |
 | `apps.<app>.port`, `host` | app port, `<app>.<k8s.domain>` | Service port and Ingress host |
-| `apps.<app>.auth_method` | `Forms` | `Forms`, `Basic`, `External` or `None` |
 | `apps.<app>.config_dir` | `""` (`<data_dir>/<app>`) | the app's config directory |
 | `apps.<app>.volumes` | `[]` | names of the shared volumes it mounts |
 | `apps.<app>.uid`, `gid`, `umask` | role values | per-app override |
@@ -95,5 +116,6 @@ For each app, on a host where autobott installed it:
 |------|---------|
 | `tasks/main.yaml` | checks, host directories, namespace, deletes absent apps, applies the manifests |
 | `templates/pvc.yaml.j2` | a claim per shared volume and per app config |
-| `templates/deployment.yaml.j2`, `service.yaml.j2`, `ingress.yaml.j2` | one per present app |
+| `templates/deployment.yaml.j2` | one per present app; whisparr's with the `config-xml` init container |
+| `templates/service.yaml.j2`, `ingress.yaml.j2` | one per present app; the Ingresses behind Authelia's Middleware |
 | `templates/netpol.yaml.j2` | ingress controller → app ports; pods of the namespace → each other |

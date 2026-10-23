@@ -103,6 +103,13 @@ behind the Middleware.
 - **Traefik asks Authelia about every request** of such a route and passes it on only when Authelia approves; a
   browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's domain, by
   default `k8s.domain`.
+- **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
+  requests go to whatever else answers the host (on autobott's k3s, its catch-all page): the app is unreachable, and
+  nothing says why. So a role whose Ingresses reference the Middleware passes `k8s_namespace_sso: true` to
+  `tasks/namespace.yaml` (the servarr role does when an app is present). Before it creates the namespace, root looks
+  the Middleware up (the robot can't read Middlewares) and fails the run when it's missing: deploy Authelia first
+  (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A dry run (`--check`) with `run_role_k8s_authelia` on
+  passes without it: Authelia's own dry run doesn't create the Middleware, its real run does, before the apps.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
   VM's port 443), with Traefik's self-signed certificate.

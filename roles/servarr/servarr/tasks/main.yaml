@@ -2,9 +2,10 @@
 # ============================================================================================================
 # Servarr Role
 # ============================================================================================================
-# sonarr, radarr, lidarr, whisparr and prowlarr in the servarr namespace. Root bootstraps the namespace, mints a
-# deployer token and reserves the host directories as PersistentVolumes (k8s role, tasks/namespace.yaml); the
-# manifests are then applied as the unprivileged deploy user with that token. See About.md.
+# sonarr, radarr, lidarr, whisparr and prowlarr in the servarr namespace, behind the cluster's Authelia. Root checks
+# that Authelia's Middleware exists, bootstraps the namespace, mints a deployer token and reserves the host directories
+# as PersistentVolumes (k8s role, tasks/namespace.yaml); the manifests are then applied as the unprivileged deploy
+# user with that token. See About.md.
 
 - name: Main servarr deployment
   tags:
@@ -111,6 +112,8 @@
         k8s_namespace_pod_security: restricted
         k8s_namespace_state: "{{ k8s_servarr_config.state }}"
         k8s_namespace_volumes: "{{ k8s_servarr_volumes }}"
+        # every app's Ingress references Authelia's Middleware: root checks that it exists
+        k8s_namespace_sso: "{{ k8s_servarr_present | length > 0 }}"
 
     - name: Deploy as the deploy user
       when: k8s_servarr_config.state == 'present'
