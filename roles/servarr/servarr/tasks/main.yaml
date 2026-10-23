@@ -75,11 +75,11 @@
         k8s_servarr_reserved: "{{ k8s_servarr_config.apps.keys() | map('regex_replace', '$', '-config') | list + ['tmp'] }}"
 
     # An entry becomes the path of an Ingress without Authelia: / alone, an empty entry or a relative path would put
-    # the whole app outside it
+    # the whole app outside it. \Z, not $: $ also matches before a trailing newline.
     - name: Fail if a bypass entry is not a path prefix below /
       ansible.builtin.assert:
         that:
-          - item.1 is match('^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]$')
+          - item.1 is match('^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]\Z')
         fail_msg: >-
           k8s_servarr.apps.{{ item.0.key }}.bypass: '{{ item.1 }}' is not allowed. An entry is a path prefix that skips
           Authelia: an absolute path (e.g. /api) without a trailing /, and never / alone, which would put the whole

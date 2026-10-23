@@ -21,8 +21,8 @@ directory and the libraries stay in host directories, reserved for the namespace
     and fails the run otherwise (`k8s_namespace_sso`).
   - SSO replaces the UI login: XBVR gets no `UI_USERNAME`/`UI_PASSWORD`, and the role refuses `ui` credentials
     together with `sso: true` (the run fails, saying to remove `k8s_xbvr.ui`). Moving a host from `ui` to `sso`: drop
-    `ui`, set `sso: true`, and delete the Secret of the old login, which this repo doesn't prune:
-    `kubectl -n xbvr delete secret xbvr`.
+    `ui` and set `sso: true`. The role still applies the Secret `xbvr`, without data, so the old login leaves the
+    cluster (this repo doesn't prune: a Secret dropped from the templates would keep it).
   - This is safe because only the ingress controller reaches XBVR (the NetworkPolicy, the same with or without
     `sso`). The role applies the NetworkPolicy first, and the Ingress before the Deployment, so no pod runs without
     its login before it is isolated and behind Authelia. Turning `sso` off applies the Deployment, which brings the

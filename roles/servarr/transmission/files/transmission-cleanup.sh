@@ -118,6 +118,8 @@ main() {
         [ -e "$config" ] || continue
         log "Loading config: $config"
 
+        # A config without USER and PASS must not inherit the login of the config sourced before it
+        unset USER PASS
         # shellcheck source=/dev/null
         source "$config"
 

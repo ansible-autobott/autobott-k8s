@@ -59,7 +59,7 @@
 
     # Without this check, password_hash would refuse a bad salt late, in the apply loop after root's changes, naming
     # neither the user nor the setting. An empty salt counts as none: the template derives one. Not a loop over the
-    # users either, and the message never shows a salt.
+    # users either, and the message never shows a salt. \Z, not $: $ also matches before a trailing newline.
     - name: Fail if a user's salt is not valid
       ansible.builtin.assert:
         that:
@@ -72,7 +72,7 @@
       vars:
         k8s_authelia_users_bad_salt: >-
           {{ k8s_authelia_config.users | selectattr('salt', 'defined') | selectattr('salt')
-             | rejectattr('salt', 'match', '^[./A-Za-z0-9]{22}$') | list }}
+             | rejectattr('salt', 'match', '^[./A-Za-z0-9]{22}\Z') | list }}
 
     # The loops that check each cookie and each rule pass on an empty list, which Authelia refuses: the run would then
     # wait for a pod that never gets ready
@@ -113,13 +113,15 @@
           and its pod would never get ready.
         quiet: true
 
-    - name: Fail if an access rule has no valid policy
+    # Without a domain, the configuration would fail to render late, in the apply loop after root's changes
+    - name: Fail if an access rule has no domain or no valid policy
       ansible.builtin.assert:
         that:
+          - item.domain | default('', true) | length > 0
           - item.policy | default('') in ['bypass', 'one_factor', 'two_factor', 'deny']
         fail_msg: >-
-          k8s_authelia.rules: every rule needs a policy, one of bypass, one_factor, two_factor or deny, got
-          {{ item }}.
+          k8s_authelia.rules: every rule needs a domain (a host pattern or a list of them) and a policy, one of
+          bypass, one_factor, two_factor or deny, got {{ item }}.
         quiet: true
       loop: "{{ k8s_authelia_config.rules }}"
       loop_control:

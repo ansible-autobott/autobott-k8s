@@ -49,7 +49,8 @@ local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local Persiste
     required and not passed to the pod, and the Secret `transmission` has no `rpc-password` key (one from an earlier
     run without `sso` is removed). The *arrs add transmission as a download client without credentials,
     `transmission.transmission:9091`; the image has its RPC whitelists off, so nothing else turns them away. The
-    cleanup files carry no `USER` and `PASS`, and the script then calls `transmission-remote` without `-n`.
+    cleanup files carry no `USER` and `PASS`, and the script then calls `transmission-remote` without `-n` (it unsets
+    both before it reads each file, so no file inherits the login of another).
   - This is safe because only the ingress controller, the namespace's own pods and the `rpc_clients` namespaces
     reach transmission (the NetworkPolicies, the same with or without `sso`): from `rpc_clients` the RPC needs no
     login, as the *arrs need it. The role applies the NetworkPolicies first, and the Ingress before the Deployment,
