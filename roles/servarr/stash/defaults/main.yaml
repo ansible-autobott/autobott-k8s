@@ -37,13 +37,18 @@ k8s_stash_defaults:
   # Config file, in data_dir. Until it exists, stash starts its setup wizard.
   config_file: config.yml
 
+  # true: behind the cluster's Authelia (role web-base/authelia, run_role_k8s_authelia), which logs the user in for
+  # every protected app: stash is then used at https://<ingress.host>/. A login set in stash's own UI stays (it would
+  # mean logging in twice): don't set one. See About.md.
+  sso: false
+
   # Libraries, mounted at their host path: [{name, path, read_only: false, create: false}]. They must exist, unless
   # create: true (root then creates the directory, owned by uid:gid, mode 2770).
   volumes: []
 
   ingress:
     # Host stash answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
-    # http://stash.k3s.localhost:8083/
+    # http://stash.k3s.localhost:8083/, with sso over HTTPS: https://stash.k3s.localhost:8446/
     host: "stash.{{ k8s_config.domain }}"
 
   resources:

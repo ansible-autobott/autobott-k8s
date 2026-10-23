@@ -2,10 +2,11 @@
 {% set flood_dir = '/config/web/flood-' ~ config.web_ui.version %}
 {#
   settings.json keys, as TRANSMISSION__<KEY> variables for the image's template. It reads booleans with Jinja's
-  bool: any non-empty string is true, so false is the empty string.
+  bool: any non-empty string is true, so false is the empty string. With sso the RPC asks for no login (Authelia
+  does), and the password is not passed.
 #}
 {% set ns = namespace(env={
-     'RPC_AUTHENTICATION_REQUIRED': 'true',
+     'RPC_AUTHENTICATION_REQUIRED': '' if config.sso | bool else 'true',
      'RPC_USERNAME': config.rpc.username,
      'DOWNLOAD_DIR': config.downloads.path,
      'INCOMPLETE_DIR': config.downloads.path ~ '/incomplete',
@@ -88,11 +89,13 @@ spec:
             - name: TRANSMISSION__{{ key }}
               value: {{ value | to_json }}
 {% endfor %}
+{% if not config.sso | bool %}
             - name: TRANSMISSION__RPC_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: transmission
                   key: rpc-password
+{% endif %}
 {% if config.web_ui.flood %}
             - name: TRANSMISSION_WEB_HOME
               value: {{ flood_dir }}/flood-for-transmission

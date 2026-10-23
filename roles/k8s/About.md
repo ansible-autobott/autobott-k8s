@@ -106,13 +106,18 @@ behind the Middleware.
 - **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
   requests go to whatever else answers the host (on autobott's k3s, its catch-all page): the app is unreachable, and
   nothing says why. So a role whose Ingresses reference the Middleware passes `k8s_namespace_sso: true` to
-  `tasks/namespace.yaml` (the servarr role does when an app is present). Before it creates the namespace, root looks
-  the Middleware up (the robot can't read Middlewares) and fails the run when it's missing: deploy Authelia first
-  (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A dry run (`--check`) with `run_role_k8s_authelia` on
-  passes without it: Authelia's own dry run doesn't create the Middleware, its real run does, before the apps.
-- **Isolated before it starts:** an app whose own login is off applies its NetworkPolicy and its Ingress before its
-  workload. Otherwise its first pods (a new namespace has no NetworkPolicy) would answer any pod of the cluster, and
-  pods rolled out before their Ingress gets the Middleware would answer through Traefik, without Authelia.
+  `tasks/namespace.yaml` (the servarr role does when an app is present; transmission, xbvr and stash with
+  `sso: true`). Before it creates the namespace, root looks the Middleware up (the robot can't read Middlewares) and
+  fails the run when it's missing: deploy Authelia first (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A
+  dry run (`--check`) with `run_role_k8s_authelia` on passes without it: Authelia's own dry run doesn't create the
+  Middleware, its real run does, before the apps.
+- **Isolated before it starts:** an app behind Authelia (its own login off) applies its NetworkPolicy and its
+  Ingress before its workload. Otherwise its first pods (a new namespace has no NetworkPolicy) would answer any pod of
+  the cluster, and pods rolled out before their Ingress gets the Middleware would answer through Traefik, without
+  Authelia. An app with an `sso` switch (transmission, xbvr, stash) applies its NetworkPolicy first either way, and
+  orders its Ingress and Deployment by the switch's current value: with `sso: true`, the Ingress first, so turning
+  SSO on never runs a login-less pod behind an Ingress without the Middleware; with `sso: false`, the Deployment
+  first, so turning SSO off brings the app's own login back before the Middleware goes.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
   VM's port 443), with Traefik's self-signed certificate.

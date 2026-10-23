@@ -9,9 +9,24 @@ directory and the libraries stay in host directories, reserved for the namespace
 ## Decisions
 
 - **Login:** XBVR has an optional basic auth for its web UI (`UI_USERNAME`/`UI_PASSWORD`). Set `ui.username` and
-  `ui.password` (inventory secrets): without them the UI is open to everyone the ingress reaches (there is no SSO
-  front door on the cluster). The pod reads them at start: new credentials apply after
-  `kubectl -n xbvr rollout restart deploy/xbvr`.
+  `ui.password` (inventory secrets): without them, and without `sso`, the UI is open to everyone the ingress
+  reaches. The pod reads them at start: new credentials apply after `kubectl -n xbvr rollout restart deploy/xbvr`.
+- **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` XBVR is protected like the *arrs, and
+  its own login is off.
+  - The Ingress carries the annotation of the forwardAuth Middleware (`k8s_sso_middleware_ref`,
+    `roles/k8s/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
+    logged in goes to its portal. XBVR answers over HTTPS, at `https://<ingress.host>/` (on the vagrant VM
+    `https://xbvr.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`). Authelia comes
+    first (`run_role_k8s_authelia: true`): root checks that its Middleware exists before it creates the namespace,
+    and fails the run otherwise (`k8s_namespace_sso`).
+  - SSO replaces the UI login: XBVR gets no `UI_USERNAME`/`UI_PASSWORD`, and the role refuses `ui` credentials
+    together with `sso: true` (the run fails, saying to remove `k8s_xbvr.ui`). Moving a host from `ui` to `sso`: drop
+    `ui`, set `sso: true`, and delete the Secret of the old login, which this repo doesn't prune:
+    `kubectl -n xbvr delete secret xbvr`.
+  - This is safe because only the ingress controller reaches XBVR (the NetworkPolicy, the same with or without
+    `sso`). The role applies the NetworkPolicy first, and the Ingress before the Deployment, so no pod runs without
+    its login before it is isolated and behind Authelia. Turning `sso` off applies the Deployment, which brings the
+    UI login back (when `ui` is set), before the Ingress, which drops the Middleware.
 - **Data directory at its host path:** passed as `-app_dir` and mounted at the same path in the pod: the database
   stores absolute paths into it.
 - **ffmpeg:** XBVR downloads ffmpeg and ffprobe 4.2.1 from ffbinaries into `<data_dir>/bin` on start, when they are
@@ -36,7 +51,7 @@ directory and the libraries stay in host directories, reserved for the namespace
      volumes:                     # the libraries, as they are: no create
        - {name: vr, path: /media/library/vr}
    ```
-   and set `k8s_xbvr.ui.username` / `password` in the inventory secrets.
+   and set `k8s_xbvr.ui.username` / `password` in the inventory secrets (or `sso: true` instead).
 3. Deploy (`make run ... TAG=role_k8s_xbvr`).
 
 ## Configuration Reference
@@ -47,7 +62,8 @@ directory and the libraries stay in host directories, reserved for the namespace
 | `namespace`, `version` | `xbvr`, `0.4.40` | namespace, image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/xbvr` | XBVR's data, at its host path |
-| `ui` | `{username: "", password: ""}` | basic auth of the web UI: both or neither |
+| `sso` | `false` | behind the cluster's Authelia, over HTTPS; replaces `ui` |
+| `ui` | `{username: "", password: ""}` | basic auth of the web UI: both or neither, neither with `sso` |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
 | `ingress.host` | `xbvr.<k8s.domain>` | |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |

@@ -28,6 +28,18 @@
           without quotes YAML reads 0027 as the number 23.
         quiet: true
 
+    # Before the check below, so a half-set ui together with sso gets this message
+    - name: Fail if the UI login is set together with sso
+      when: k8s_xbvr_config.sso | bool
+      ansible.builtin.assert:
+        that:
+          - k8s_xbvr_config.ui.username | length == 0
+          - k8s_xbvr_config.ui.password | length == 0
+        fail_msg: >-
+          k8s_xbvr.sso: true puts xbvr behind the cluster's Authelia: SSO replaces the UI login, remove
+          k8s_xbvr.ui (username and password).
+        quiet: true
+
     - name: Fail if only one of the UI username and password is set
       ansible.builtin.assert:
         that:
@@ -71,6 +83,8 @@
         k8s_namespace_pod_security: restricted
         k8s_namespace_state: "{{ k8s_xbvr_config.state }}"
         k8s_namespace_volumes: "{{ k8s_xbvr_volumes }}"
+        # with sso the Ingress references Authelia's Middleware: root checks that it exists
+        k8s_namespace_sso: "{{ k8s_xbvr_config.sso | bool }}"
 
     - name: Deploy as the deploy user
       when: k8s_xbvr_config.state == 'present'
@@ -86,6 +100,10 @@
         # before the Deployment that uses them (wait: true waits for its pod). The manifests don't set the
         # namespace: the task does. Same apply as roles/webservices/sample-content; the Secret is applied with
         # no_log.
+        # The NetworkPolicies go first: with sso xbvr has no login, and no pod may start unisolated. The Ingress and
+        # the Deployment follow sso. With it, the Ingress goes first: a pod without a login never runs behind an
+        # Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first: turning sso off brings the
+        # UI login back (when ui is set) before the Middleware goes.
         - name: Apply the xbvr manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_xbvr_config.namespace }}"
@@ -105,9 +123,9 @@
           no_log: "{{ item.kind == 'Secret' }}"
           vars:
             k8s_xbvr_manifests:
+              - netpol.yaml.j2
               - secret.yaml.j2
               - pvc.yaml.j2
-              - deployment.yaml.j2
               - service.yaml.j2
-              - ingress.yaml.j2
-              - netpol.yaml.j2
+              - "{{ 'ingress.yaml.j2' if k8s_xbvr_config.sso | bool else 'deployment.yaml.j2' }}"
+              - "{{ 'deployment.yaml.j2' if k8s_xbvr_config.sso | bool else 'ingress.yaml.j2' }}"

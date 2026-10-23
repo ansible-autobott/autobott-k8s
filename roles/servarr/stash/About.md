@@ -9,8 +9,21 @@ namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: l
 ## Decisions
 
 - **Login:** stash has no login until you set one. On the first visit, run the setup wizard and then set a username
-  and password in Settings → Security: until then stash is open to everyone the ingress reaches (there is no SSO front
-  door on the cluster).
+  and password in Settings → Security: until then, and without `sso`, stash is open to everyone the ingress reaches.
+- **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` stash is protected like the *arrs.
+  - The Ingress carries the annotation of the forwardAuth Middleware (`k8s_sso_middleware_ref`,
+    `roles/k8s/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
+    logged in goes to its portal. Stash answers over HTTPS, at `https://<ingress.host>/` (on the vagrant VM
+    `https://stash.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`). Authelia comes
+    first (`run_role_k8s_authelia: true`): root checks that its Middleware exists before it creates the namespace,
+    and fails the run otherwise (`k8s_namespace_sso`).
+  - The switch changes nothing in stash itself: a login set in stash's own UI stays, and with `sso: true` it means
+    logging in twice (Authelia, then stash). Leave stash without one (Settings → Security).
+  - A stash without a login is safe behind Authelia because only the ingress controller reaches it (the
+    NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, and the Ingress before
+    the Deployment, so no pod runs without its login before it is isolated and behind Authelia. Turning `sso` off
+    applies the Deployment, which brings stash's own login back (when one is set), before the Ingress, which drops
+    the Middleware.
 - **Data directory at its host path:** `data_dir` holds the config file (`config_file`), the database, metadata,
   generated files, cache, blobs and plugins, as in autobott. It is mounted at the same path in the pod: the config
   file and the database store absolute paths into it. Stash runs with `--config <data_dir>/<config_file>`, and
@@ -57,6 +70,7 @@ namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: l
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/stash` | stash's data, at its host path |
 | `config_file` | `config.yml` | config file in `data_dir` |
+| `sso` | `false` | behind the cluster's Authelia, over HTTPS; a login set in stash's own UI stays |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
 | `ingress.host` | `stash.<k8s.domain>` | |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |

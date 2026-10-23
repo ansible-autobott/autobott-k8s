@@ -42,10 +42,16 @@ k8s_transmission_defaults:
     path: /srv/downloads
     create: false
 
-  # RPC (web UI and API) login
+  # true: behind the cluster's Authelia (role web-base/authelia, run_role_k8s_authelia), which logs the user in for
+  # every protected app: the web UI is then used at https://<ingress.host>/transmission/web/. The RPC login is off,
+  # so rpc has no effect and the password is not needed; the *arrs add transmission as a download client without
+  # credentials. false: transmission asks for the RPC login below. See About.md.
+  sso: false
+
+  # RPC (web UI and API) login, unless sso: true
   rpc:
     username: transmission
-    # Required: set it in the inventory secrets (k8s_transmission.rpc.password)
+    # Required without sso: set it in the inventory secrets (k8s_transmission.rpc.password)
     password: ""
 
   # Namespaces whose pods may reach the RPC port, e.g. the *arrs' (their download client:
@@ -81,7 +87,8 @@ k8s_transmission_defaults:
 
   ingress:
     # Host the web UI answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
-    # http://transmission.k3s.localhost:8083/transmission/web/
+    # http://transmission.k3s.localhost:8083/transmission/web/, with sso over HTTPS:
+    # https://transmission.k3s.localhost:8446/transmission/web/
     host: "transmission.{{ k8s_config.domain }}"
 
   resources:

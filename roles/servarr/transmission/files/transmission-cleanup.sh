@@ -20,8 +20,15 @@ cleanup_torrents() {
     local remote="${HOST:-localhost}:$port"
     log "Connecting to Transmission at $remote"
 
+    # The login of every call below, set once: only when the config has both. Without them transmission asks for
+    # none (single sign-on in front of it), and transmission-remote gets no -n.
+    local -a auth=()
+    if [[ -n "$user" && -n "$pass" ]]; then
+        auth=(-n "$user:$pass")
+    fi
+
     log "Fetching completed torrents..."
-    mapfile -t torrents < <("$TRANSMISSION_BIN" "$remote" -n "$user:$pass" -l | grep "100%.*Done" || true)
+    mapfile -t torrents < <("$TRANSMISSION_BIN" "$remote" "${auth[@]}" -l | grep "100%.*Done" || true)
     log "Found ${#torrents[@]} completed torrents."
 
     for entry in "${torrents[@]}"; do
@@ -30,8 +37,8 @@ cleanup_torrents() {
         id=$(echo "$entry" | sed -E 's/^ *([0-9]+).*/\1/')
         log "Processing torrent ID: $id"
 
-        target=$("$TRANSMISSION_BIN" "$remote" -n "$user:$pass" -t "$id" -i | awk '/Location:/ {print $2}')
-        name=$("$TRANSMISSION_BIN" "$remote" -n "$user:$pass" -t "$id" -f   | sed -n '1s/ ([0-9]\+ files)://p')
+        target=$("$TRANSMISSION_BIN" "$remote" "${auth[@]}" -t "$id" -i | awk '/Location:/ {print $2}')
+        name=$("$TRANSMISSION_BIN" "$remote" "${auth[@]}" -t "$id" -f   | sed -n '1s/ ([0-9]\+ files)://p')
 
         if [ -z "$name" ]; then
             log "  [SKIP] Torrent name is empty for ID $id"
@@ -84,7 +91,7 @@ cleanup_torrents() {
                 log "  [DRY-RUN] Would remove \"$name\" (ID: $id) - completed $age_days days ago"
             else
                 log "  Removing \"$name\" (ID: $id) - completed $age_days days ago"
-                "$TRANSMISSION_BIN" "$remote" -n "$user:$pass" -t "$id" --remove-and-delete
+                "$TRANSMISSION_BIN" "$remote" "${auth[@]}" -t "$id" --remove-and-delete
                 log "  Deleted."
             fi
         else
@@ -114,8 +121,7 @@ main() {
         # shellcheck source=/dev/null
         source "$config"
 
-        : "${USER:?USER not set in config}"
-        : "${PASS:?PASS not set in config}"
+        # USER and PASS are optional: a config without them is for a transmission that asks for no login
         : "${PORT:?PORT not set in config}"
         : "${TARGET_DIR:?TARGET_DIR not set in config}"
 
@@ -123,7 +129,7 @@ main() {
         local cutoff_days="${CUTOFF:-16}"
         local cutoff=$(( cutoff_days * 86400 ))
 
-        cleanup_torrents "$USER" "$PASS" "$PORT" "$cutoff" "$TARGET_DIR"
+        cleanup_torrents "${USER:-}" "${PASS:-}" "$PORT" "$cutoff" "$TARGET_DIR"
     done
 }
 

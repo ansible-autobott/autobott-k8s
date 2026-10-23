@@ -28,11 +28,15 @@
           {{ k8s_transmission_config.umask }}: without quotes YAML reads 0027 as the number 23.
         quiet: true
 
+    # With sso there is no RPC login: Authelia logs the user in
     - name: Fail if the RPC password is not set
+      when: not k8s_transmission_config.sso | bool
       ansible.builtin.assert:
         that:
           - k8s_transmission_config.rpc.password | length > 0
-        fail_msg: "Set the transmission RPC password in the inventory secrets: k8s_transmission.rpc.password"
+        fail_msg: >-
+          Set the transmission RPC password in the inventory secrets (k8s_transmission.rpc.password), or put
+          transmission behind the cluster's Authelia (k8s_transmission.sso: true).
         quiet: true
 
     # The cleanup job only mounts the download directory. days must be a whole number of days: anything that reads as
@@ -63,6 +67,8 @@
         k8s_namespace: "{{ k8s_transmission_config.namespace }}"
         k8s_namespace_pod_security: restricted
         k8s_namespace_state: "{{ k8s_transmission_config.state }}"
+        # with sso the Ingress references Authelia's Middleware: root checks that it exists
+        k8s_namespace_sso: "{{ k8s_transmission_config.sso | bool }}"
         k8s_namespace_volumes:
           - name: config
             path: "{{ k8s_transmission_config.config_dir }}"
@@ -89,6 +95,10 @@
         # ConfigMap and the claims before the Deployment and the CronJob that use them (wait: true waits for the
         # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/sample-content;
         # the Secrets are applied with no_log.
+        # The NetworkPolicies go first: with sso the RPC has no login, and no pod may start unisolated. The Ingress and
+        # the Deployment follow sso. With it, the Ingress goes first: a pod without a login never runs behind an
+        # Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first: turning sso off brings the
+        # RPC login back before the Middleware goes.
         - name: Apply the transmission manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_transmission_config.namespace }}"
@@ -108,11 +118,11 @@
           no_log: "{{ item.kind == 'Secret' }}"
           vars:
             k8s_transmission_manifests:
+              - netpol.yaml.j2
               - secret.yaml.j2
               - configmap.yaml.j2
               - pvc.yaml.j2
-              - deployment.yaml.j2
               - service.yaml.j2
-              - ingress.yaml.j2
+              - "{{ 'ingress.yaml.j2' if k8s_transmission_config.sso | bool else 'deployment.yaml.j2' }}"
+              - "{{ 'deployment.yaml.j2' if k8s_transmission_config.sso | bool else 'ingress.yaml.j2' }}"
               - cronjob.yaml.j2
-              - netpol.yaml.j2

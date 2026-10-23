@@ -133,7 +133,9 @@ Key rules:
 - An app behind the cluster's Authelia turns its own login off, annotates its Ingress with
   `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`, passes `k8s_namespace_sso: true`
   in the `namespace.yaml` import, and applies its NetworkPolicy and Ingress before its workload (see "Single sign-on"
-  in `roles/k8s/About.md`)
+  in `roles/k8s/About.md`). An app with an `sso` switch (transmission, xbvr, stash) does this only while the switch is
+  on; it applies its NetworkPolicy first either way, and orders Ingress and Deployment by the switch's current value:
+  Ingress first with `sso: true`, Deployment first with `sso: false`
 - Host directories (app data, media): pass them to `namespace.yaml` as `k8s_namespace_volumes`, which turns each into
   a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim (`volumeName:
   <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in `roles/k8s/About.md`

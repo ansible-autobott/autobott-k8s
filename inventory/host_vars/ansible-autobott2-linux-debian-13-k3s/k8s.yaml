@@ -51,16 +51,15 @@ k8s_servarr:
     whisparr: {state: present, volumes: [media, downloads]}
     prowlarr: {state: present}
 
-# Transmission in its own namespace, see roles/servarr/transmission.
-# http://transmission.k3s.localhost:8083/transmission/web/ (user transmission, password vagrant-only)
+# Transmission in its own namespace, see roles/servarr/transmission. Behind Authelia (sso), without an RPC login:
+# https://transmission.k3s.localhost:8446/transmission/web/
 run_role_k8s_transmission: true
 k8s_transmission:
   # not the *arrs' user: the shared downloads work through the group
   uid: 569
   # created by the servarr role above (create: true there only)
   downloads: {path: /srv/downloads}
-  # test VM only; on a real host it goes in the inventory secrets
-  rpc: {password: vagrant-only}
+  sso: true
   autoclean:
     - {name: sonarr, target: /srv/downloads/tv-sonarr, days: 16}
 
@@ -80,21 +79,21 @@ k8s_kavita:
   volumes:
     - {name: books, path: /srv/media}
 
-# Stash in its own namespace, with the media of the servarr role as its library, see roles/servarr/stash.
-# http://stash.k3s.localhost:8083/ (setup wizard on the first visit)
+# Stash in its own namespace, with the media of the servarr role as its library, see roles/servarr/stash. Behind
+# Authelia (sso): https://stash.k3s.localhost:8446/ (setup wizard on the first visit)
 run_role_k8s_stash: true
 k8s_stash:
   volumes:
     - {name: library, path: /srv/media}
+  sso: true
 
-# XBVR in its own namespace, with the media of the servarr role as its library, see roles/servarr/xbvr.
-# http://xbvr.k3s.localhost:8083/ (user admin, password vagrant-only)
+# XBVR in its own namespace, with the media of the servarr role as its library, see roles/servarr/xbvr. Behind
+# Authelia (sso), without a login of its own: https://xbvr.k3s.localhost:8446/
 run_role_k8s_xbvr: true
 k8s_xbvr:
   volumes:
     - {name: vr, path: /srv/media}
-  # test VM only; on a real host the password goes in the inventory secrets
-  ui: {username: admin, password: vagrant-only}
+  sso: true
 
 # RomM with its MariaDB in its own namespace, see roles/servarr/romm. http://romm.k3s.localhost:8083/
 run_role_k8s_romm: true
