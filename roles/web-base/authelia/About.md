@@ -40,9 +40,9 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
     cluster domain (`k8s.domain`), with the portal at `https://auth.<domain>`. The portal's Ingress answers on the
     hosts of the `authelia_url`s, without the Middleware: the portal can't sit behind itself. A host whose browsers
     reach HTTPS on another port gives it in `authelia_url` (the vagrant VM: `https://auth.k3s.localhost:8446`).
-  - The role refuses what Authelia refuses: a cookie domain without a dot (bare `localhost`, hence the
-    `k3s.localhost` default domain), and an `authelia_url` that isn't https or not on the cookie's domain or a host
-    under it.
+  - The role refuses what Authelia refuses: an empty `cookies` or `rules` list, a cookie domain without a dot (bare
+    `localhost`, hence the `k3s.localhost` default domain), and an `authelia_url` that isn't https or not on the
+    cookie's domain or a host under it. Authelia's pod would never get ready, and the run would wait for it.
   - `rules` (`domain`: one pattern or a list, `policy`, optional `groups` and `resources`), like the bare-OS
     `authelia.sites`: the first rule that matches a request applies, and `default_policy: deny` refuses the rest, so
     an app that no rule covers stays closed. The default rule lets every user in on every host under the cluster

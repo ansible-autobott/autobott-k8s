@@ -57,6 +57,17 @@
                             | selectattr('email', 'defined') | selectattr('email') | list)
              | list }}
 
+    # The loops that check each cookie and each rule pass on an empty list, which Authelia refuses: the run would then
+    # wait for a pod that never gets ready
+    - name: Fail if there is no session cookie
+      ansible.builtin.assert:
+        that:
+          - k8s_authelia_config.cookies | length > 0
+        fail_msg: >-
+          k8s_authelia.cookies needs at least one cookie: Authelia refuses to start without one, and its pod would
+          never get ready.
+        quiet: true
+
     # Authelia refuses a cookie domain without a dot, and a portal that isn't https on the cookie's domain
     - name: Fail if a session cookie is not valid
       ansible.builtin.assert:
@@ -75,6 +86,15 @@
         # the portal's host, without the port
         k8s_authelia_portal: >-
           {{ item.authelia_url | default('') | ansible.builtin.urlsplit('hostname') | default('', true) }}
+
+    - name: Fail if there is no access rule
+      ansible.builtin.assert:
+        that:
+          - k8s_authelia_config.rules | length > 0
+        fail_msg: >-
+          k8s_authelia.rules needs at least one rule: Authelia refuses to start with no rule and default_policy deny,
+          and its pod would never get ready.
+        quiet: true
 
     - name: Fail if an access rule has no valid policy
       ansible.builtin.assert:

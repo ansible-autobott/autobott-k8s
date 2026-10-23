@@ -54,16 +54,16 @@ k8s_authelia_defaults:
   #                                  and secrets.session
   users: []
 
-  # Session cookies, one per domain the protected apps answer under. authelia_url is the portal: https, on the
-  # cookie's domain or a host under it; its Ingress answers on that host. Give the port when browsers reach HTTPS
-  # on another one (the vagrant VM: https://auth.k3s.localhost:8446). The domain needs a dot: Authelia refuses one
-  # without.
+  # Session cookies, at least one: one per domain the protected apps answer under. authelia_url is the portal:
+  # https, on the cookie's domain or a host under it; its Ingress answers on that host. Give the port when browsers
+  # reach HTTPS on another one (the vagrant VM: https://auth.k3s.localhost:8446). The domain needs a dot: Authelia
+  # refuses one without.
   cookies:
     - name: authelia_session
       domain: "{{ k8s_config.domain }}"
       authelia_url: "https://auth.{{ k8s_config.domain }}"
 
-  # Access rules, the first that matches a request applies; a request that no rule matches is refused
+  # Access rules, at least one. The first that matches a request applies; a request that no rule matches is refused
   # (default_policy: deny). A rule:
   #   - domain: "*.example.com"        a host pattern, or a list of them
   #     policy: one_factor             bypass, one_factor, two_factor or deny
