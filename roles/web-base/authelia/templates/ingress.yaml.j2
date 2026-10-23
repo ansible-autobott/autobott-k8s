@@ -7,6 +7,9 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: authelia
+  annotations:
+    # HTTPS only: the portal takes the password of every protected app, which plain HTTP would carry in clear text
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
 spec:
   ingressClassName: {{ k8s_config.ingress.class }}
   rules:

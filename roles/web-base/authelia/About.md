@@ -50,7 +50,8 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
     domain with a password (`one_factor`).
 - **HTTPS:** Authelia's portal must be https, and its session cookie only travels over HTTPS. Traefik serves every
   Ingress on its `websecure` entry point with its self-signed default certificate: on the vagrant VM the portal is
-  `https://auth.k3s.localhost:8446/` (accept the certificate once).
+  `https://auth.k3s.localhost:8446/` (accept the certificate once). The portal's Ingress answers on `websecure` only
+  (`router.entrypoints`): it takes the password of every protected app, which plain HTTP would carry in clear text.
 - **Authelia itself:**
   - Image pinned to the latest 4.39 release when the role was written (4.39.28; bare-OS pins 4.39.4).
   - SQLite in `data_dir` (`/data/db.sqlite3`): TOTP registrations survive restarts. Sessions live in memory: one
