@@ -115,7 +115,8 @@ behind the Middleware.
   Authelia. An app with an `sso` switch (transmission, xbvr, stash) applies its NetworkPolicy first either way, and
   orders its Ingress and Deployment by the switch's current value: with `sso: true`, the Ingress first, so turning
   SSO on never runs a login-less pod behind an Ingress without the Middleware; with `sso: false`, the Deployment
-  first, so turning SSO off brings the app's own login back before the Middleware goes.
+  first, so turning SSO off brings the app's own login back, where the role sets one (transmission's RPC login,
+  xbvr's `ui`), before the Middleware goes.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
   VM's port 443), with Traefik's self-signed certificate.

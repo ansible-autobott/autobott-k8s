@@ -22,8 +22,11 @@ namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: l
   - A stash without a login is safe behind Authelia because only the ingress controller reaches it (the
     NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, and the Ingress before
     the Deployment, so no pod runs without its login before it is isolated and behind Authelia. Turning `sso` off
-    applies the Deployment, which brings stash's own login back (when one is set), before the Ingress, which drops
-    the Middleware.
+    applies the Deployment before the Ingress only to follow the convention of the roles with an `sso` switch
+    (`roles/k8s/About.md`): stash's Deployment is the same either way, and a login set in its own UI stays.
+  - Clients that can't log in at the portal stop working: stash API clients (scripts and apps that call `/graphql`
+    with stash's API key) get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets
+    through where a `one_factor` rule applies (Authelia's default header authorization).
 - **Data directory at its host path:** `data_dir` holds the config file (`config_file`), the database, metadata,
   generated files, cache, blobs and plugins, as in autobott. It is mounted at the same path in the pod: the config
   file and the database store absolute paths into it. Stash runs with `--config <data_dir>/<config_file>`, and

@@ -31,7 +31,7 @@ spec:
 {% if app == 'whisparr' %}
       initContainers:
         # whisparr 2.0 reads no WHISPARR__* variable: what the env below sets for the other apps goes into its
-        # config.xml before every start. An element is replaced when present and added before </Config> when
+        # config.xml before every pod start. An element is replaced when present and added before </Config> when
         # missing; a missing config.xml (fresh install) starts as <Config></Config>, and whisparr adds the rest.
         - name: config-xml
           image: ghcr.io/home-operations/{{ app }}:{{ settings.version }}

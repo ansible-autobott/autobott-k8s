@@ -55,7 +55,8 @@ k8s_transmission_defaults:
     password: ""
 
   # Namespaces whose pods may reach the RPC port, e.g. the *arrs' (their download client:
-  # transmission.transmission:9091)
+  # transmission.transmission:9091). With sso: true the RPC has no login: every pod of these namespaces controls
+  # transmission.
   rpc_clients:
     - servarr
 

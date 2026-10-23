@@ -19,8 +19,8 @@ k8s_authelia: {}
 # Default configuration structure. No namespace: Authelia runs in k8s.sso.namespace, the namespace that the protected
 # apps reference (see About.md).
 k8s_authelia_defaults:
-  # present, or absent to delete the namespace, with the Middleware and everything in it (data_dir stays). The
-  # protected apps then answer with an error.
+  # present, or absent to delete the namespace, with the Middleware and everything in it (data_dir stays). Requests
+  # to the protected apps then never reach the app (autobott's host-less catch-all answers).
   state: present
 
   # ghcr.io/authelia/authelia image tag

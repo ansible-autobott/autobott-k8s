@@ -27,6 +27,9 @@ directory and the libraries stay in host directories, reserved for the namespace
     `sso`). The role applies the NetworkPolicy first, and the Ingress before the Deployment, so no pod runs without
     its login before it is isolated and behind Authelia. Turning `sso` off applies the Deployment, which brings the
     UI login back (when `ui` is set), before the Ingress, which drops the Middleware.
+  - Clients that can't log in at the portal stop working: the VR players on xbvr's `/deovr` and `/heresphere`
+    endpoints (DeoVR, HereSphere) get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login
+    gets through where a `one_factor` rule applies (Authelia's default header authorization).
 - **Data directory at its host path:** passed as `-app_dir` and mounted at the same path in the pod: the database
   stores absolute paths into it.
 - **ffmpeg:** XBVR downloads ffmpeg and ffprobe 4.2.1 from ffbinaries into `<data_dir>/bin` on start, when they are

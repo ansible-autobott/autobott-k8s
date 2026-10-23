@@ -87,8 +87,9 @@
         # task does. Same apply as roles/webservices/sample-content.
         # The NetworkPolicies go first: stash has no login until one is set in its own UI, and no pod may start
         # unisolated. The Ingress and the Deployment follow sso. With it, the Ingress goes first: a pod without a
-        # login never runs behind an Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first:
-        # turning sso off brings stash's own login back (when one is set) before the Middleware goes.
+        # login never runs behind an Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first,
+        # only to follow the convention of the roles with sso (roles/k8s/About.md): stash's Deployment is the same
+        # either way, and a login set in its own UI stays.
         - name: Apply the stash manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_stash_config.namespace }}"

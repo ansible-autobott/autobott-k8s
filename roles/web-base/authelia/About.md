@@ -73,7 +73,8 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
   - NetworkPolicy: only the ingress controller reaches port 9091. That covers the portal and the forwardAuth calls,
     which Traefik makes itself.
 - **Removing it:** `state: absent` deletes the namespace, with Authelia and the Middleware in it, and its PV
-  (`data_dir` stays). The protected apps' routes then answer with an error, never with the app.
+  (`data_dir` stays). Requests to the protected apps then never reach the app: Traefik drops a route whose Middleware
+  is missing, and autobott's host-less catch-all answers.
 
 ## Configuration Reference
 

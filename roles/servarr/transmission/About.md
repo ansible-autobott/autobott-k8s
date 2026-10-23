@@ -56,6 +56,9 @@ local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local Persiste
     login, as the *arrs need it. The role applies the NetworkPolicies first, and the Ingress before the Deployment,
     so no pod runs without its login before it is isolated and behind Authelia. Turning `sso` off applies the
     Deployment, which brings the RPC login back, before the Ingress, which drops the Middleware.
+  - Clients that can't log in at the portal stop working through the Ingress: transmission remote GUIs and mobile
+    apps on the RPC get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets through
+    where a `one_factor` rule applies (Authelia's default header authorization).
 
 ## Migrating from autobott
 
@@ -90,7 +93,7 @@ local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local Persiste
 | `downloads` | `{path: /srv/downloads, create: false}` | shared download directory, mounted at its path |
 | `sso` | `false` | behind the cluster's Authelia, over HTTPS, with the RPC login off |
 | `rpc` | `{username: transmission, password: ""}` | RPC login; password required without `sso` (inventory secrets) |
-| `rpc_clients` | `[servarr]` | namespaces allowed to the RPC port |
+| `rpc_clients` | `[servarr]` | namespaces allowed to the RPC port: with `sso`, any pod in them controls transmission |
 | `peer_port`, `expose_peer_port` | `51413`, `false` | peer port; publish it on the host |
 | `web_ui` | flood `v1.0.1` | `{flood, version, sha256}` |
 | `settings` | `{}` | other settings.json keys |

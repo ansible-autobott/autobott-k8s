@@ -26,13 +26,13 @@ spec:
 # The paths of bypass, on the same host and without the Middleware: Traefik takes the route with the longer rule, so
 # they skip Authelia and everything else stays behind it. Traefik reads a Prefix as a plain string prefix, so /api
 # would let /apix through too: the slash ends the entry at its own boundary. The role deletes this Ingress when
-# bypass is emptied.
+# bypass is emptied or the app goes absent.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ app }}-bypass
   annotations:
-    # HTTPS only: the API key never travels over plain HTTP (the main route takes the request there, Authelia refuses)
+    # HTTPS only: no app answers a bypassed path over plain HTTP (the main route takes the request, Authelia refuses)
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
 spec:
   ingressClassName: {{ k8s_config.ingress.class }}

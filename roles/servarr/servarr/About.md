@@ -12,9 +12,9 @@ behind the cluster's Authelia, without a login of their own.
 
 - **One namespace, one `state` per app:** the *arrs talk to each other all the time (prowlarr pushes indexers to the
   others, they search through it), so they share a namespace, where a NetworkPolicy lets them in. Each app has its
-  own `state` (default `absent`): `absent` deletes its Deployment, Service, Ingress and config claim, and root deletes
-  the claim's PersistentVolume; the config directory stays on the host. The role's own `state: absent` deletes the
-  namespace with every app in it.
+  own `state` (default `absent`): `absent` deletes its Deployment, Service, Ingresses (`<app>` and `<app>-bypass`)
+  and config claim, and root deletes the claim's PersistentVolume; the config directory stays on the host. The
+  role's own `state: absent` deletes the namespace with every app in it.
 - **Images:** the rootless builds of home-operations (`ghcr.io/home-operations/<app>`): they run as any uid, keep
   their state in `/config`, and work with a read-only root filesystem. LinuxServer images are not used: their umask
   setting doesn't work without root, and they have no whisparr. Pinned versions:
@@ -47,7 +47,9 @@ behind the cluster's Authelia, without a login of their own.
     (a first deploy, or the Ingress of an older deploy that has no Middleware yet).
 - **Bypass paths:** the tools that call an app's API (scripts, other apps) send its API key and can't log in at
   Authelia's portal. `apps.<app>.bypass` lists the paths that skip Authelia for them, like `authelia_except_paths` in
-  autobott's Caddy vhosts: `bypass: [/api]`. Default none: the whole app stays behind Authelia.
+  autobott's Caddy vhosts: `bypass: [/api]`. Default none: the whole app stays behind Authelia. Caddy matches those
+  entries exactly (`/rest` plus `/rest/*` for a subtree), while an entry here covers the paths below it: port
+  `/rest/*` as `/rest`.
   - The role renders them as a second Ingress, `<app>-bypass`: the same host, one `Prefix` path per entry and no
     Middleware annotation. Traefik takes the route with the longer rule, so those paths go straight to the app, and
     everything else (`/`, the UI, `/initialize.json`, which gives out the API key) still goes through Authelia.
@@ -67,9 +69,9 @@ behind the cluster's Authelia, without a login of their own.
   support for options from the environment, unlike sonarr's), so the environment above does nothing for it. An init
   container, `config-xml` (whisparr's image, with its own `sh`, `sed` and `grep`), writes `AuthenticationMethod
   External`, `AuthenticationRequired Enabled`, `BindAddress *` and `Port <port>` into `/config/config.xml` before
-  every start: it replaces an element that is there, adds a missing one before `</Config>`, and starts a missing file
-  (fresh install) as `<Config></Config>`, which whisparr completes, API key included. It runs as the app's user, with
-  its umask.
+  every pod start: it replaces an element that is there, adds a missing one before `</Config>`, and starts a
+  missing file (fresh install) as `<Config></Config>`, which whisparr completes, API key included. It runs as the
+  app's user, with its umask.
 - **Listen address and port from the environment:** `<APP>__SERVER__BINDADDRESS=*` and `<APP>__SERVER__PORT=<port>`
   win over `config.xml` (whisparr's init container writes them into it). A `config.xml` from autobott's bare-OS
   install binds to `127.0.0.1` (its `bind_ip`, behind Caddy): without them the migrated app would only listen inside
@@ -114,7 +116,7 @@ For each app, on a host where autobott installed it:
 3. Deploy (`make run ... TAG=role_k8s_servarr`), with the cluster's Authelia already deployed or enabled in the same
    run. The app keeps its database, settings and the API key of its `config.xml`. Its login and listen address come
    from the role: the environment wins over `config.xml`, and whisparr's init container rewrites its auth and bind
-   settings at every start. Download client and inter-app URLs change to the in-cluster ones above.
+   settings at every pod start. Download client and inter-app URLs change to the in-cluster ones above.
 
 ## Configuration Reference
 
