@@ -1,4 +1,5 @@
 {% for app in k8s_servarr_present %}
+{% set settings = k8s_servarr_config.apps[app] %}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -10,7 +11,7 @@ metadata:
 spec:
   ingressClassName: {{ k8s_config.ingress.class }}
   rules:
-    - host: {{ k8s_servarr_config.apps[app].host }}
+    - host: {{ settings.host }}
       http:
         paths:
           - path: /
@@ -20,4 +21,30 @@ spec:
                 name: {{ app }}
                 port:
                   name: http
+{% if settings.bypass %}
+---
+# The paths of bypass, on the same host and without the Middleware: Traefik takes the route with the longer rule, so
+# they skip Authelia and everything else stays behind it. Traefik reads a Prefix as a plain string prefix, so /api
+# would let /apix through too: the slash ends the entry at its own boundary. The role deletes this Ingress when
+# bypass is emptied.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ app }}-bypass
+spec:
+  ingressClassName: {{ k8s_config.ingress.class }}
+  rules:
+    - host: {{ settings.host }}
+      http:
+        paths:
+{% for path in settings.bypass %}
+          - path: {{ path }}/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ app }}
+                port:
+                  name: http
+{% endfor %}
+{% endif %}
 {% endfor %}

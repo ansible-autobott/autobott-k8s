@@ -52,6 +52,10 @@ k8s_servarr_defaults:
       # Host the app answers on, in the cluster domain (k8s.domain), over HTTPS behind the cluster's Authelia.
       # *.localhost works without DNS on the vagrant VM: https://sonarr.k3s.localhost:8446/
       host: "sonarr.{{ k8s_config.domain }}"
+      # Paths that skip Authelia, e.g. [/api] for the tools that call the app's API with its API key, which is then
+      # all that protects them. An entry covers the paths below it (/api covers /api/v3/..., not /apix or /api itself).
+      # Absolute, not / alone, no trailing /. Empty: the whole app is behind Authelia. See About.md.
+      bypass: []
       # Empty: <data_dir>/sonarr
       config_dir: ""
       # Names of the shared volumes the app mounts
@@ -70,6 +74,7 @@ k8s_servarr_defaults:
       version: 6.4.4.10685
       port: 7878
       host: "radarr.{{ k8s_config.domain }}"
+      bypass: []
       config_dir: ""
       volumes: []
       resources:
@@ -85,6 +90,7 @@ k8s_servarr_defaults:
       version: 3.1.6.5078
       port: 8686
       host: "lidarr.{{ k8s_config.domain }}"
+      bypass: []
       config_dir: ""
       volumes: []
       resources:
@@ -100,6 +106,7 @@ k8s_servarr_defaults:
       version: 2.0.0.2151
       port: 6969
       host: "whisparr.{{ k8s_config.domain }}"
+      bypass: []
       config_dir: ""
       volumes: []
       resources:
@@ -115,6 +122,7 @@ k8s_servarr_defaults:
       version: 2.6.5.5623
       port: 9696
       host: "prowlarr.{{ k8s_config.domain }}"
+      bypass: []
       config_dir: ""
       volumes: []
       resources:

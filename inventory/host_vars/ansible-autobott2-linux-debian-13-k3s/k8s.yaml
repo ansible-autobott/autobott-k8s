@@ -43,7 +43,9 @@ k8s_servarr:
     - {name: media, path: /srv/media, create: true}
     - {name: downloads, path: /srv/downloads, create: true}
   apps:
-    sonarr: {state: present, volumes: [media, downloads]}
+    # The test of the bypass setting: sonarr's /api skips Authelia, so the API key is all it asks for (without it: 401).
+    # The rest of sonarr, and every path of the other apps, stays behind Authelia.
+    sonarr: {state: present, volumes: [media, downloads], bypass: [/api]}
     radarr: {state: present, volumes: [media, downloads]}
     lidarr: {state: present, volumes: [media, downloads]}
     whisparr: {state: present, volumes: [media, downloads]}

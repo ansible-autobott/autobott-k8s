@@ -30,9 +30,10 @@ behind the cluster's Authelia, without a login of their own.
 - **Behind the cluster's Authelia:** as on autobott's bare-OS hosts, one Authelia login opens every app, and the apps
   have no login of their own.
   - Every app's Ingress carries the annotation of the cluster's forwardAuth Middleware (`k8s_sso_middleware_ref`,
-    `roles/k8s/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
-    logged in goes to its portal. The apps answer over HTTPS, at `https://<app>.<k8s.domain>/` (on the vagrant VM
-    `https://<app>.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`).
+    `roles/k8s/About.md`, "Single sign-on"): Traefik asks Authelia about every request (bypass paths aside, below),
+    and a browser that isn't logged in goes to its portal. The apps answer over HTTPS, at
+    `https://<app>.<k8s.domain>/` (on the vagrant VM `https://<app>.k3s.localhost:8446/`); over plain HTTP Authelia
+    refuses every request (`400`).
   - The apps' own login is off: `<APP>__AUTH__METHOD=External` (an auth proxy in front of the app) and
     `<APP>__AUTH__REQUIRED=Enabled`, from the environment. Everything else is set in the app's UI and stored in its
     config directory.
@@ -44,6 +45,24 @@ behind the cluster's Authelia, without a login of their own.
     in the ingress controller and the namespace's own pods, nothing else. The role applies them first, and the
     Ingresses before the Deployments, so no app runs without its login before it is isolated and behind Authelia
     (a first deploy, or the Ingress of an older deploy that has no Middleware yet).
+- **Bypass paths:** the tools that call an app's API (scripts, other apps) send its API key and can't log in at
+  Authelia's portal. `apps.<app>.bypass` lists the paths that skip Authelia for them, like `authelia_except_paths` in
+  autobott's Caddy vhosts: `bypass: [/api]`. Default none: the whole app stays behind Authelia.
+  - The role renders them as a second Ingress, `<app>-bypass`: the same host, one `Prefix` path per entry and no
+    Middleware annotation. Traefik takes the route with the longer rule, so those paths go straight to the app, and
+    everything else (`/`, the UI, `/initialize.json`, which gives out the API key) still goes through Authelia.
+  - An entry covers the paths below it: `/api` covers `/api/v3/system/status`, but not `/api` itself nor `/apix`. The
+    Ingress path ends in `/` for that: Traefik reads a `Prefix` as a plain string prefix, so `/api` would let
+    `/apix` through too.
+  - Only the *arrs have the setting. Their API asks for the app's API key even with `External` login (`401` without
+    it): the key is all that protects a bypassed path, and it stays secret as long as the UI, which hands it out,
+    stays behind Authelia. The other apps behind Authelia have no login of their own left, so a bypass would open
+    them to anyone.
+  - An entry is an absolute path of letters, digits and `._~/-`, without a trailing `/`, and not `/` alone: `/` would
+    put the whole app outside Authelia. The run fails otherwise, naming the app and the entry.
+  - A bypassed path also answers over plain HTTP (no Authelia in front to refuse it): send the API key over HTTPS.
+  - This repo doesn't prune, so the role deletes `<app>-bypass` itself, before it applies anything else: when
+    `bypass` is emptied, and with the app when its `state` is `absent`. A shorter list is applied as it is.
 - **whisparr's settings in its `config.xml`:** whisparr 2.0 reads no `WHISPARR__*` variable (its binaries have no
   support for options from the environment, unlike sonarr's), so the environment above does nothing for it. An init
   container, `config-xml` (whisparr's image, with its own `sh`, `sed` and `grep`), writes `AuthenticationMethod
@@ -109,6 +128,7 @@ For each app, on a host where autobott installed it:
 | `apps.<app>.state` | `absent` | `present` deploys the app |
 | `apps.<app>.version` | see the table above | image tag |
 | `apps.<app>.port`, `host` | app port, `<app>.<k8s.domain>` | Service port and Ingress host |
+| `apps.<app>.bypass` | `[]` | paths that skip Authelia, e.g. `[/api]`: see "Bypass paths" above |
 | `apps.<app>.config_dir` | `""` (`<data_dir>/<app>`) | the app's config directory |
 | `apps.<app>.volumes` | `[]` | names of the shared volumes it mounts |
 | `apps.<app>.uid`, `gid`, `umask` | role values | per-app override |
@@ -116,8 +136,9 @@ For each app, on a host where autobott installed it:
 
 | File | Purpose |
 |------|---------|
-| `tasks/main.yaml` | checks, host directories, namespace, deletes absent apps, applies the manifests |
+| `tasks/main.yaml` | checks, host directories, namespace, deletes absent apps and stale bypasses, applies manifests |
 | `templates/pvc.yaml.j2` | a claim per shared volume and per app config |
 | `templates/deployment.yaml.j2` | one per present app; whisparr's with the `config-xml` init container |
-| `templates/service.yaml.j2`, `ingress.yaml.j2` | one per present app; the Ingresses behind Authelia's Middleware |
+| `templates/service.yaml.j2` | one per present app |
+| `templates/ingress.yaml.j2` | one per present app, behind Authelia's Middleware; `<app>-bypass` for `bypass` paths |
 | `templates/netpol.yaml.j2` | ingress controller → app ports; pods of the namespace → each other |

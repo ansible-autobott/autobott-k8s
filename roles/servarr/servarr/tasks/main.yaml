@@ -74,6 +74,21 @@
       vars:
         k8s_servarr_reserved: "{{ k8s_servarr_config.apps.keys() | map('regex_replace', '$', '-config') | list + ['tmp'] }}"
 
+    # An entry becomes the path of an Ingress without Authelia: / alone, an empty entry or a relative path would put
+    # the whole app outside it
+    - name: Fail if a bypass entry is not a path prefix below /
+      ansible.builtin.assert:
+        that:
+          - item.1 is match('^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]$')
+        fail_msg: >-
+          k8s_servarr.apps.{{ item.0.key }}.bypass: '{{ item.1 }}' is not allowed. An entry is a path prefix that skips
+          Authelia: an absolute path (e.g. /api) without a trailing /, and never / alone, which would put the whole
+          app outside Authelia.
+        quiet: true
+      loop: "{{ k8s_servarr_config.apps | dict2items | subelements('value.bypass') }}"
+      loop_control:
+        label: "{{ item.0.key }}: {{ item.1 }}"
+
     - name: Sort the apps by state
       ansible.builtin.set_fact:
         k8s_servarr_present: >-
@@ -125,6 +140,22 @@
           ca_cert: "{{ k8s_config.ca_cert }}"
           api_key: "{{ k8s_deployer_token.stdout }}"
       block:
+        # An Ingress that skips Authelia must not outlive its setting, and this repo doesn't prune: the paths of a
+        # bypass that was emptied would stay open. First, so a run that fails later has closed them.
+        - name: Delete the bypass Ingress of the apps without bypass paths
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_servarr_config.namespace }}"
+            api_version: networking.k8s.io/v1
+            kind: Ingress
+            name: "{{ item }}-bypass"
+            state: absent
+            wait: true
+          loop: >-
+            {{ k8s_servarr_config.apps | dict2items | selectattr('value.state', 'equalto', 'present')
+               | rejectattr('value.bypass') | map(attribute='key') | list }}
+          loop_control:
+            label: "Ingress/{{ item }}-bypass"
+
         # The Deployment goes first: its claim is only deleted once the pod no longer uses it. Root has already
         # dropped the claim's PV, which goes with the claim; the config directory stays on the host.
         - name: Delete the apps set to absent
@@ -143,6 +174,7 @@
               - {api_version: apps/v1, kind: Deployment, suffix: ""}
               - {api_version: v1, kind: Service, suffix: ""}
               - {api_version: networking.k8s.io/v1, kind: Ingress, suffix: ""}
+              - {api_version: networking.k8s.io/v1, kind: Ingress, suffix: "-bypass"}
               - {api_version: v1, kind: PersistentVolumeClaim, suffix: "-config"}
 
         # One template per resource kind, applied in the order of k8s_servarr_manifests. The apps have no login of
