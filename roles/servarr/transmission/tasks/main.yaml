@@ -17,6 +17,16 @@
         k8s_transmission_config: "{{ k8s_transmission_defaults | combine(k8s_transmission, recursive=true) }}"
       no_log: true
 
+    # The bool filter reads any other value as false, with only a deprecation warning: a typo such as ture would
+    # deploy transmission without Authelia
+    - name: Fail if sso is not a boolean
+      ansible.builtin.assert:
+        that:
+          - k8s_transmission_config.sso is boolean
+        fail_msg: >-
+          k8s_transmission.sso must be true or false (without quotes), got '{{ k8s_transmission_config.sso }}'.
+        quiet: true
+
     # Without quotes a umask is a YAML number: 0027 reads as 23, which would end up as 0023
     - name: Fail if the umask is not an octal string
       ansible.builtin.assert:

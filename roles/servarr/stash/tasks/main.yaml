@@ -15,6 +15,15 @@
       ansible.builtin.set_fact:
         k8s_stash_config: "{{ k8s_stash_defaults | combine(k8s_stash, recursive=true) }}"
 
+    # The bool filter reads any other value as false, with only a deprecation warning: a typo such as ture would
+    # deploy stash without Authelia, and without a login unless one is set in its own UI
+    - name: Fail if sso is not a boolean
+      ansible.builtin.assert:
+        that:
+          - k8s_stash_config.sso is boolean
+        fail_msg: "k8s_stash.sso must be true or false (without quotes), got '{{ k8s_stash_config.sso }}'."
+        quiet: true
+
     # Without quotes a umask is a YAML number: 0027 reads as 23, which sh applies as 0023
     - name: Fail if the umask is not an octal string
       ansible.builtin.assert:
