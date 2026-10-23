@@ -17,6 +17,8 @@ clusters.
 * deployments as an unprivileged user with a short-lived token that is admin in the app namespaces only:
   never with the cluster admin key
 * dry runs with the diff of every changed resource (`--check --diff`)
+* single sign-on: one Authelia per cluster in front of the protected apps, through a Traefik forwardAuth
+  Middleware. One login opens them all
 * a sample app (a static page behind the ingress) as the starting point for new roles
 * the media apps of AutoBott's servarr roles: the *arrs (sonarr, radarr, lidarr, whisparr, prowlarr) together in the
   `servarr` namespace, and transmission, jellyfin, kavita, stash, xbvr and romm each in a namespace of its own. Their

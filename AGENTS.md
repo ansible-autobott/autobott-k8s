@@ -70,7 +70,9 @@ release by the time the PR is merged.
 `autobott-k8s.yaml` has one play on `all`, `become: true`, without facts (a host with no role enabled is never
 contacted):
 1. **`k8s`** — checks the cluster on the host (`run_role_k8s`, defaults to autobott's `run_role_k3s`)
-2. **app roles** — each deploys one app into its own namespace
+2. **web base** — `web-base/authelia`: the cluster's single sign-on (Authelia and the forwardAuth Middleware that
+   protected apps reference), before the apps that sit behind it
+3. **app roles** — each deploys one app into its own namespace
 
 ### Deploy model
 
@@ -86,6 +88,7 @@ The robot account, `kubeops` and the public server CA are created by autobott's 
 ```
 roles/
   k8s/           # cluster checks; tasks/namespace.yaml is shared by all app roles
+  web-base/      # authelia (single sign-on, with the forwardAuth Middleware of the protected apps)
   webservices/   # sample-content
   servarr/       # servarr (*arrs), transmission, jellyfin, kavita, stash, xbvr, romm
 ```
@@ -123,6 +126,8 @@ Key rules:
 - Manifests: no `namespace:` (the task sets it); ClusterIP Services behind an Ingress (class
   `k8s_config.ingress.class`); a NetworkPolicy that only lets the ingress controller in; non-root pods with a
   read-only root filesystem and no ServiceAccount token
+- An app's default Ingress host is `<app>.{{ k8s_config.domain }}`, in the cluster domain `k8s.domain` (see "Domain"
+  in `roles/k8s/About.md`); the app's own host setting overrides it
 - Host directories (app data, media): pass them to `namespace.yaml` as `k8s_namespace_volumes`, which turns each into
   a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim (`volumeName:
   <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in `roles/k8s/About.md`

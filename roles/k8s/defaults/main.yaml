@@ -54,6 +54,13 @@ k8s_defaults:
     pod_labels:
       app.kubernetes.io/name: traefik
 
+  # Single sign-on: the cluster's Authelia (role web-base/authelia) runs in this namespace, with the Traefik
+  # forwardAuth Middleware that the Ingresses of the protected apps reference (k8s_sso_middleware_ref). See About.md
+  # ("Single sign-on").
+  sso:
+    namespace: authelia
+    middleware: forwardauth
+
   # Node that holds the host directories of the app volumes (tasks/volumes.yaml): their pods run there. Empty: the
   # cluster's only node. Set it on a multi-node cluster.
   storage_node: ""
@@ -64,6 +71,11 @@ k8s_defaults:
 # The merged settings (k8s_defaults + k8s) that every role reads. The tasks of this role also set it as a fact, but
 # an app role run alone (-t role_k8s_<app>) reads it for its default host before any of them ran.
 k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
+
+# The forwardAuth Middleware as a protected app's Ingress names it, in its annotation
+# traefik.ingress.kubernetes.io/router.middlewares. Derived from k8s.sso, so the Authelia role and the app roles agree
+# on it: don't set it.
+k8s_sso_middleware_ref: "{{ k8s_config.sso.namespace }}-{{ k8s_config.sso.middleware }}@kubernetescrd"
 
 # Inputs of tasks/namespace.yaml, set per app in the vars of the import:
 # Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let

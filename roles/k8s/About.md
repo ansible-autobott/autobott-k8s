@@ -85,6 +85,30 @@ still overrides it, and an empty `ingress.host` in sample-content still means "n
   `k8s_defaults` and `k8s`) it resolves in an app role that runs alone (`-t role_k8s_<app>`), when no task of this
   role has run.
 
+## Single sign-on
+
+`k8s.sso` says where the cluster's single sign-on lives: the namespace of its Authelia (`namespace`, default
+`authelia`) and the name of the Traefik forwardAuth Middleware in it (`middleware`, default `forwardauth`). The
+`web-base/authelia` role deploys both (its About.md covers users, rules and cookies); app roles put their Ingresses
+behind the Middleware.
+
+- **Root creates the Middleware:** the deployer robot can't create Traefik Middlewares (Traefik's chart doesn't add
+  its resources to the `admin` ClusterRole, `../autobott/roles/k3s/About.md`), so the Authelia role applies it with
+  the admin kubeconfig. The robot can create Ingresses, which is all a protected app needs.
+- **A protected app's Ingress** carries the annotation
+  `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`. `k8s_sso_middleware_ref` is a
+  default of this role, derived from `k8s.sso`: `authelia-forwardauth@kubernetescrd`, the name Traefik gives the
+  Middleware. Don't set it: one setting read by the Authelia role and by the app roles keeps them in agreement, also
+  when an app role runs alone.
+- **Traefik asks Authelia about every request** of such a route and passes it on only when Authelia approves; a
+  browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's domain, by
+  default `k8s.domain`.
+- **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
+  `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
+  VM's port 443), with Traefik's self-signed certificate.
+- The Middleware is a resource of Traefik's CRDs (`middlewares.traefik.io`, `traefik.io/v1alpha1`), which k3s
+  installs with Traefik.
+
 ## Host directories: local PersistentVolumes
 
 Apps whose data stays on the host (media libraries, downloads, app state on ZFS) mount it through `local`

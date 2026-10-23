@@ -7,6 +7,24 @@
 # The k8s role is on because autobott's run_role_k3s is, and its defaults fit autobott's k3s as is.
 
 #============================================================================================================
+# Web base
+#============================================================================================================
+# Authelia, single sign-on for the protected apps, see roles/web-base/authelia.
+# Portal: https://auth.k3s.localhost:8446/ (user admin, password vagrant-only). Accept Traefik's self-signed
+# certificate once.
+run_role_k8s_authelia: true
+k8s_authelia:
+  # test VM only; on a real host they go in the inventory secrets
+  secrets:
+    session: authelia-vm-session-5f2c8e1a9d4b7f3e6a0c2d8b5e1f9a7c3d6b0e4f8a2c5d9b
+    storage_encryption_key: authelia-vm-storage-3e9b1d7f5a2c8e4b0d6f9a1c3e7b5d2f8a4c0e6b9d1f3a7c
+  users:
+    - {username: admin, password: vagrant-only, email: admin@k3s.localhost, groups: [admins]}
+  # The portal on the VM's HTTPS port: vagrant forwards 8446 to the VM's port 443
+  cookies:
+    - {name: authelia_session, domain: k3s.localhost, authelia_url: "https://auth.k3s.localhost:8446"}
+
+#============================================================================================================
 # Sample content
 #============================================================================================================
 # nginx serving a static page behind an Ingress, see roles/webservices/sample-content.

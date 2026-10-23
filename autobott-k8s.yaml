@@ -15,6 +15,10 @@
     # checks the cluster the apps deploy to; app roles import its tasks/namespace.yaml
     - k8s
 
+    # ===============  Web base  =============== #
+    # single sign-on (Authelia and the forwardAuth Middleware): before the apps that sit behind it
+    - web-base/authelia
+
     # ===============  Web  =============== #
     - webservices/sample-content
 

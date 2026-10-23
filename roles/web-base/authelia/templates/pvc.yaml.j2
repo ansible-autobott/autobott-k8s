@@ -1,0 +1,14 @@
+{# The claim binds the PersistentVolume root reserved for it: <namespace>-data (roles/k8s/tasks/volumes.yaml) #}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ""
+  volumeName: {{ k8s_config.sso.namespace }}-data
+  resources:
+    requests:
+      storage: 1Gi

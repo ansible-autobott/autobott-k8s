@@ -1,0 +1,163 @@
+---
+# ============================================================================================================
+# Authelia Role
+# ============================================================================================================
+# The cluster's Authelia, in the namespace k8s.sso.namespace. Root bootstraps the namespace, reserves the data
+# directory as a PersistentVolume, mints a deployer token (k8s role, tasks/namespace.yaml) and creates the
+# forwardAuth Middleware of the protected apps; the manifests are then applied as the unprivileged deploy user with
+# that token. See About.md.
+
+- name: Main authelia deployment
+  tags:
+    - role_k8s_authelia
+  when: run_role_k8s_authelia | bool
+  block:
+    # no_log: from -v on, the result would print the whole configuration, the secrets and the passwords included
+    - name: Set merged authelia configuration
+      ansible.builtin.set_fact:
+        k8s_authelia_config: "{{ k8s_authelia_defaults | combine(k8s_authelia, recursive=true) }}"
+      no_log: true
+
+    - name: Fail if the session secret is not set
+      ansible.builtin.assert:
+        that:
+          - k8s_authelia_config.secrets.session | string | length > 0
+        fail_msg: >-
+          Set the secret of Authelia's session cookies in the inventory secrets (openssl rand -hex 32):
+          k8s_authelia.secrets.session
+        quiet: true
+
+    - name: Fail if the storage encryption key is too short
+      ansible.builtin.assert:
+        that:
+          - k8s_authelia_config.secrets.storage_encryption_key | string | length >= 20
+        fail_msg: >-
+          Set the encryption key of Authelia's database in the inventory secrets, at least 20 characters
+          (openssl rand -hex 32): k8s_authelia.secrets.storage_encryption_key
+        quiet: true
+
+    # Not a loop over the users: from -v on, a loop prints its items, the passwords included
+    - name: Fail if the users are not valid
+      ansible.builtin.assert:
+        that:
+          - k8s_authelia_config.users | length > 0
+          - k8s_authelia_users_invalid | length == 0
+        fail_msg: >-
+          k8s_authelia.users needs at least one user, and every user a username, a password (in the inventory
+          secrets) and an email.{{ (' Incomplete: ' ~ k8s_authelia_users_invalid_names) if k8s_authelia_users_invalid
+          else '' }}
+        quiet: true
+      vars:
+        k8s_authelia_users_invalid_names: >-
+          {{ k8s_authelia_users_invalid | map(attribute='username', default='(no username)') | join(', ') }}
+        k8s_authelia_users_invalid: >-
+          {{ k8s_authelia_config.users
+             | reject('in', k8s_authelia_config.users | selectattr('username', 'defined') | selectattr('username')
+                            | selectattr('password', 'defined') | selectattr('password')
+                            | selectattr('email', 'defined') | selectattr('email') | list)
+             | list }}
+
+    # Authelia refuses a cookie domain without a dot, and a portal that isn't https on the cookie's domain
+    - name: Fail if a session cookie is not valid
+      ansible.builtin.assert:
+        that:
+          - "'.' in item.domain | default('') | string"
+          - item.authelia_url | default('') | string is match('https://')
+          - k8s_authelia_portal == item.domain or k8s_authelia_portal.endswith('.' ~ item.domain)
+        fail_msg: >-
+          k8s_authelia.cookies: every cookie needs a domain with a dot, and an authelia_url that starts with
+          https:// on that domain or on a host under it, got {{ item }}.
+        quiet: true
+      loop: "{{ k8s_authelia_config.cookies }}"
+      loop_control:
+        label: "{{ item.domain | default('') }}"
+      vars:
+        # the portal's host, without the port
+        k8s_authelia_portal: >-
+          {{ item.authelia_url | default('') | ansible.builtin.urlsplit('hostname') | default('', true) }}
+
+    - name: Fail if an access rule has no valid policy
+      ansible.builtin.assert:
+        that:
+          - item.policy | default('') in ['bypass', 'one_factor', 'two_factor', 'deny']
+        fail_msg: >-
+          k8s_authelia.rules: every rule needs a policy, one of bypass, one_factor, two_factor or deny, got
+          {{ item }}.
+        quiet: true
+      loop: "{{ k8s_authelia_config.rules }}"
+      loop_control:
+        label: "{{ item.domain | default('') }}"
+
+    - name: Bootstrap the app namespace and mint a deployer token
+      ansible.builtin.import_role:
+        name: k8s
+        tasks_from: namespace.yaml
+      vars:
+        k8s_namespace: "{{ k8s_config.sso.namespace }}"
+        k8s_namespace_pod_security: restricted
+        k8s_namespace_state: "{{ k8s_authelia_config.state }}"
+        k8s_namespace_volumes:
+          - name: data
+            path: "{{ k8s_authelia_config.data_dir }}"
+            owner: "{{ k8s_authelia_config.uid }}"
+            group: "{{ k8s_authelia_config.gid }}"
+            mode: "0750"
+
+    # The deployer robot can't create Traefik Middlewares (k3s's Traefik doesn't add them to the admin ClusterRole):
+    # root applies it, like the namespace. state: absent deletes it with the namespace.
+    - name: Apply the forwardAuth Middleware as root
+      when: k8s_authelia_config.state == 'present'
+      kubernetes.core.k8s:
+        kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+        namespace: "{{ k8s_config.sso.namespace }}"
+        definition: "{{ item }}"
+        apply: true
+        server_side_apply:
+          field_manager: autobott-k8s
+          force_conflicts: true
+      loop: >-
+        {{ query('ansible.builtin.template', 'middleware.yaml.j2')
+           | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+      loop_control:
+        label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+    - name: Deploy as the deploy user
+      when: k8s_authelia_config.state == 'present'
+      become: true
+      become_user: "{{ k8s_config.deploy_user }}"
+      module_defaults:
+        group/kubernetes.core.k8s:
+          host: "{{ k8s_config.api_host }}"
+          ca_cert: "{{ k8s_config.ca_cert }}"
+          api_key: "{{ k8s_deployer_token.stdout }}"
+      block:
+        # One template per resource kind, applied in the order of k8s_authelia_manifests: the ConfigMap, the Secret
+        # and the claim before the Deployment that uses them (wait: true waits for the pod). The manifests don't set
+        # the namespace: the task does. Same apply as roles/webservices/sample-content; the Secret is applied with
+        # no_log.
+        - name: Apply the authelia manifests
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_config.sso.namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: true
+            # first image pulls are large
+            wait_timeout: 600
+          loop: >-
+            {{ query('ansible.builtin.template', *k8s_authelia_manifests)
+               | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          no_log: "{{ item.kind == 'Secret' }}"
+          vars:
+            k8s_authelia_manifests:
+              - configmap.yaml.j2
+              - secret.yaml.j2
+              - pvc.yaml.j2
+              - deployment.yaml.j2
+              - service.yaml.j2
+              - ingress.yaml.j2
+              - netpol.yaml.j2
