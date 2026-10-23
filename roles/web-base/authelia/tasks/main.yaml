@@ -57,6 +57,23 @@
                             | selectattr('email', 'defined') | selectattr('email') | list)
              | list }}
 
+    # Without this check, password_hash would refuse a bad salt late, in the apply loop after root's changes, naming
+    # neither the user nor the setting. An empty salt counts as none: the template derives one. Not a loop over the
+    # users either, and the message never shows a salt.
+    - name: Fail if a user's salt is not valid
+      ansible.builtin.assert:
+        that:
+          - k8s_authelia_users_bad_salt | length == 0
+        fail_msg: >-
+          k8s_authelia.users: a user's salt must be 22 characters of ./A-Za-z0-9, or empty to let the role derive
+          one. Not valid for: {{ k8s_authelia_users_bad_salt | map(attribute='username', default='(no username)')
+          | join(', ') }}
+        quiet: true
+      vars:
+        k8s_authelia_users_bad_salt: >-
+          {{ k8s_authelia_config.users | selectattr('salt', 'defined') | selectattr('salt')
+             | rejectattr('salt', 'match', '^[./A-Za-z0-9]{22}$') | list }}
+
     # The loops that check each cookie and each rule pass on an empty list, which Authelia refuses: the run would then
     # wait for a pod that never gets ready
     - name: Fail if there is no session cookie

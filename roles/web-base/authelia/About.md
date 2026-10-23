@@ -29,12 +29,13 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
   move Authelia, remove it (`state: absent`), set `k8s.sso.namespace`, then deploy it and the protected apps again.
 - **Users from the inventory:** `users`, with the fields of the bare-OS `authelia.users` (`username`, `password`,
   `email`, `displayname`, `groups`, `disabled`, `salt`); the passwords go in the inventory secrets. The role hashes
-  them with bcrypt, as on bare-OS, but with a salt that stays the same between runs: the user's `salt`, or by
-  default one derived from the username and `secrets.session`. The bare-OS role's random salt changed every hash on
-  every run; here the users file renders byte-identical, so a run restarts Authelia (and logs everyone out) only when
-  a user changed. ansible-core hashes with the controller's libxcrypt when it finds it, and falls back to passlib
-  (`libpass` and `bcrypt` in `requirements.txt`) otherwise: both give the same hash on every run, but not the same
-  as each other, so the first run from a controller of the other kind restarts Authelia once.
+  them with bcrypt, as on bare-OS, but with a salt that stays the same between runs: the user's `salt` (22
+  characters of `./A-Za-z0-9`, checked before anything is deployed), or, when it is empty or left out, one derived
+  from the username and `secrets.session`. The bare-OS role's random salt changed every hash on every run; here the
+  users file renders byte-identical, so a run restarts Authelia (and logs everyone out) only when a user changed.
+  ansible-core hashes with the controller's libxcrypt when it finds it, and falls back to passlib (`libpass` and
+  `bcrypt` in `requirements.txt`) otherwise: both give the same hash on every run, but not the same as each other, so
+  the first run from a controller of the other kind restarts Authelia once.
 - **Cookies and rules, in the bare-OS shape:**
   - `cookies` (`name`, `domain`, `authelia_url`): one session cookie per domain. The default is one cookie on the
     cluster domain (`k8s.domain`), with the portal at `https://auth.<domain>`. The portal's Ingress answers on the

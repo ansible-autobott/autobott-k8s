@@ -50,8 +50,8 @@ k8s_authelia_defaults:
   #     displayname: Alice           default: the username
   #     groups: [admins]             default: []
   #     disabled: false              default: false
-  #     salt: "..."                  bcrypt salt, 22 characters of ./A-Za-z0-9. Default: derived from the username
-  #                                  and secrets.session
+  #     salt: "..."                  bcrypt salt, 22 characters of ./A-Za-z0-9. Empty or left out: derived from the
+  #                                  username and secrets.session
   users: []
 
   # Session cookies, at least one: one per domain the protected apps answer under. authelia_url is the portal:
