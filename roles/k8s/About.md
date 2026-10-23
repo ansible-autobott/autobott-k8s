@@ -108,9 +108,7 @@ behind the Middleware.
   nothing says why. So a role whose Ingresses reference the Middleware passes `k8s_namespace_sso: true` to
   `tasks/namespace.yaml` (the servarr role does when an app is present; transmission, xbvr and stash with
   `sso: true`). Before it creates the namespace, root looks the Middleware up (the robot can't read Middlewares) and
-  fails the run when it's missing: deploy Authelia first (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A
-  dry run (`--check`) with `run_role_k8s_authelia` on passes without it: Authelia's own dry run doesn't create the
-  Middleware, its real run does, before the apps.
+  fails the run when it's missing: deploy Authelia first (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`).
 - **Isolated before it starts:** an app behind Authelia (its own login off) applies its NetworkPolicy and its
   Ingress before its workload. Otherwise its first pods (a new namespace has no NetworkPolicy) would answer any pod of
   the cluster, and pods rolled out before their Ingress gets the Middleware would answer through Traefik, without
