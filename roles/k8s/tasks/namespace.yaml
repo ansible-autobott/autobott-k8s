@@ -5,7 +5,8 @@
 # Root side of deploying an app, with the admin kubeconfig: creates the app's namespace, lets the deployer robot
 # work inside it, and mints a short-lived token for the robot. The app role then deploys as the unprivileged
 # deploy user with that token. With k8s_namespace_state: absent it deletes the namespace instead (the robot cannot
-# delete namespaces). See About.md ("App deployment").
+# delete namespaces). Either way only a new namespace, or one that autobott-k8s created: an existing namespace
+# without its label app.kubernetes.io/managed-by=autobott-k8s is refused. See About.md ("App deployment").
 #
 # Inputs:
 #   k8s_namespace               the app's namespace (required)
@@ -85,16 +86,17 @@
       set run_role_k8s: true (it defaults to run_role_k3s).
     quiet: true
 
-# The robot is namespace admin: in a system namespace that is the same as cluster admin
+# The robot is namespace admin: in a system namespace that is the same as cluster admin. The cluster's other
+# namespaces fail the label check below.
 - name: Fail if the namespace is missing or reserved
   ansible.builtin.assert:
     that:
       - k8s_namespace | default('') | length > 0
       - k8s_namespace is not match('kube-')
-      - k8s_namespace not in ['default', 'autobott-system', 'autobott-users', k8s_config.deployer.namespace]
+      - k8s_namespace not in ['default', k8s_config.deployer.namespace]
     fail_msg: >-
-      k8s_namespace must name the app's own namespace, not one of default, kube-*, autobott-system,
-      autobott-users or {{ k8s_config.deployer.namespace }} (got '{{ k8s_namespace | default('') }}').
+      k8s_namespace must name the app's own namespace, not default, kube-* or the robot's namespace
+      {{ k8s_config.deployer.namespace }} (got '{{ k8s_namespace | default('') }}').
     quiet: true
 
 # privileged would let the robot start pods that mount the host's / or join its network: root on the node
@@ -110,6 +112,30 @@
     that:
       - k8s_namespace_state in ['present', 'absent']
     fail_msg: "k8s_namespace_state must be present or absent, got '{{ k8s_namespace_state }}'."
+    quiet: true
+
+# The robot becomes admin in the namespace, and absent deletes it with everything in it: so only a new namespace or
+# one that autobott-k8s created. That keeps out the cluster's own namespaces without naming them.
+- name: Find the namespace {{ k8s_namespace }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+    api_version: v1
+    kind: Namespace
+    name: "{{ k8s_namespace }}"
+  register: k8s_namespace_found
+
+- name: Fail if the namespace exists and autobott-k8s didn't create it
+  vars:
+    k8s_namespace_manager: >-
+      {{ (k8s_namespace_found.resources | first).metadata.labels['app.kubernetes.io/managed-by'] | default('')
+         if k8s_namespace_found.resources else 'autobott-k8s' }}
+  ansible.builtin.assert:
+    that:
+      - k8s_namespace_manager == 'autobott-k8s'
+    fail_msg: >-
+      The namespace {{ k8s_namespace }} already exists, and autobott-k8s didn't create it (it has no label
+      app.kubernetes.io/managed-by=autobott-k8s). Give the app another namespace or, if this one really is the
+      app's, label it: kubectl label namespace {{ k8s_namespace }} app.kubernetes.io/managed-by=autobott-k8s
     quiet: true
 
 - name: Bootstrap the namespace {{ k8s_namespace }}
@@ -179,6 +205,29 @@
             name: default
             namespace: "{{ k8s_namespace }}"
           automountServiceAccountToken: false
+
+    # The admin ClusterRole must not reach anything that runs as cluster admin. On k3s that is the helm-controller's
+    # HelmChart, which installs charts with full admin: k3s keeps it out of admin, checked here instead of assumed.
+    # A cluster without HelmCharts answers no as well. Also in check mode: asking changes nothing.
+    - name: Ask whether the deployer robot can create HelmCharts in {{ k8s_namespace }}
+      ansible.builtin.command: >-
+        {{ k8s_config.kubectl }} --kubeconfig {{ k8s_config.admin_kubeconfig }}
+        auth can-i create helmcharts.helm.cattle.io -n {{ k8s_namespace }}
+        --as=system:serviceaccount:{{ k8s_config.deployer.namespace }}:{{ k8s_config.deployer.service_account }}
+      register: k8s_robot_helmcharts
+      changed_when: false
+      failed_when: k8s_robot_helmcharts.stdout not in ['yes', 'no']
+      check_mode: false
+
+    - name: Fail if the deployer robot can create HelmCharts
+      ansible.builtin.assert:
+        that:
+          - k8s_robot_helmcharts.stdout == 'no'
+        fail_msg: >-
+          The deployer robot can create HelmCharts in {{ k8s_namespace }}: k3s's helm-controller installs them with
+          cluster admin, so the robot would be cluster admin too. Find what grants it (kubectl auth can-i --list) and
+          take it away before deploying.
+        quiet: true
 
     # Each app role mints its own token, so a long playbook run never hits an expired one. Also in check mode: the
     # app role's dry run needs the token, and minting one changes nothing in the cluster.
