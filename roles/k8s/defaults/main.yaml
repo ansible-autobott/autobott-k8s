@@ -2,9 +2,9 @@
 # ============================================================================================================
 # K8s
 # ============================================================================================================
-# The Kubernetes cluster the app roles deploy to. This repo does not install Kubernetes: it expects a cluster
-# that already runs on the host and is set up the way the autobott k3s role does it (deployer robot account,
-# kubeops user, public copy of the server CA). See About.md.
+# The Kubernetes cluster the app roles deploy to. This repo does not install Kubernetes: it expects a cluster that
+# already runs on the host, and its admin kubeconfig. With that, the k8s role sets up the rest (deploy user, robot
+# account, copy of the API server's CA). The defaults fit the autobott k3s role. See About.md.
 
 # current version
 autobott_k8s_version: v0.1.0
@@ -16,26 +16,27 @@ run_role_k8s: "{{ run_role_k3s | default(false) }}"
 # User configuration override (will be merged with k8s_defaults)
 k8s: {}
 
-# Default configuration structure: matches what the autobott k3s role sets up
+# Default configuration structure: fits the autobott k3s role
 k8s_defaults:
-  # Full-admin kubeconfig on the host, readable by root only. Used as root to create app namespaces and to mint
-  # deployer tokens, never to deploy apps.
+  # Full-admin kubeconfig on the host, readable by root only. Used as root to set up deploying (robot account, CA
+  # copy, app namespaces) and to mint deployer tokens, never to deploy apps.
   admin_kubeconfig: /etc/rancher/k3s/k3s.yaml
 
-  # kubectl on the host, used with the admin kubeconfig to mint deployer tokens
+  # kubectl on the host, used with the admin kubeconfig to read the CA and to mint deployer tokens
   kubectl: /usr/local/bin/kubectl
 
   # API server, as reached from the host
   api_host: https://127.0.0.1:6443
 
-  # Public copy of the API server CA certificate: lets the deploy user check the API server
-  ca_cert: /etc/rancher/k3s/server-ca.crt
+  # Public copy of the API server's CA, which the k8s role writes from the admin kubeconfig on every run: lets the
+  # deploy user check the API server
+  ca_cert: /etc/autobott-k8s/server-ca.crt
 
-  # Unprivileged Linux user that deploys the apps (no password, no SSH keys, no sudo)
+  # Unprivileged Linux user that deploys the apps (no password, no SSH keys, no sudo), created by the k8s role
   deploy_user: kubeops
 
-  # Robot account the deploy user acts as: admin only inside the app namespaces that tasks/namespace.yaml binds
-  # it to. Its tokens are minted per app role and kept in memory only.
+  # Robot account the deploy user acts as, created by the k8s role: admin only inside the app namespaces that
+  # tasks/namespace.yaml binds it to. Its tokens are minted per app role and kept in memory only.
   deployer:
     namespace: autobott-system
     service_account: autobott-deployer

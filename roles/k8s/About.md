@@ -2,10 +2,11 @@
 
 ## Overview
 
-autobott-k8s deploys apps to a Kubernetes cluster that already runs on the host; it never installs Kubernetes or
-anything else on the host. The `k8s` role is the contract with that cluster: it checks the cluster
-(`tasks/main.yaml`) and, for every app role, prepares the app's namespace and hands out a short-lived deployer token
-(`tasks/namespace.yaml`). Its defaults match what the autobott k3s role sets up (`../autobott/roles/k3s/About.md`).
+autobott-k8s deploys apps to a Kubernetes cluster that already runs on the host; it never installs Kubernetes. All it
+takes from the cluster is the admin kubeconfig (and kubectl). How it logs in to deploy is this repo's business: the
+`k8s` role sets up the deploy user, the robot account and a copy of the cluster's CA (`tasks/main.yaml`), and, for
+every app role, prepares the app's namespace and hands out a short-lived deployer token (`tasks/namespace.yaml`). Its
+defaults fit the autobott k3s role (`../autobott/roles/k3s/About.md`, which installs and maintains the cluster).
 
 ## Same inventory as autobott
 
@@ -14,7 +15,8 @@ anything else on the host. The `k8s` role is the contract with that cluster: it 
   same `community.sops` vars plugin).
 - Ansible connects to the host over SSH, like autobott, and talks to the cluster API from the host itself
   (`https://127.0.0.1:6443`): the API is not reachable from outside (the k3s role firewalls it).
-- The play targets `all` without gathering facts. A host is only contacted when a role is enabled on it:
+- The play targets `all` without gathering facts (the `k8s` role only reads the Debian release). A host is only
+  contacted when a role is enabled on it:
   `run_role_k8s` defaults to autobott's `run_role_k3s`, and every app role defaults to off.
 - **Every variable starts with `k8s_`.** autobott's roles read `run_role_<name>` and `<name>` from the same
   `host_vars`: an app role here named `homepage` with `run_role_homepage: true` would also switch on autobott's
@@ -23,36 +25,100 @@ anything else on the host. The `k8s` role is the contract with that cluster: it 
 
 ## What the cluster must provide
 
-| Piece | Default (`k8s.*`) | Set up by the autobott k3s role |
-|-------|-------------------|---------------------------------|
-| Admin kubeconfig, root-only | `admin_kubeconfig: /etc/rancher/k3s/k3s.yaml` | yes |
+| Piece | Default (`k8s.*`) | On autobott's k3s |
+|-------|-------------------|-------------------|
+| Admin kubeconfig, root-only, with the API server's CA in it | `admin_kubeconfig: /etc/rancher/k3s/k3s.yaml` | yes |
 | kubectl on the host | `kubectl: /usr/local/bin/kubectl` | yes (k3s symlink) |
 | API server, reached from the host | `api_host: https://127.0.0.1:6443` | yes |
-| Public copy of the server CA | `ca_cert: /etc/rancher/k3s/server-ca.crt` | yes |
-| Unprivileged deploy user | `deploy_user: kubeops` | yes |
-| Robot account | `deployer: autobott-system/autobott-deployer` | yes |
-| Ingress controller | `ingress: traefik` (pods `app.kubernetes.io/name: traefik` in `kube-system`) | k3s default |
+| Ingress controller with its CRDs (Traefik `Middleware`) | `ingress: traefik` (pods `app.kubernetes.io/name: traefik` in `kube-system`) | k3s default |
+| NetworkPolicy enforcement (the apps' NetworkPolicies) | | yes (Calico) |
+| Pod Security admission (the namespace labels) | | built into Kubernetes |
+| An `admin` ClusterRole that reaches nothing running as cluster admin | | yes, `namespace.yaml` checks it |
 
-The host also needs `python3-kubernetes` (the `kubernetes.core` modules) and `acl` (Ansible switching from its login
-user to `kubeops`); the k3s role installs both. `tasks/main.yaml` fails early, with a message, when the kubeconfig,
-the CA, the deploy user or the robot account is missing. For a cluster autobott doesn't install, set
-`run_role_k8s: true` and point the `k8s` settings at its equivalents.
+`tasks/main.yaml` fails early, with a message, when the admin kubeconfig is missing or holds no CA. For a cluster
+autobott doesn't install, set `run_role_k8s: true` and point the `k8s` settings at it.
+
+## What this role sets up
+
+`tasks/main.yaml`, as root with the admin kubeconfig, before the app roles run:
+
+- **Packages:** `python3-kubernetes` for the `kubernetes.core` modules (Debian 13 or newer: bookworm's 22.6 is older
+  than the required 24.2, so the role fails early there) and `acl`, which Ansible needs to switch from its login user
+  to another unprivileged user.
+- **Deploy user** (`deploy_user`, default `kubeops`): system user, no password, no SSH keys, no sudo, `nologin`.
+- **Copy of the API server's CA** (`ca_cert`, default `/etc/autobott-k8s/server-ca.crt`): the deploy user can't read
+  the root-only admin kubeconfig, so it checks the API server with this public copy. It is read from the admin
+  kubeconfig on every run, so a new cluster CA reaches it with the next run.
+- **Robot account** (`deployer`, default `autobott-system/autobott-deployer`): its namespace enforces Pod Security
+  `restricted`, and the ServiceAccount mounts no token of its own. Created synchronously, before any app role mints
+  a token for it.
+- After a k3s reset (new CA, empty cluster), run the whole playbook, or `-t role_k8s` before an app role alone: an
+  app role that runs alone sets none of this up.
 
 ## App deployment: the deployer robot account
 
-Same model as the k3s role ("App deployment" in its About.md); this role holds the per-app half of it:
+Ansible never deploys apps with the admin kubeconfig:
 
 - **Root builds the room and hands out a key** (`tasks/namespace.yaml`, admin kubeconfig): creates the app's
   namespace (label `app.kubernetes.io/managed-by: autobott-k8s`, Pod Security level from
   `k8s_namespace_pod_security`), binds the robot to the ClusterRole `admin` in that namespace only, turns off the API
   token of the namespace's `default` ServiceAccount, and mints a 1h token for the robot, kept in memory only.
-- **The robot works inside the room:** the app role switches to `kubeops` and applies its manifests with the token
-  (`module_defaults`, see the usage in the `namespace.yaml` header).
-- `namespace.yaml` refuses `privileged` and the system namespaces (`default`, `kube-*`, `autobott-system`,
-  `autobott-users`), where namespace admin would mean root on the node or cluster admin.
+- **The robot works inside the room:** the app role switches to the deploy user and applies its manifests with the
+  token (`module_defaults`, see the usage in the `namespace.yaml` header), checking the API server with the CA copy.
 - **Removing an app:** `k8s_namespace_state: absent` makes root delete the namespace with everything in it (the robot
   cannot delete namespaces). App roles expose it as `k8s_<name>.state: absent`. Turning `run_role_k8s_<name>` off
   only stops managing the app, like in autobott.
+
+What keeps the robot from being root on the node (namespace admin alone would be):
+
+1. Only per-namespace RoleBindings, never a cluster-wide one. It cannot create or relabel namespaces, so it cannot
+   switch one to `privileged`.
+2. Only namespaces of its own: `namespace.yaml` refuses `default`, `kube-*` and the robot's namespace by name, and
+   any other existing namespace without its `managed-by` label (the cluster's own namespaces, or another tool's),
+   without having to know their names. With `absent`, root only deletes namespaces that autobott-k8s created.
+3. App namespaces enforce Pod Security `baseline` (or `restricted`): no privileged pods, `hostPath` volumes, host
+   network/PID. `namespace.yaml` refuses `privileged`.
+4. Nothing in reach that runs as cluster admin: k3s's helm-controller installs `HelmChart` resources with full admin,
+   and the `admin` ClusterRole doesn't include `helm.cattle.io`. `namespace.yaml` checks that (`kubectl auth can-i`)
+   before it hands out a token. Charts go through the `kubernetes.core.helm` modules as the deploy user instead.
+5. Host data (e.g. media on ZFS) goes through PersistentVolumes created by root; the app only claims them (see "Host
+   directories" below).
+6. Pods in app namespaces get no API token unless they ask for one: `automountServiceAccountToken: false` on the
+   namespace's `default` ServiceAccount.
+
+Why it is built this way:
+
+- The token goes in `module_defaults`, not `environment:`: Ansible puts environment variables on the `sudo … sh -c`
+  command line, readable by any local user with `ps`. `kubernetes.core` marks `api_key` as `no_log`, and the mint
+  task is `no_log`.
+- No kubeconfig file for the deploy user, so no live token on disk.
+- A fresh token per app role, so a long playbook run never hits an expired one.
+- Revoke: delete the ServiceAccount (all its tokens stop working); otherwise they expire after 1h.
+
+Checked on the vagrant VM on 2026-10-18, when autobott's k3s role still set the robot up (same model):
+
+- The deployer token lives 1h (`exp - iat = 3600`) and stays out of the Ansible output (below `-vvv`, see Limits).
+- `kubectl auth can-i … --as=system:serviceaccount:autobott-system:autobott-deployer`:
+  - `--list -n <app>`: the namespace `admin` set, including `serviceaccounts/token` inside the namespace;
+  - `no` for `create helmcharts.helm.cattle.io -n <app>`, tokens in `autobott-system`, anything in `kube-system`,
+    `patch namespaces` and `create clusterrolebindings`.
+- Refused when tried with a real deployer token: creating a namespace, relabelling the app's namespace to
+  `privileged`, a `HelmChart`, a pod mounting `hostPath: /`, a privileged `hostPID` pod, a RoleBinding to
+  `cluster-admin`, reading `kube-system` Secrets.
+- `kubeops` is locked, `nologin`, no sudo.
+
+Checked on the vagrant VM on 2026-10-24, when this role took the robot over from autobott's k3s role:
+
+- The first run only changed the robot namespace's `managed-by` label, `kubeops`'s description and the new CA copy
+  (the same certificate as k3s's own copy, which the k3s role then deleted); the following full runs changed nothing.
+- The robot's rights are unchanged (`yes` for deployments in an app namespace; `no` for HelmCharts, namespaces,
+  `kube-system` Secrets, tokens in `autobott-system`).
+- A dry run of an app pointed at an existing namespace without the `managed-by` label fails with the label message.
+
+**Planned (not implemented): people.** autobott's k3s role will let people log in to the API (its About.md,
+"Planned (not implemented): API access for people"). Which person may work in which app namespace is this repo's
+part: root would bind them to `edit` in those namespaces, given as plain RBAC subjects in the inventory, the way it
+binds the robot.
 
 ## App manifests
 
@@ -93,8 +159,8 @@ still overrides it, and an empty `ingress.host` in sample-content still means "n
 behind the Middleware.
 
 - **Root creates the Middleware:** the deployer robot can't create Traefik Middlewares (Traefik's chart doesn't add
-  its resources to the `admin` ClusterRole, `../autobott/roles/k3s/About.md`), so the Authelia role applies it with
-  the admin kubeconfig. The robot can create Ingresses, which is all a protected app needs.
+  its resources to the `admin` ClusterRole: `rbac.aggregateTo: []`), so the Authelia role applies it with the admin
+  kubeconfig. The robot can create Ingresses, which is all a protected app needs.
 - **A protected app's Ingress** carries the annotation
   `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`. `k8s_sso_middleware_ref` is a
   default of this role, derived from `k8s.sso`: `authelia-forwardauth@kubernetescrd`, the name Traefik gives the
@@ -104,8 +170,8 @@ behind the Middleware.
   browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's domain, by
   default `k8s.domain`.
 - **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
-  requests go to whatever else answers the host (on autobott's k3s, its catch-all page): the app is unreachable, and
-  nothing says why. So a role whose Ingresses reference the Middleware passes `k8s_namespace_sso: true` to
+  requests go to whatever else answers the host (a catch-all such as sample-content without a host, or Traefik's
+  404): the app is unreachable, and nothing says why. So a role whose Ingresses reference the Middleware passes `k8s_namespace_sso: true` to
   `tasks/namespace.yaml` (the servarr role does when an app is present; transmission, xbvr and stash with
   `sso: true`). Before it creates the namespace, root looks the Middleware up (the robot can't read Middlewares) and
   fails the run when it's missing: deploy Authelia first (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`).
@@ -177,6 +243,6 @@ PersistentVolumes that root sets up: `tasks/volumes.yaml`, imported by `namespac
 | File | Purpose |
 |------|---------|
 | `defaults/main.yaml` | Cluster settings (`k8s`), `autobott_k8s_version`, inputs of `namespace.yaml` |
-| `tasks/main.yaml` | Cluster checks, first role of the play |
-| `tasks/namespace.yaml` | Shared by app roles: namespace, robot access to it, 1h deployer token; or deletes the namespace |
+| `tasks/main.yaml` | Sets up deploying (packages, deploy user, CA copy, robot account), first role of the play |
+| `tasks/namespace.yaml` | Shared by app roles: namespace (only its own), robot access to it, 1h deployer token; or deletes the namespace |
 | `tasks/volumes.yaml` | Imported by `namespace.yaml`: the app's host directories as local PVs reserved for its claims |

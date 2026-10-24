@@ -2,11 +2,12 @@
 # ============================================================================================================
 # K8s Role
 # ============================================================================================================
-# Checks that the host runs the Kubernetes cluster the app roles deploy to, and fails early with a clear message
-# when a piece that the cluster's installer (the autobott k3s role) sets up is missing. Installs nothing: the app
-# roles import tasks/namespace.yaml to deploy. See About.md.
+# Sets up deploying to the Kubernetes cluster that already runs on the host. All it needs from the cluster is the
+# admin kubeconfig (and kubectl): with it, root sets up what the app roles deploy with, the deploy user, the robot
+# account and a copy of the API server's CA. Installs no Kubernetes: the app roles import tasks/namespace.yaml to
+# deploy. See About.md.
 
-- name: Check the Kubernetes cluster
+- name: Set up deploying to the Kubernetes cluster
   tags:
     - role_k8s
   when: run_role_k8s | bool
@@ -15,48 +16,111 @@
       ansible.builtin.set_fact:
         k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
 
-    - name: Find the admin kubeconfig and the public server CA
+    # The play gathers no facts: only the release, for the check below
+    - name: Gather the distribution facts
+      ansible.builtin.setup:
+        gather_subset:
+          - "!all"
+          - "!min"
+          - distribution
+
+    # Ansible deploys with the kubernetes.core modules, which need python3-kubernetes >= 24.2
+    - name: Fail on Debian releases whose python3-kubernetes is too old
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution_release not in ['bullseye', 'bookworm']
+        fail_msg: >-
+          autobott-k8s needs Debian 13 (trixie) or newer on the host: it deploys with the kubernetes.core modules,
+          which need python3-kubernetes >= 24.2, and {{ ansible_facts.distribution_release }} ships an older one.
+        quiet: true
+
+    - name: Find the admin kubeconfig
       ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - "{{ k8s_config.admin_kubeconfig }}"
-        - "{{ k8s_config.ca_cert }}"
-      register: k8s_cluster_files
+        path: "{{ k8s_config.admin_kubeconfig }}"
+      register: k8s_admin_kubeconfig
 
     - name: Fail if there is no Kubernetes cluster on this host
       ansible.builtin.assert:
         that:
-          - k8s_cluster_files.results | rejectattr('stat.exists') | length == 0
+          - k8s_admin_kubeconfig.stat.exists
         fail_msg: >-
-          {{ k8s_cluster_files.results | rejectattr('stat.exists') | map(attribute='item') | join(' and ') }}
-          not found: autobott-k8s deploys to a cluster that already runs on the host. Install it first (autobott:
-          run_role_k3s: true), or point the k8s settings at it.
+          {{ k8s_config.admin_kubeconfig }} not found: autobott-k8s deploys to a cluster that already runs on the
+          host. Install it first (autobott: run_role_k3s: true), or point the k8s settings at it.
         quiet: true
 
-    - name: Find the deploy user
-      ansible.builtin.getent:
-        database: passwd
-        key: "{{ k8s_config.deploy_user }}"
-        fail_key: false
+    # - python3-kubernetes: the kubernetes.core modules of this role and of the app roles
+    # - acl: lets Ansible switch from its login user to the unprivileged deploy user
+    - name: Install packages to deploy with Ansible
+      ansible.builtin.apt:
+        name:
+          - python3-kubernetes
+          - acl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
 
-    - name: Find the deployer robot account
-      kubernetes.core.k8s_info:
-        kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
-        api_version: v1
-        kind: ServiceAccount
-        namespace: "{{ k8s_config.deployer.namespace }}"
-        name: "{{ k8s_config.deployer.service_account }}"
-      register: k8s_deployer_account
+    # No password, no SSH keys, no sudo: Ansible only becomes it to run the kubernetes.core modules of app roles
+    - name: Ensure the deploy user exists
+      ansible.builtin.user:
+        name: "{{ k8s_config.deploy_user }}"
+        system: true
+        shell: /usr/sbin/nologin
+        home: "/var/lib/{{ k8s_config.deploy_user }}"
+        comment: "Deploys autobott-k8s apps with short-lived tokens"
+        create_home: true
 
-    # The token task of namespace.yaml is no_log: without this check, a missing robot account fails there with
-    # the error hidden.
-    - name: Fail if the cluster is not set up for deploying apps
+    # The deploy user can't read the root-only admin kubeconfig, so it checks the API server with a public copy of
+    # the CA. Read on every run: a new cluster CA (e.g. after k3s-reset.sh) reaches the copy with the next run. The
+    # jsonpath prints the CA only: --raw would otherwise also show the admin's key.
+    - name: Read the API server's CA from the admin kubeconfig
+      ansible.builtin.command: >-
+        {{ k8s_config.kubectl }} --kubeconfig {{ k8s_config.admin_kubeconfig }} config view --raw --minify --flatten
+        -o jsonpath={.clusters[0].cluster.certificate-authority-data}
+      register: k8s_ca_data
+      changed_when: false
+      check_mode: false
+
+    - name: Fail if the admin kubeconfig names no CA
       ansible.builtin.assert:
         that:
-          - ansible_facts.getent_passwd[k8s_config.deploy_user] is not none
-          - k8s_deployer_account.resources | length > 0
+          - k8s_ca_data.stdout | length > 0
         fail_msg: >-
-          The cluster needs the deploy user '{{ k8s_config.deploy_user }}' and the robot account
-          {{ k8s_config.deployer.namespace }}/{{ k8s_config.deployer.service_account }}: the autobott k3s role
-          creates both, run it first.
+          {{ k8s_config.admin_kubeconfig }} has no certificate-authority-data for its current context: the deploy
+          user needs the CA to check the API server.
         quiet: true
+
+    - name: Create the directory of the CA copy
+      ansible.builtin.file:
+        path: "{{ k8s_config.ca_cert | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Publish the API server's CA for the deploy user
+      ansible.builtin.copy:
+        content: "{{ k8s_ca_data.stdout | b64decode }}"
+        dest: "{{ k8s_config.ca_cert }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # Before any app role mints a token for it. Its namespace carries the managed-by label like the app namespaces,
+    # but tasks/namespace.yaml refuses it by name: no app gets the robot's own namespace.
+    - name: Create the deployer robot account
+      kubernetes.core.k8s:
+        kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+        definition:
+          - apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: "{{ k8s_config.deployer.namespace }}"
+              labels:
+                app.kubernetes.io/managed-by: autobott-k8s
+                pod-security.kubernetes.io/enforce: restricted
+          - apiVersion: v1
+            kind: ServiceAccount
+            metadata:
+              name: "{{ k8s_config.deployer.service_account }}"
+              namespace: "{{ k8s_config.deployer.namespace }}"
+            automountServiceAccountToken: false

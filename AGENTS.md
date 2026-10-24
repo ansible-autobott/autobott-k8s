@@ -7,8 +7,9 @@ Ansible playbooks that deploy self-hosted apps to Kubernetes, on the hosts and w
 - **autobott** (sibling repo, `../autobott`) manages the Debian hosts: base system, security, bare-OS services,
   and the single-node k3s cluster (`roles/k3s`).
 - **autobott-k8s** (this repo) deploys apps onto that cluster. Every role generates Kubernetes manifests (Jinja
-  templates) and applies them through the cluster API. It never installs Kubernetes, packages or services on the
-  host: the cluster must already be there.
+  templates) and applies them through the cluster API. It never installs Kubernetes or services on the host: the
+  cluster must already be there, and all it takes from it is the admin kubeconfig. On the host it only sets up what
+  deploying needs (`roles/k8s`: two packages, the deploy user, the robot account, a copy of the cluster's CA).
 - **Same inventory as autobott:** same hosts, `host_vars`, sops secrets and key. This repo's settings live next to
   autobott's in the inventory, so every variable here starts with `k8s_` (see [Role Conventions](#role-conventions)).
 
@@ -68,8 +69,9 @@ release by the time the PR is merged.
 ### Playbook Structure
 
 `autobott-k8s.yaml` has one play on `all`, `become: true`, without facts (a host with no role enabled is never
-contacted):
-1. **`k8s`** — checks the cluster on the host (`run_role_k8s`, defaults to autobott's `run_role_k3s`)
+contacted; the `k8s` role gathers the few it needs):
+1. **`k8s`** — sets up deploying to the cluster on the host: packages, deploy user, robot account, CA copy
+   (`run_role_k8s`, defaults to autobott's `run_role_k3s`)
 2. **web base** — `web-base/authelia`: the cluster's single sign-on (Authelia and the forwardAuth Middleware that
    protected apps reference), before the apps that sit behind it
 3. **app roles** — each deploys one app into its own namespace
@@ -83,13 +85,14 @@ Ansible connects over SSH like autobott and talks to the API from the host (it i
   Middlewares, so root also applies that one (`web-base/authelia`);
 - **the app role** then applies its manifests as the unprivileged `kubeops` user with that token.
 
-The robot account, `kubeops` and the public server CA are created by autobott's k3s role. See `roles/k8s/About.md`.
+The `k8s` role creates the robot account, `kubeops` and the CA copy; `namespace.yaml` only takes over namespaces
+that autobott-k8s created. See `roles/k8s/About.md`.
 
 ### Role Organization
 
 ```
 roles/
-  k8s/           # cluster checks; tasks/namespace.yaml is shared by all app roles
+  k8s/           # deploy setup (deploy user, robot, CA copy); tasks/namespace.yaml is shared by all app roles
   web-base/      # authelia (single sign-on, with the forwardAuth Middleware of the protected apps)
   webservices/   # sample-content
   servarr/       # servarr (*arrs), transmission, jellyfin, kavita, stash, xbvr, romm

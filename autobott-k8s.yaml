@@ -6,13 +6,13 @@
 # Ansible connects to the host over SSH, like autobott, and talks to the cluster API from there, because the
 # API is not reachable from outside. See roles/k8s/About.md.
 #
-# No facts: the roles only talk to the Kubernetes API, and a host with no role enabled is never contacted.
+# No facts (the k8s role gathers the few it needs): a host with no role enabled is never contacted.
 - hosts: all
   become: true
   gather_facts: false
   roles:
     # ===============  Cluster  =============== #
-    # checks the cluster the apps deploy to; app roles import its tasks/namespace.yaml
+    # sets up deploying to the cluster (deploy user, robot account, CA copy); app roles import its tasks/namespace.yaml
     - k8s
 
     # ===============  Web base  =============== #
