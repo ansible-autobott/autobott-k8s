@@ -1,0 +1,217 @@
+---
+# ============================================================================================================
+# Shared PostgreSQL Role
+# ============================================================================================================
+# The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there. All of it as root with the
+# admin kubeconfig: the operator is cluster-wide, and the deployer robot must never work in the PostgreSQL's namespace
+# (admin there could read every app's data). The apps get their login and database from the k8s role's
+# tasks/namespace.yaml (k8s_namespace_postgres). See About.md.
+
+- name: Main postgres deployment
+  tags:
+    - role_k8s_postgres
+  when: run_role_k8s_postgres | bool
+  vars:
+    # CloudNativePG's release manifest, kept as published in files/. It installs the operator in
+    # k8s_postgres_operator_namespace (a default of the k8s role, which refuses that namespace to the apps).
+    k8s_postgres_operator_manifest: cnpg-1.30.1.yaml
+  block:
+    - name: Set merged postgres configuration
+      ansible.builtin.set_fact:
+        k8s_postgres_config: "{{ k8s_postgres_defaults | combine(k8s_postgres, recursive=true) }}"
+
+    # The namespace and the cluster name come from k8s.postgres; CloudNativePG derives longer names from the cluster's
+    # (its Services, the data claim <cluster>-1)
+    - name: Fail if a setting is not valid
+      ansible.builtin.assert:
+        that:
+          - k8s_postgres_config.state in ['present', 'absent']
+          - k8s_config.postgres.namespace | string is match(k8s_postgres_name_pattern)
+          - k8s_config.postgres.cluster | string is match(k8s_postgres_name_pattern)
+          - k8s_postgres_config.version | default('', true) | string | length > 0
+          - k8s_postgres_config.uid | string is match('^[0-9]+\\Z')
+          - k8s_postgres_config.gid | string is match('^[0-9]+\\Z')
+          - k8s_postgres_config.data_dir | string is match('/')
+          - k8s_postgres_config.parameters is mapping
+        fail_msg: >-
+          Check the shared PostgreSQL's settings: k8s_postgres.state is present or absent; k8s.postgres.namespace and
+          k8s.postgres.cluster are lowercase names of up to 50 letters, digits and '-'; k8s_postgres.version is an image
+          tag; uid and gid are numbers; data_dir is an absolute path; parameters is a mapping.
+        quiet: true
+      vars:
+        k8s_postgres_name_pattern: '^[a-z0-9]([-a-z0-9]{0,48}[a-z0-9])?\Z'
+
+    # Removing the PostgreSQL deletes its namespace with everything in it: not while an app is still deployed on it
+    # (its login's object). Removed apps keep their data in data_dir, which then keeps the PostgreSQL from being
+    # deployed again (the check below). A cluster without CloudNativePG finds nothing.
+    - name: Find the apps that are still deployed on the shared PostgreSQL
+      when: k8s_postgres_config.state == 'absent'
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+        api_version: postgresql.cnpg.io/v1
+        kind: DatabaseRole
+        namespace: "{{ k8s_config.postgres.namespace }}"
+        label_selectors:
+          - app.kubernetes.io/managed-by=autobott-k8s
+      register: k8s_postgres_logins
+
+    # This role runs before the apps: their removal in the same run would come too late
+    - name: Fail if apps are still deployed on the shared PostgreSQL
+      when: k8s_postgres_config.state == 'absent'
+      ansible.builtin.assert:
+        that:
+          - k8s_postgres_logins.resources | length == 0
+        fail_msg: >-
+          The apps of {{ k8s_postgres_logins.resources | map(attribute='metadata.name') | join(', ') }} are still
+          deployed on the shared PostgreSQL: remove them first, in an earlier run (state: absent, then e.g.
+          -t role_k8s_<app>), then remove the shared PostgreSQL.
+        quiet: true
+
+    # A new Cluster on a data_dir that already holds PostgreSQL's data (after a k3s reset, on a reinstalled host, or
+    # deployed again after state: absent): CloudNativePG would move that data aside (pgdata_<time>) and start an empty
+    # server, and every app would come back to an empty database. Refused instead, before anything changes: the data
+    # stays where it is. A cluster without CloudNativePG finds no Cluster either.
+    - name: Find the shared PostgreSQL's cluster and the data it would start on
+      when: k8s_postgres_config.state == 'present'
+      block:
+        - name: Find the shared PostgreSQL's cluster
+          kubernetes.core.k8s_info:
+            kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+            api_version: postgresql.cnpg.io/v1
+            kind: Cluster
+            namespace: "{{ k8s_config.postgres.namespace }}"
+            name: "{{ k8s_config.postgres.cluster }}"
+          register: k8s_postgres_cluster
+
+        - name: Find PostgreSQL's data in data_dir
+          ansible.builtin.stat:
+            path: "{{ k8s_postgres_config.data_dir }}/pgdata"
+          register: k8s_postgres_pgdata
+
+        - name: Fail if a new cluster would start over data that's already there
+          ansible.builtin.assert:
+            that:
+              - k8s_postgres_cluster.resources | length > 0 or not k8s_postgres_pgdata.stat.exists
+            fail_msg: >-
+              {{ k8s_postgres_config.data_dir }}/pgdata holds the data of an earlier shared PostgreSQL, but its cluster
+              {{ k8s_config.postgres.namespace }}/{{ k8s_config.postgres.cluster }} doesn't exist (a k3s reset, a
+              reinstalled host, or state: absent before): CloudNativePG would move that data aside and start an empty
+              server. Bring the data back by hand (see About.md), or move it out of data_dir to start empty.
+            quiet: true
+
+    - name: Install the CloudNativePG operator
+      when: k8s_postgres_config.state == 'present'
+      module_defaults:
+        group/kubernetes.core.k8s:
+          kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+      block:
+        # Parsed once: 1.3 MB of YAML. no_log: from -v on, the result would print all of it.
+        - name: Read CloudNativePG's release manifest
+          ansible.builtin.set_fact:
+            k8s_postgres_operator_docs: >-
+              {{ lookup('ansible.builtin.file', k8s_postgres_operator_manifest)
+                 | ansible.builtin.from_yaml_all | select | list }}
+          no_log: true
+
+        # In the manifest's order, with three additions: Pod Security restricted on the operator's namespace (its pod
+        # meets it), the operator's configuration right after that namespace, and a checksum of the configuration on
+        # the operator's pod, which restarts the operator when it changes. The new resource types (CRDs) wait until
+        # the API serves them, the operator until it is available.
+        - name: Apply the operator's resources
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_postgres_operator_namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: "{{ item.kind in ['CustomResourceDefinition', 'Deployment'] }}"
+            wait_condition: "{{ k8s_postgres_established if item.kind == 'CustomResourceDefinition' else omit }}"
+            wait_timeout: 300
+          loop: >-
+            {{ (k8s_postgres_operator_docs | selectattr('kind', 'equalto', 'Namespace')
+                | map('combine', k8s_postgres_operator_namespace_patch, recursive=true) | list)
+               + (lookup('ansible.builtin.template', 'configmap.yaml.j2') | ansible.builtin.from_yaml_all | list)
+               + (k8s_postgres_operator_docs | rejectattr('kind', 'in', ['Namespace', 'Deployment']) | list)
+               + (k8s_postgres_operator_docs | selectattr('kind', 'equalto', 'Deployment')
+                  | map('combine', k8s_postgres_operator_deployment_patch, recursive=true) | list) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          vars:
+            k8s_postgres_established:
+              type: Established
+              status: "True"
+            k8s_postgres_operator_namespace_patch:
+              metadata:
+                labels:
+                  pod-security.kubernetes.io/enforce: restricted
+            k8s_postgres_operator_deployment_patch:
+              spec:
+                template:
+                  metadata:
+                    annotations:
+                      checksum/config: "{{ lookup('ansible.builtin.template', 'configmap.yaml.j2') | hash('sha256') }}"
+
+    - name: Bootstrap the shared PostgreSQL's namespace, without the deployer robot
+      ansible.builtin.import_role:
+        name: k8s
+        tasks_from: namespace.yaml
+      vars:
+        k8s_namespace: "{{ k8s_config.postgres.namespace }}"
+        k8s_namespace_pod_security: restricted
+        k8s_namespace_state: "{{ k8s_postgres_config.state }}"
+        k8s_namespace_robot: false
+        k8s_namespace_volumes:
+          # The claim that CloudNativePG creates for the instance. 0700, the mode PostgreSQL's initdb gives its
+          # directories.
+          - name: "{{ k8s_config.postgres.cluster }}-1"
+            path: "{{ k8s_postgres_config.data_dir }}"
+            owner: "{{ k8s_postgres_config.uid }}"
+            group: "{{ k8s_postgres_config.gid }}"
+            mode: "0700"
+
+    # As root, not as the deploy user: the deployer robot never works in this namespace. One template per resource
+    # kind, the NetworkPolicies first, so no other pod ever reaches PostgreSQL. Retried: right after its install the
+    # operator's webhook, which checks every Cluster, may not answer yet.
+    - name: Deploy the shared PostgreSQL as root
+      when: k8s_postgres_config.state == 'present'
+      module_defaults:
+        group/kubernetes.core.k8s:
+          kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+      block:
+        - name: Apply the shared PostgreSQL's manifests
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_config.postgres.namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+          loop: >-
+            {{ query('ansible.builtin.template', *k8s_postgres_manifests)
+               | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          register: k8s_postgres_applied
+          until: k8s_postgres_applied is not failed
+          retries: 6
+          delay: 5
+          vars:
+            k8s_postgres_manifests:
+              - netpol.yaml.j2
+              - cluster.yaml.j2
+
+        # The first start pulls the image and initializes the data directory. Not in check mode: a dry run creates
+        # nothing to wait for.
+        - name: Wait until the shared PostgreSQL is ready
+          when: not ansible_check_mode
+          kubernetes.core.k8s_info:
+            api_version: postgresql.cnpg.io/v1
+            kind: Cluster
+            namespace: "{{ k8s_config.postgres.namespace }}"
+            name: "{{ k8s_config.postgres.cluster }}"
+            wait: true
+            wait_condition:
+              type: Ready
+              status: "True"
+            wait_timeout: 600

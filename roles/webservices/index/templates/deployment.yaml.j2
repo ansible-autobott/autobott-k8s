@@ -2,16 +2,16 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: sample-content
+  name: index
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: sample-content
+      app.kubernetes.io/name: index
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: sample-content
+        app.kubernetes.io/name: index
       annotations:
         # a new page rolls the pod
         checksum/content: "{{ lookup('ansible.builtin.template', 'index.html.j2') | hash('sha256') }}"
@@ -23,7 +23,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nginx
-          image: docker.io/nginxinc/nginx-unprivileged:{{ k8s_sample_content_config.nginx_version }}
+          image: docker.io/nginxinc/nginx-unprivileged:{{ k8s_index_config.nginx_version }}
           ports:
             - name: http
               containerPort: 8080
@@ -53,6 +53,6 @@ spec:
       volumes:
         - name: content
           configMap:
-            name: sample-content
+            name: index
         - name: tmp
           emptyDir: {}

@@ -98,7 +98,7 @@
       block:
         # One template per resource kind, applied in the order of k8s_jellyfin_manifests: the claims before the
         # Deployment that mounts them (wait: true waits for its pod). The manifests don't set the namespace: the
-        # task does. Same apply as roles/webservices/sample-content.
+        # task does. Same apply as roles/webservices/index.
         - name: Apply the jellyfin manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_jellyfin_config.namespace }}"

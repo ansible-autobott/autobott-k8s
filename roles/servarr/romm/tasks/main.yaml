@@ -79,7 +79,7 @@
         # One template per resource kind, applied in the order of k8s_romm_manifests: the Secrets, the claims and the
         # Services before the Deployments that use them (RomM reaches MariaDB through its Service as it starts),
         # MariaDB before RomM (wait: true waits for their pods). The manifests don't set the namespace: the task
-        # does. Same apply as roles/webservices/sample-content; the Secrets are applied with no_log.
+        # does. Same apply as roles/webservices/index; the Secrets are applied with no_log.
         - name: Apply the romm manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_romm_config.namespace }}"

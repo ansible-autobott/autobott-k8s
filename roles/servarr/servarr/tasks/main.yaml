@@ -181,7 +181,7 @@
         # their own: the NetworkPolicies go first, so no pod starts unisolated, and the Ingresses, with Authelia's
         # Middleware, before the Deployments. The claims also go before the Deployments that mount them (wait: true
         # waits for their pods). The manifests don't set the namespace: the task does. Same apply as
-        # roles/webservices/sample-content.
+        # roles/webservices/index.
         - name: Apply the servarr manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_servarr_config.namespace }}"

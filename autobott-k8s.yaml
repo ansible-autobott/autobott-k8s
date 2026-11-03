@@ -15,12 +15,20 @@
     # sets up deploying to the cluster (deploy user, robot account, CA copy); app roles import its tasks/namespace.yaml
     - k8s
 
+    # ===============  Database base  =============== #
+    # shared PostgreSQL (the CloudNativePG operator and its cluster): before the apps that keep their data in it
+    - db-base/postgres
+
     # ===============  Web base  =============== #
     # single sign-on (Authelia and the forwardAuth Middleware): before the apps that sit behind it
     - web-base/authelia
 
     # ===============  Web  =============== #
-    - webservices/sample-content
+    # the cluster's front page, with links to the apps of the other roles: it reads their settings from the inventory,
+    # so its place in the play doesn't matter
+    - webservices/index
+    # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
+    - webservices/zitadel
 
     # ===============  Servarr  =============== #
     - servarr/servarr

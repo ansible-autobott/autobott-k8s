@@ -3,10 +3,11 @@
 ## Overview
 
 autobott-k8s deploys apps to a Kubernetes cluster that already runs on the host; it never installs Kubernetes. All it
-takes from the cluster is the admin kubeconfig (and kubectl). How it logs in to deploy is this repo's business: the
+takes from the cluster is the admin kubeconfig (and kubectl). The only cluster-wide software it adds is the
+CloudNativePG operator, behind the shared PostgreSQL (`roles/db-base/postgres`). How it logs in to deploy is this repo's business: the
 `k8s` role sets up the deploy user, the robot account and a copy of the cluster's CA (`tasks/main.yaml`), and, for
 every app role, prepares the app's namespace and hands out a short-lived deployer token (`tasks/namespace.yaml`). Its
-defaults fit the autobott k3s role (`../autobott/roles/k3s/About.md`, which installs and maintains the cluster).
+defaults fit the autobott k3s role (`../autobott/roles/k8s/k3s/About.md`, which installs and maintains the cluster).
 
 ## Same inventory as autobott
 
@@ -21,7 +22,7 @@ defaults fit the autobott k3s role (`../autobott/roles/k3s/About.md`, which inst
 - **Every variable starts with `k8s_`.** autobott's roles read `run_role_<name>` and `<name>` from the same
   `host_vars`: an app role here named `homepage` with `run_role_homepage: true` would also switch on autobott's
   bare-OS homepage on that host. So app roles use `run_role_k8s_<name>`, `k8s_<name>`, `k8s_<name>_defaults`, and
-  the tag `role_k8s_<name>`.
+  the tag `role_k8s_<name>` (the index's tag is `k8s_index`).
 
 ## What the cluster must provide
 
@@ -68,6 +69,9 @@ Ansible never deploys apps with the admin kubeconfig:
 - **Removing an app:** `k8s_namespace_state: absent` makes root delete the namespace with everything in it (the robot
   cannot delete namespaces). App roles expose it as `k8s_<name>.state: absent`. Turning `run_role_k8s_<name>` off
   only stops managing the app, like in autobott.
+- **A namespace without the robot:** with `k8s_namespace_robot: false` root binds no robot to the namespace and mints
+  no token; the role applies its manifests with the admin kubeconfig itself. Only the shared PostgreSQL uses it (see
+  "Shared PostgreSQL").
 
 What keeps the robot from being root on the node (namespace admin alone would be):
 
@@ -85,6 +89,10 @@ What keeps the robot from being root on the node (namespace admin alone would be
    directories" below).
 6. Pods in app namespaces get no API token unless they ask for one: `automountServiceAccountToken: false` on the
    namespace's `default` ServiceAccount.
+7. Never in the shared PostgreSQL's namespace: admin there could exec into PostgreSQL and read every app's data.
+   `namespace.yaml` refuses to bind the robot to it, whichever role asks. Nor in CloudNativePG's operator namespace
+   (`cnpg-system`), refused by name: the operator's ServiceAccount reaches every namespace's Secrets and pods.
+   CloudNativePG's resource types aren't in the `admin` ClusterRole either: its manifest adds none of them to it.
 
 Why it is built this way:
 
@@ -135,17 +143,18 @@ binds the robot.
 ## Domain
 
 `k8s.domain` (default `k3s.localhost`) is the domain the apps answer under: the default Ingress host of every app
-role is `<app>.<domain>` (`sample`, `sonarr`, `radarr`, `lidarr`, `whisparr`, `prowlarr`, `transmission`, `jellyfin`,
-`kavita`, `stash`, `xbvr`, `romm`). An app's own host setting (`ingress.host`, `apps.<app>.host` in the servarr role)
-still overrides it, and an empty `ingress.host` in sample-content still means "no host": the catch-all page.
+role is `<app>.<domain>` (`zitadel`, `sonarr`, `radarr`, `lidarr`, `whisparr`, `prowlarr`, `transmission`, `jellyfin`,
+`kavita`, `stash`, `xbvr`, `romm`), and the index's is the domain itself. An app's own host setting (`ingress.host`,
+`apps.<app>.host` in the servarr role) still overrides it, and an empty `ingress.host` in the index means "no host":
+the catch-all page.
 
 - **One line for a real host:** `k8s: {domain: example.com}` in the host's inventory moves every app to
   `<app>.example.com`. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
 - **One domain for all the apps:** a single cookie on the domain can then cover them all, which is what Authelia's
   single sign-on needs. A cookie domain needs a dot (Authelia refuses one without), so the domain needs one too.
 - **The default fits the vagrant VM:** browsers and curl resolve every `*.localhost` name to the local machine, so
-  `http://<app>.k3s.localhost:8083/` reaches the VM (vagrant forwards 8083 to its port 80) without DNS. Plain
-  `localhost` would have no dot, hence `k3s.localhost`.
+  `http://<app>.k3s.localhost:8083/` reaches the VM (vagrant forwards 8083 to the same port there, Traefik's HTTP
+  port) without DNS. Plain `localhost` would have no dot, hence `k3s.localhost`.
 - **`k8s_config` is also a default of this role:** the app roles' defaults read `k8s_config.domain`, and their config
   merge runs before `tasks/namespace.yaml` sets `k8s_config` as a fact. As a role default (the same merge of
   `k8s_defaults` and `k8s`) it resolves in an app role that runs alone (`-t role_k8s_<app>`), when no task of this
@@ -170,7 +179,7 @@ behind the Middleware.
   browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's domain, by
   default `k8s.domain`.
 - **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
-  requests go to whatever else answers the host (a catch-all such as sample-content without a host, or Traefik's
+  requests go to whatever else answers the host (a catch-all such as the index without a host, or Traefik's
   404): the app is unreachable, and nothing says why. So a role whose Ingresses reference the Middleware passes `k8s_namespace_sso: true` to
   `tasks/namespace.yaml` (the servarr role does when an app is present; transmission, xbvr and stash with
   `sso: true`). Before it creates the namespace, root looks the Middleware up (the robot can't read Middlewares) and
@@ -185,9 +194,41 @@ behind the Middleware.
   xbvr's `ui`), before the Middleware goes.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
-  VM's port 443), with Traefik's self-signed certificate.
+  same port there, Traefik's HTTPS port), with Traefik's self-signed certificate. Where the cluster redirects HTTP
+  to HTTPS (autobott's `k3s.https_redirect`, on for the vagrant VM), plain HTTP gets there too; without the redirect
+  Authelia refuses it (`400`).
 - The Middleware is a resource of Traefik's CRDs (`middlewares.traefik.io`, `traefik.io/v1alpha1`), which k3s
   installs with Traefik.
+
+## Shared PostgreSQL
+
+`k8s.postgres` says where the cluster's shared PostgreSQL lives: its namespace (`namespace`, default `postgres`) and
+the name of its CloudNativePG cluster (`cluster`, default `postgres`). The `db-base/postgres` role deploys both (its
+About.md covers the operator, the server and its limits). An app that keeps its data in PostgreSQL gets a login and a
+database there, instead of a server of its own.
+
+- **One input:** the app role passes `k8s_namespace_postgres: true` and `k8s_namespace_postgres_password` (from the
+  app's inventory secrets) to `tasks/namespace.yaml`. Before it creates the namespace, root looks the shared cluster
+  up, and fails the run when it's missing or its namespace isn't one autobott-k8s created (the password never goes
+  to another tool's server): deploy it first (`run_role_k8s_postgres: true`, tag `role_k8s_postgres`).
+- **Root creates the login and the database,** both named after the app's namespace, the database owned by the login:
+  CloudNativePG `DatabaseRole` and `Database` objects next to the cluster, and the password in a Secret
+  `login-<namespace>` there, from which CloudNativePG sets it (again whenever it changes). Root waits until both exist
+  before the app deploys. `postgres`, `template0`, `template1` and `app` are refused as namespaces of such an app:
+  PostgreSQL and CloudNativePG use these names.
+- **The app connects** to `k8s_postgres_host` (`<cluster>-rw.<namespace>.svc`, port 5432), with its namespace as the
+  database and the user, and TLS required (`sslmode=require`; the server's certificate isn't checked: the traffic
+  never leaves the node). Like `k8s_sso_middleware_ref`, `k8s_postgres_host` is a default of this role, derived from
+  `k8s.postgres`: don't set it.
+- **Each app reaches only its own database:** root labels the app's namespace `autobott-k8s/postgres-client: "true"`
+  (the robot can't change namespaces), the shared PostgreSQL's NetworkPolicy only lets in labelled namespaces, and
+  its `pg_hba` lets a login into the database with its own name only.
+- **Removing the app** (`state: absent`), or dropping `k8s_namespace_postgres`: root deletes the two objects, the
+  password's Secret and the label. The login and the database stay in PostgreSQL (`retain`): deploying the app again
+  takes them over, and the app finds its data. Root finds the objects by the label or by the login's object, so a
+  namespace deleted by hand doesn't leave them behind.
+- **The robot never works in the shared PostgreSQL's namespace:** its role passes `k8s_namespace_robot: false`, so
+  root binds no robot there and mints no token, and the role applies its manifests as root.
 
 ## Host directories: local PersistentVolumes
 
@@ -244,5 +285,5 @@ PersistentVolumes that root sets up: `tasks/volumes.yaml`, imported by `namespac
 |------|---------|
 | `defaults/main.yaml` | Cluster settings (`k8s`), `autobott_k8s_version`, inputs of `namespace.yaml` |
 | `tasks/main.yaml` | Sets up deploying (packages, deploy user, CA copy, robot account), first role of the play |
-| `tasks/namespace.yaml` | Shared by app roles: namespace (only its own), robot access to it, 1h deployer token; or deletes the namespace |
+| `tasks/namespace.yaml` | Shared by app roles: namespace (only its own), robot access to it, 1h deployer token, the app's login and database on the shared PostgreSQL; or deletes the namespace |
 | `tasks/volumes.yaml` | Imported by `namespace.yaml`: the app's host directories as local PVs reserved for its claims |

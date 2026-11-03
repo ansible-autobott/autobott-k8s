@@ -172,7 +172,7 @@
       block:
         # One template per resource kind, applied in the order of k8s_authelia_manifests: the ConfigMap, the Secret
         # and the claim before the Deployment that uses them (wait: true waits for the pod). The manifests don't set
-        # the namespace: the task does. Same apply as roles/webservices/sample-content; the Secret is applied with
+        # the namespace: the task does. Same apply as roles/webservices/index; the Secret is applied with
         # no_log.
         - name: Apply the authelia manifests
           kubernetes.core.k8s:

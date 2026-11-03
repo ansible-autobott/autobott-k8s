@@ -62,6 +62,13 @@ k8s_defaults:
     namespace: authelia
     middleware: forwardauth
 
+  # Shared PostgreSQL: the CloudNativePG cluster of the role db-base/postgres, named cluster, in this namespace. The
+  # apps that keep their data in it (k8s_namespace_postgres) reach it at k8s_postgres_host. See About.md ("Shared
+  # PostgreSQL").
+  postgres:
+    namespace: postgres
+    cluster: postgres
+
   # Node that holds the host directories of the app volumes (tasks/volumes.yaml): their pods run there. Empty: the
   # cluster's only node. Set it on a multi-node cluster.
   storage_node: ""
@@ -78,6 +85,14 @@ k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
 # on it: don't set it.
 k8s_sso_middleware_ref: "{{ k8s_config.sso.namespace }}-{{ k8s_config.sso.middleware }}@kubernetescrd"
 
+# Host of the shared PostgreSQL as the apps connect to it (port 5432): the read-write Service of its cluster. Derived
+# from k8s.postgres, so the PostgreSQL role and the app roles agree on it: don't set it.
+k8s_postgres_host: "{{ k8s_config.postgres.cluster }}-rw.{{ k8s_config.postgres.namespace }}.svc"
+
+# Namespace of the CloudNativePG operator, fixed by its release manifest (role db-base/postgres): don't set it. Its
+# ServiceAccount reaches every namespace's Secrets and pods, so tasks/namespace.yaml refuses it to any app.
+k8s_postgres_operator_namespace: cnpg-system
+
 # Inputs of tasks/namespace.yaml, set per app in the vars of the import:
 # Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let
 # the deployer robot become root on the node.
@@ -89,3 +104,11 @@ k8s_namespace_volumes: []
 # true when the app's Ingresses sit behind the cluster's Authelia (k8s_sso_middleware_ref): root then refuses to
 # deploy the app while the Middleware doesn't exist
 k8s_namespace_sso: false
+# true when the app keeps its data in the shared PostgreSQL (k8s.postgres): root gives it a login and a database there,
+# both named after its namespace, and refuses to deploy the app while the shared PostgreSQL doesn't exist
+k8s_namespace_postgres: false
+# Password of that login, from the app's inventory secrets: required with k8s_namespace_postgres
+k8s_namespace_postgres_password: ""
+# false for a namespace the deployer robot must never work in (the shared PostgreSQL's): root binds no robot to it
+# and mints no token, so the role applies its manifests as root
+k8s_namespace_robot: true

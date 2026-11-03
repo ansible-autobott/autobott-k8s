@@ -1,0 +1,6 @@
+---
+# ansible-lint configuration: make lint (and CI, through make lint) runs ansible-lint in this directory.
+
+# Upstream files kept exactly as published, never edited: CloudNativePG's release manifest (db-base/postgres).
+exclude_paths:
+  - db-base/postgres/files/

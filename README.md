@@ -19,7 +19,11 @@ clusters.
 * dry runs with the diff of every changed resource (`--check --diff`)
 * single sign-on: one Authelia per cluster in front of the protected apps, through a Traefik forwardAuth
   Middleware. One login opens them all
-* a sample app (a static page behind the ingress) as the starting point for new roles
+* a shared PostgreSQL, run by the CloudNativePG operator: one server for every app that keeps its data in
+  PostgreSQL, each app with a login and a database of its own
+* an index page on the cluster's domain, with links to the apps that are on; also the starting point for new roles
+* Zitadel, an identity provider (OIDC, SAML) with its own login, its data in the shared PostgreSQL, for the apps that
+  sign in with it
 * the media apps of AutoBott's servarr roles: the *arrs (sonarr, radarr, lidarr, whisparr, prowlarr) together in the
   `servarr` namespace, and transmission, jellyfin, kavita, stash, xbvr and romm each in a namespace of its own. Their
   data stays in host directories, shared with Samba and between the apps through Unix permissions
@@ -35,7 +39,7 @@ make prepare
 source venv/bin/activate
 
 # same inventory as AutoBott
-make run INV=../inventory/main.yaml HOST=myhost TAG=role_k8s_sample_content
+make run INV=../inventory/main.yaml HOST=myhost TAG=k8s_index
 ```
 
 Try it on AutoBott's k3s vagrant VM (needs the autobott repo next to this one):
@@ -46,7 +50,7 @@ make vagrant-provision     # install k3s on it with AutoBott
 make vagrant-run           # deploy the apps enabled in inventory/host_vars/
 ```
 
-Then open http://sample.k3s.localhost:8083/. `make help` lists every command.
+Then open http://k3s.localhost:8083/, the index with links to the apps. `make help` lists every command.
 
 ## Documentation
 

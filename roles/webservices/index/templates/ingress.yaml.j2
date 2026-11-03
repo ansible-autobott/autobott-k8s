@@ -1,9 +1,9 @@
-{% set ingress_host = k8s_sample_content_config.ingress.host %}
+{% set ingress_host = k8s_index_config.ingress.host %}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: sample-content
+  name: index
 {% if not ingress_host %}
   annotations:
     # no host: lowest priority, any other Ingress that matches the request wins
@@ -23,6 +23,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: sample-content
+                name: index
                 port:
                   name: http

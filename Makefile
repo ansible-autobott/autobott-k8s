@@ -93,15 +93,14 @@ prepare: check-tools ## Prepare the ansible environment (recreates ./venv if it'
 	@echo "Don't forget to activate the Venv with 'source venv/bin/activate'"
 
 
-# Same inventory as autobott: pass the one you run autobott with. The default is autobott's sample inventory
-# of its vagrant VMs.
-INV ?= $(AUTOBOTT)/inventory/vagrant.yaml
+# INV: the same inventory as autobott, the one you run autobott with. Required, there is no default: autobott's
+# vagrant VM has its own targets (see Vagrant below).
 
 
 ##@ Run
-run: ## run playbook, env Vars: INV=inventory_path, HOST=<host>, TAG=<tag>
+run: ## run playbook, env Vars: INV=inventory_path (required), HOST=<host>, TAG=<tag>
 	@if [ -z "$(INV)" ]; then \
-		echo "Error: Missing required parameter 'INV'" >&2; \
+		echo "Error: Missing required parameter 'INV' (for autobott's k3s vagrant VM: make vagrant-run)" >&2; \
 		exit 1; \
 	fi && \
 	echo "Running with inventory: $(INV)" && \
@@ -112,9 +111,9 @@ run: ## run playbook, env Vars: INV=inventory_path, HOST=<host>, TAG=<tag>
 	echo "Using host: $$HOST_VAL" && \
 	ansible-playbook -i $(INV) $$TAG_VAL $$HOST_VAL $(PLAYBOOK)
 
-run-verbose: ## run playbook, env Vars: INV=inventory_path, HOST=<host>, TAG=<tag>
+run-verbose: ## run playbook in verbose mode, env Vars: INV=inventory_path (required), HOST=<host>, TAG=<tag>
 	@if [ -z "$(INV)" ]; then \
-		echo "Error: Missing required parameter 'INV'" >&2; \
+		echo "Error: Missing required parameter 'INV' (for autobott's k3s vagrant VM: make vagrant-run-verbose)" >&2; \
 		exit 1; \
 	fi && \
 	echo "Running with inventory: $(INV)" && \
@@ -129,7 +128,7 @@ run-verbose: ## run playbook, env Vars: INV=inventory_path, HOST=<host>, TAG=<ta
 # git-ignored env file so you don't retype them on every 'make run'. Copy
 # run-local.env.example -> run-local.env and edit it. Override the file: RUN_LOCAL_FILE=<path>.
 # Any of INV/HOST/TAG/EXTRA_ARGS/SOPS_AGE_KEY_FILE passed on the command line
-# (e.g. 'make run-local TAG=role_k8s_sample_content') takes precedence over the env file.
+# (e.g. 'make run-local TAG=k8s_index') takes precedence over the env file.
 RUN_LOCAL_FILE ?= run-local.env
 
 run-local: ## run playbook with INV/HOST/TAG from a git-ignored env file (default: run-local.env)
@@ -162,6 +161,46 @@ run-local: ## run playbook with INV/HOST/TAG from a git-ignored env file (defaul
 	ansible-playbook -i "$$INV" $$TAG_VAL $$HOST_VAL $$EXTRA_ARGS $(PLAYBOOK)
 
 
+##@ Vagrant
+
+# autobott's vagrant VM with the k3s role, created in autobott ('make vagrant-up VER=13-k3s'). Ansible reaches it
+# through three inventories: autobott's sample one (the hosts, their host_vars and sops secrets), the one vagrant
+# generates (the address and SSH port of the VMs it runs) and this repo's overlay (the apps enabled on the VM), last
+# so it wins. Vagrant's inventory logs in as 'vagrant' with vagrant's key: like 'make vagrant-run' in autobott, log
+# in as autobott's Ansible user instead, with its key.
+VAGRANT_VM := ansible-autobott2-linux-debian-13-k3s
+autobott_dir := $(abspath $(AUTOBOTT))
+vagrant_inv := $(autobott_dir)/vagrant/.vagrant/provisioners/ansible/inventory/vagrant_ansible_inventory
+vagrant_playbook := SOPS_AGE_KEY_FILE=$(autobott_dir)/inventory/sops_key ansible-playbook \
+	-i $(autobott_dir)/inventory/vagrant.yaml -i $(vagrant_inv) -i inventory/vagrant.yaml \
+	-e ansible_ssh_user=ans -e ansible_ssh_private_key_file=$(autobott_dir)/vagrant/autobott-key \
+	-l $(VAGRANT_VM)
+
+# Without its line in vagrant's inventory, ssh takes the VM's name for a hostname and fails to resolve it.
+.PHONY: check-vagrant-vm
+check-vagrant-vm: # fail early, with a clear message, when vagrant's inventory doesn't say where the VM listens
+	@grep -qs '^$(VAGRANT_VM) .*ansible_ssh_host=' "$(vagrant_inv)" || { \
+		echo "Error: vagrant's inventory doesn't list the VM $(VAGRANT_VM): $(vagrant_inv)" >&2; \
+		echo "       Vagrant writes it when it provisions a VM, listing the VMs running then: in autobott, start" >&2; \
+		echo "       the VM ('make vagrant-up VER=13-k3s'), or provision it again if it already runs." >&2; \
+		exit 1; \
+	}
+
+vagrant-run: check-vagrant-vm ## run playbook on autobott's k3s vagrant VM, env Vars: TAG=<tag>, EXTRA_ARGS=<args>
+	@. ./venv/bin/activate && \
+	TAG_VAL=$$( [ -n "$$TAG" ] && echo "-t $$TAG" || echo "" ) && \
+	echo "Running on the vagrant VM: $(VAGRANT_VM)" && \
+	echo "Using tag: $$TAG_VAL" && \
+	$(vagrant_playbook) $$TAG_VAL $(EXTRA_ARGS) $(PLAYBOOK)
+
+vagrant-run-verbose: check-vagrant-vm ## run playbook on autobott's k3s vagrant VM in verbose mode, env Vars: TAG=<tag>, EXTRA_ARGS=<args>
+	@. ./venv/bin/activate && \
+	TAG_VAL=$$( [ -n "$$TAG" ] && echo "-t $$TAG" || echo "" ) && \
+	echo "Running on the vagrant VM: $(VAGRANT_VM)" && \
+	echo "Using tag: $$TAG_VAL" && \
+	$(vagrant_playbook) -vvv $$TAG_VAL $(EXTRA_ARGS) $(PLAYBOOK)
+
+
 ##@ Secrets
 
 # The age private key sops uses lives in the inventory's own directory, as
@@ -171,10 +210,10 @@ run-local: ## run playbook with INV/HOST/TAG from a git-ignored env file (defaul
 sops_key_dir := $(if $(wildcard $(INV)/.),$(abspath $(INV))/,$(dir $(abspath $(INV))))
 export SOPS_AGE_KEY_FILE ?= $(sops_key_dir)sops_key
 
-# The default export above always sets SOPS_AGE_KEY_FILE (derived from the sample
-# INV), so run-local can't tell it apart from a user-supplied key. Capture the
-# value ONLY when it actually came from the command line, so a bare 'make
-# run-local' derives the key from the env-file INV instead of this default.
+# The default export above always sets SOPS_AGE_KEY_FILE (derived from INV, even
+# when INV is unset), so run-local can't tell it apart from a user-supplied key.
+# Capture the value ONLY when it actually came from the command line, so a bare
+# 'make run-local' derives the key from the env-file INV instead of this default.
 SOPS_AGE_KEY_FILE_CLI := $(if $(filter command line,$(origin SOPS_AGE_KEY_FILE)),$(SOPS_AGE_KEY_FILE),)
 
 age-key: check-tools ## create the age key for an EXTERNAL inventory (<inv-dir>/sops_key); requires INV, never overwrites

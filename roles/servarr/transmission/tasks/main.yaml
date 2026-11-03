@@ -103,7 +103,7 @@
       block:
         # One template per resource kind, applied in the order of k8s_transmission_manifests: the Secrets, the
         # ConfigMap and the claims before the Deployment and the CronJob that use them (wait: true waits for the
-        # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/sample-content;
+        # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/index;
         # the Secrets are applied with no_log.
         # The NetworkPolicies go first: with sso the RPC has no login, and no pod may start unisolated. The Ingress and
         # the Deployment follow sso. With it, the Ingress goes first: a pod without a login never runs behind an

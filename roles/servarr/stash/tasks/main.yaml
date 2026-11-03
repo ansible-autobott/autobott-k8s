@@ -84,7 +84,7 @@
       block:
         # One template per resource kind, applied in the order of k8s_stash_manifests: the claims before the
         # Deployment that mounts them (wait: true waits for its pod). The manifests don't set the namespace: the
-        # task does. Same apply as roles/webservices/sample-content.
+        # task does. Same apply as roles/webservices/index.
         # The NetworkPolicies go first: stash has no login until one is set in its own UI, and no pod may start
         # unisolated. The Ingress and the Deployment follow sso. With it, the Ingress goes first: a pod without a
         # login never runs behind an Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first,

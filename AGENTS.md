@@ -5,11 +5,12 @@ Ansible playbooks that deploy self-hosted apps to Kubernetes, on the hosts and w
 ## Project Overview
 
 - **autobott** (sibling repo, `../autobott`) manages the Debian hosts: base system, security, bare-OS services,
-  and the single-node k3s cluster (`roles/k3s`).
+  and the single-node k3s cluster (`roles/k8s/k3s`).
 - **autobott-k8s** (this repo) deploys apps onto that cluster. Every role generates Kubernetes manifests (Jinja
   templates) and applies them through the cluster API. It never installs Kubernetes or services on the host: the
   cluster must already be there, and all it takes from it is the admin kubeconfig. On the host it only sets up what
-  deploying needs (`roles/k8s`: two packages, the deploy user, the robot account, a copy of the cluster's CA).
+  deploying needs (`roles/k8s`: two packages, the deploy user, the robot account, a copy of the cluster's CA). The
+  only cluster-wide software it adds is the CloudNativePG operator, behind the shared PostgreSQL (`db-base/postgres`).
 - **Same inventory as autobott:** same hosts, `host_vars`, sops secrets and key. This repo's settings live next to
   autobott's in the inventory, so every variable here starts with `k8s_` (see [Role Conventions](#role-conventions)).
 
@@ -17,7 +18,7 @@ Ansible playbooks that deploy self-hosted apps to Kubernetes, on the hosts and w
 
 - Role docs: the `About.md` files in the roles. Start with `roles/k8s/About.md` (deploy model, what the cluster must
   provide, limits).
-- The cluster side is documented in autobott: `../autobott/roles/k3s/About.md`, and the autobott docs
+- The cluster side is documented in autobott: `../autobott/roles/k8s/k3s/About.md`, and the autobott docs
   (https://ansible-autobott.github.io/docs/, locally `../docs`).
 
 ## Development Setup
@@ -35,14 +36,14 @@ make lint
 make lint-fix          # review the diff: the fixer can reflow Jinja/long lines
 
 # Run playbook against the real inventory (the one autobott runs with)
-make run INV=../inventory/main.yaml HOST=myhost TAG=role_k8s_sample_content
-make run-verbose INV=../inventory/main.yaml TAG=role_k8s_sample_content
+make run INV=../inventory/main.yaml HOST=myhost TAG=k8s_index
+make run-verbose INV=../inventory/main.yaml TAG=k8s_index
 make run-local         # INV/HOST/TAG from run-local.env (EXTRA_ARGS="--check --diff" for a dry run)
 
 # Vagrant testing: autobott's k3s VM (needs the autobott repo at ../autobott, or AUTOBOTT=<path>)
 make vagrant-up                                  # start the VM ('make vagrant-up' in autobott)
 make vagrant-provision                           # install k3s on it ('make vagrant-run' in autobott)
-make vagrant-run TAG=role_k8s_sample_content     # deploy this repo's roles
+make vagrant-run TAG=k8s_index                   # deploy this repo's roles
 make vagrant-run EXTRA_ARGS="--check --diff"     # dry run, with the diff of every changed resource
 make vagrant-destroy                             # delete the k3s VM only
 
@@ -72,9 +73,11 @@ release by the time the PR is merged.
 contacted; the `k8s` role gathers the few it needs):
 1. **`k8s`** — sets up deploying to the cluster on the host: packages, deploy user, robot account, CA copy
    (`run_role_k8s`, defaults to autobott's `run_role_k3s`)
-2. **web base** — `web-base/authelia`: the cluster's single sign-on (Authelia and the forwardAuth Middleware that
+2. **database base** — `db-base/postgres`: the shared PostgreSQL (the CloudNativePG operator and one cluster), before
+   the apps that keep their data in it
+3. **web base** — `web-base/authelia`: the cluster's single sign-on (Authelia and the forwardAuth Middleware that
    protected apps reference), before the apps that sit behind it
-3. **app roles** — each deploys one app into its own namespace
+4. **app roles** — each deploys one app into its own namespace
 
 ### Deploy model
 
@@ -82,8 +85,12 @@ Ansible connects over SSH like autobott and talks to the API from the host (it i
 - **root** (admin kubeconfig) only bootstraps: `roles/k8s/tasks/namespace.yaml` creates the app's namespace, binds
   the robot account `autobott-system/autobott-deployer` to it, and mints a 1h token kept in memory; for an app behind
   single sign-on it first checks that the cluster's Authelia Middleware exists. The robot can't create Traefik
-  Middlewares, so root also applies that one (`web-base/authelia`);
+  Middlewares, so root also applies that one (`web-base/authelia`). For an app that keeps its data in the shared
+  PostgreSQL, root also gives it a login and a database there;
 - **the app role** then applies its manifests as the unprivileged `kubeops` user with that token.
+
+One exception: the robot never works in the shared PostgreSQL's namespace (admin there could read every app's data),
+so `db-base/postgres` applies everything as root (`k8s_namespace_robot: false`).
 
 The `k8s` role creates the robot account, `kubeops` and the CA copy; `namespace.yaml` only takes over namespaces
 that autobott-k8s created. See `roles/k8s/About.md`.
@@ -93,8 +100,10 @@ that autobott-k8s created. See `roles/k8s/About.md`.
 ```
 roles/
   k8s/           # deploy setup (deploy user, robot, CA copy); tasks/namespace.yaml is shared by all app roles
+  db-base/       # postgres (the shared PostgreSQL: the CloudNativePG operator and one cluster for every app)
   web-base/      # authelia (single sign-on, with the forwardAuth Middleware of the protected apps)
-  webservices/   # sample-content
+  webservices/   # index (the cluster's front page, with links to the apps; the template for new app roles),
+                 # zitadel (identity provider with its own login, OIDC and SAML for other apps)
   servarr/       # servarr (*arrs), transmission, jellyfin, kavita, stash, xbvr, romm
 ```
 
@@ -116,7 +125,8 @@ Key rules:
 - **Every variable starts with `k8s_`**: autobott's roles read `run_role_<name>` / `<name>` from the same
   `host_vars`, so an unprefixed `run_role_homepage` here would also switch on autobott's bare-OS homepage
 - Every app role has `run_role_k8s_<name>: false` in defaults (opt-in per host)
-- Tasks always use `block:` with `tags: [role_k8s_<name>]` and `when: run_role_k8s_<name> | bool`
+- Tasks always use `block:` with `tags: [role_k8s_<name>]` (the index: `k8s_index`) and
+  `when: run_role_k8s_<name> | bool`
 - Use fully-qualified module names (`ansible.builtin.*`, `kubernetes.core.*`)
 - Variables follow `k8s_<rolename>_<setting>`; the user dict `k8s_<rolename>` is merged into
   `k8s_<rolename>_defaults` with `combine(recursive=true)` into `k8s_<rolename>_config`
@@ -132,7 +142,7 @@ Key rules:
   `k8s_config.ingress.class`); a NetworkPolicy that only lets the ingress controller in; non-root pods with a
   read-only root filesystem and no ServiceAccount token
 - An app's default Ingress host is `<app>.{{ k8s_config.domain }}`, in the cluster domain `k8s.domain` (see "Domain"
-  in `roles/k8s/About.md`); the app's own host setting overrides it
+  in `roles/k8s/About.md`); the app's own host setting overrides it. The index answers on the domain itself
 - An app behind the cluster's Authelia turns its own login off, annotates its Ingress with
   `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`, passes `k8s_namespace_sso: true`
   in the `namespace.yaml` import, and applies its NetworkPolicy and Ingress before its workload (see "Single sign-on"
@@ -142,8 +152,13 @@ Key rules:
 - Host directories (app data, media): pass them to `namespace.yaml` as `k8s_namespace_volumes`, which turns each into
   a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim (`volumeName:
   <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in `roles/k8s/About.md`
+- An app that keeps its data in PostgreSQL uses the shared one, never a server of its own: it passes
+  `k8s_namespace_postgres: true` and `k8s_namespace_postgres_password` (its inventory secret) in the `namespace.yaml`
+  import, and connects to `k8s_postgres_host` on 5432 with its namespace as the database and the user, over TLS
+  (`sslmode=require`). The app must support the shared server's PostgreSQL major version. See "Shared PostgreSQL" in
+  `roles/k8s/About.md`
 - Apply manifests as the deploy user, one resource per loop item, with server-side apply
-  (field manager `autobott-k8s`) — copy the deploy block of `roles/webservices/sample-content`
+  (field manager `autobott-k8s`) — copy the deploy block of `roles/webservices/index`
 
 ### Inventory Structure
 
@@ -157,7 +172,8 @@ inventory vagrant generates.
 
 ## Adding a New Role
 
-1. Copy `roles/webservices/sample-content` to `roles/<category>/<rolename>/`
+1. Copy `roles/webservices/index` to `roles/<category>/<rolename>/`, without its service list (`show_services`,
+   `https_port` and the task that lists the apps)
 2. In defaults: `run_role_k8s_<rolename>: false`, `k8s_<rolename>: {}` and `k8s_<rolename>_defaults` (with
    `state` and `namespace`)
 3. In tasks: keep the shape — merge the config, import `k8s` with `tasks_from: namespace.yaml`, then the deploy
@@ -165,9 +181,11 @@ inventory vagrant generates.
 4. Write the manifests in `templates/`, one file per resource kind (`deployment.yaml.j2`, `netpol.yaml.j2`, ...),
    and list them in apply order in `k8s_<rolename>_manifests` of the deploy task
 5. Add the role to `autobott-k8s.yaml`
-6. Enable it in `inventory/host_vars/ansible-autobott2-linux-debian-13-k3s/k8s.yaml` and test:
-   `make vagrant-run TAG=role_k8s_<rolename>`
-7. Lint: `make lint`
+6. List its app on the index: add it to the task "List the apps of the other roles that are on" in
+   `roles/webservices/index/tasks/main.yaml` (the index reads the roles' settings, see its About.md)
+7. Enable it in `inventory/host_vars/ansible-autobott2-linux-debian-13-k3s/k8s.yaml` and test:
+   `make vagrant-run TAG=role_k8s_<rolename>,k8s_index`
+8. Lint: `make lint`
 
 ## Key Files
 
@@ -175,9 +193,10 @@ inventory vagrant generates.
 |------|---------|
 | `autobott-k8s.yaml` | Main playbook — add new roles here |
 | `roles/k8s/defaults/main.yaml` | Cluster settings; contains `autobott_k8s_version` — bump before release |
-| `roles/k8s/tasks/namespace.yaml` | Shared by app roles: namespace, robot access, deployer token, Middleware check |
+| `roles/k8s/tasks/namespace.yaml` | Shared by app roles: namespace, robot access, deployer token, Middleware check, the app's database on the shared PostgreSQL |
 | `roles/k8s/tasks/volumes.yaml` | Imported by `namespace.yaml`: host directories as local PVs reserved for the app's claims |
-| `roles/webservices/sample-content` | Sample app — the template for new app roles |
+| `roles/db-base/postgres/files/` | CloudNativePG's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
+| `roles/webservices/index` | The cluster's front page with links to the apps — the template for new app roles |
 | `Makefile` | All commands — read before running anything |
 | `inventory/vagrant.yaml` | Overlay on autobott's vagrant inventory |
 | `CLAUDE.md` | Symlink to `AGENTS.md` — Claude Code reads the same guide |
