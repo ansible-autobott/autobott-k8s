@@ -14,7 +14,7 @@ deployed: the role stops with a message when it isn't).
 ## Decisions
 
 - **No Helm: the release's generated files, plus our own templates:**
-  - `files/2.45.1/` holds the four files that release `2.45.1` generates, kept exactly as published
+  - `files/2.45.1/` holds five files that release `2.45.1` generates, kept exactly as published
     (`https://raw.githubusercontent.com/db-operator/db-operator/2.45.1/<path>`) and excluded from lint
     (`roles/.ansible-lint`):
 
@@ -24,15 +24,18 @@ deployed: the role stops with a message when it isn't).
     | `kinda.rocks_dbinstances.yaml` | `config/crd/bases/kinda.rocks_dbinstances.yaml` | `33ed995cc3d0fa2feed44f906ea0bb3d7bd85c220148a2ded2b13ea782b23749` |
     | `kinda.rocks_dbusers.yaml` | `config/crd/bases/kinda.rocks_dbusers.yaml` | `d9032293cb1382195aee87e0cdd0b886aefeff7a2bb45a2a96000252e23fc4cc` |
     | `webhook-manifests.yaml` | `config/webhook/manifests.yaml` | `5396d15ca44902ed9803220d67e45730d06fe1de0e14e68bd9de13e0524788b2` |
+    | `role.yaml` | `config/rbac/role.yaml` | `5d9c66e503e098554e15ff09811c73e714794f2e87393fd3e495cbab0ffae009` |
 
-    The first three are the resource types (CRDs) of `kinda.rocks`, the last holds the two webhook registrations.
+    The first three are the resource types (CRDs) of `kinda.rocks`, the fourth holds the two webhook registrations, and
+    the last is the operator's ClusterRole (published as `manager-role`).
   - The release has no manifest to apply as it is: its `config/` is kustomize input, and Helm is the only complete
     packaging. This repo doesn't run Helm, so the rest is ours, in `templates/`, one file per kind: the namespace, the
-    two ServiceAccounts, the three ClusterRoles with the two bindings, the operator's configuration, the Issuer and the
-    Certificate, the webhook's Service, and the two Deployments.
+    two ServiceAccounts, the three ClusterRoles with the two bindings (the operator's rules come from `role.yaml`), the
+    operator's configuration, the Issuer and the Certificate, the webhook's Service, and the two Deployments.
   - The chart (`https://github.com/db-operator/charts`, `charts/db-operator`, version 3.17.0) is only the reference for
-    the pods' command, flags and environment, the rights and the configuration. It is read, never run. It packages
-    db-operator 2.44.0, a release older than ours, so where that mattered the release's own source was read (below).
+    the pods' command, flags and environment, the webhook's rights and the configuration. It is read, never run. It
+    packages db-operator 2.44.0, a release older than ours, so where that mattered the release's own source was read
+    (below).
   - The image is the release's, `ghcr.io/db-operator/db-operator:2.45.1`: one image, two commands, `controller` (the
     operator) and `webhook`. The folder and the image tag move together: `k8s_db_operator_release` in `tasks/main.yaml`.
 - **How it is applied:** root, with server-side apply, one object at a time, in this order:
@@ -81,26 +84,32 @@ deployed: the role stops with a message when it isn't).
   refused with "failed calling webhook", whoever asks. The databases themselves keep running: the webhook only checks
   changes to the objects. The next run of this role brings the webhook back (checked: after scaling the Deployment to
   0, the dry run was refused, and the role set the replicas back to 1).
-- **No conversion webhook for the DbInstance type:**
+- **No conversion webhook for the DbInstance type, so clients must use `kinda.rocks/v1`:**
   - `DbInstance` has two versions, `v1` (the one stored) and `v1beta1`. Upstream's kustomize turns on a conversion
-    webhook for it (`config/crd/patches/webhook_in_dbinstances.yaml`), but the webhook of release 2.45.1 doesn't serve
-    `/convert` (the path answers 404, checked), and its source has no conversion code for `DbInstance`. With the
-    conversion webhook in the type, the API server refuses every `DbInstance`, in either version: "conversion webhook
-    for kinda.rocks/v1, Kind=DbInstance failed: the server could not find the requested resource" (checked with server
-    dry runs of a `v1` and a `v1beta1` object).
+    webhook for it (`config/crd/patches/webhook_in_dbinstances.yaml`), and this role leaves it out: the webhook of
+    release 2.45.1 doesn't serve `/convert` (the path answers 404, checked), and its source has no conversion code for
+    `DbInstance`. With the block in the type, the API server refuses every `DbInstance`, in either version:
+    "conversion webhook for kinda.rocks/v1, Kind=DbInstance failed: the server could not find the requested resource"
+    (checked with server dry runs of a `v1` and a `v1beta1` object).
   - So the three types are applied as published, which keeps the default (no conversion). Checked with that: a `v1`
-    `DbInstance` is created, changed and applied again server-side with all its fields intact. A `v1beta1` one is
-    not usable (the `v1` webhook crashes on it: nil pointer), so use `kinda.rocks/v1` for the servers. `Database` and
-    `DbUser` have one version each and need no conversion.
+    `DbInstance` is created, changed and applied again server-side with all its fields intact. A `v1beta1` one is not
+    usable (the `v1` webhook crashes on it: nil pointer). So whatever creates or reads a `DbInstance` must use
+    `kinda.rocks/v1`, with the password from a Secret (`valueFrom.secret`): the `v1` webhook refuses a plain
+    `password.value`. `Database` and `DbUser` have one version each and need no conversion.
   - If a later release serves `/convert`, upstream's patch is the block to add back (and the annotation that has the
     cainjector put the CA into the type, like the registrations').
-- **What the operator may do:** its ClusterRole is the chart's rules for the controller
-  (`templates/controller/cluster_role.yaml`): the three types with their status and finalizers, Secrets and ConfigMaps
-  (cluster-wide, because a `Database` is in the app's namespace and its Secret is made there), Events, and a few more.
-  The release's own generated role (`config/rbac/role.yaml`) is narrower: the chart also gives Deployments,
-  ReplicaSets, ServiceMonitors, CronJobs and CRDs, and the code of release 2.45.1 doesn't use them (checked in its
-  source). They are kept as the chart ships them. The webhook's ClusterRole is the chart's too: read and write on the
-  three types.
+- **What the operator may do:**
+  - Its ClusterRole `db-operator` is the one db-operator generated for this release from the rights its code declares
+    (`config/rbac/role.yaml`, kept as published in `files/2.45.1/role.yaml`, where it is called `manager-role`, and
+    applied under our name): Secrets and ConfigMaps (cluster-wide, because a `Database` is in the app's namespace and
+    its Secret is made there), Events, and the three types with their status and finalizers.
+  - These are not the chart's rules. The chart's ClusterRole also gives the account create and update on Deployments
+    and ReplicaSets in every namespace, and rights on ServiceMonitors, CRDs and CronJobs. The code of release 2.45.1
+    uses none of them (checked in its source), and create and update on Deployments cluster-wide would let the
+    account run any pod, in `kube-system` too: root on the node. So the account only gets what the code declares.
+  - The generated file spells the batch resource `cronjob` (singular), which matches nothing. That would only matter
+    for backups with CronJobs, which this role doesn't use; the file stays as published.
+  - The webhook's ClusterRole is the chart's: read and write on the three types.
 - **What the autobott account gets:**
   - The ClusterRole `db-operator-app-databases` carries the label
     `rbac.authorization.k8s.io/aggregate-to-admin: "true"`, which adds its rules to Kubernetes's `admin` ClusterRole.
@@ -127,12 +136,13 @@ deployed: the role stops with a message when it isn't).
     nothing to refuse and nothing to delete.
   - `core/certmanager` can't be removed while this role's Certificate exists, so remove db-operator first.
 - **Upgrading db-operator:**
-  - put the four files of the new release in `files/<new release>/`, unchanged (the paths are in the table above),
+  - put the five files of the new release in `files/<new release>/`, unchanged (the paths are in the table above),
     update the sha256 values above, and delete the old folder;
   - point `k8s_db_operator_release` in `tasks/main.yaml` at it: the folder and the image tag move together;
   - read the release notes first, then compare with ours (`templates/`): the new release's `cmd/main.go` (flags and
-    environment), `pkg/config/config.go` (the configuration file) and `config/rbac/role.yaml` (rights), and the
-    chart's templates and `values.yaml` if the chart caught up (new flags, new environment, new permissions);
+    environment) and `pkg/config/config.go` (the configuration file), and the chart's templates and `values.yaml` if
+    the chart caught up (new flags, new environment, new permissions for the webhook). The operator's rights come with
+    `role.yaml`: read what changed in it against the old one;
   - check the conversion webhook: `curl -sk -X POST https://<the Service's IP>/convert` from the node. Anything but
     404 means the release serves it (see "No conversion webhook");
   - the next run applies it over the old one. Objects the new release no longer has stay in the cluster (no pruning,
@@ -170,6 +180,12 @@ Checked on the vagrant VM on 2026-11-04:
   of the registrations the same dry run reports them as changed (only their managed fields differ).
 - **The CA wait:** its `until` expression, evaluated on registrations with every CA, one empty CA, one missing key, no
   webhooks and no object, is true only for the first.
+- **The operator's rights** (after switching to the release's generated role, on 2.45.1): `kubectl get clusterrole
+  db-operator -o yaml` has no Deployments, ReplicaSets, ServiceMonitors or CRDs. After a restart of the operator its
+  three controllers started their workers, and its log (74 lines, none at error level) has no "forbidden" or "cannot
+  list/watch/get". A scratch `v1` `DbInstance` with its credentials Secret in a scratch namespace was reconciled: the
+  operator read the Secret, wrote the status conditions, and only met network errors (the shared PostgreSQL's network
+  rule doesn't let it in yet). The scratch objects were deleted afterwards.
 
 ## Configuration Reference
 
@@ -187,9 +203,10 @@ release (`2.45.1`) is the task variable `k8s_db_operator_release` in `tasks/main
 |------|---------|
 | `files/2.45.1/kinda.rocks_databases.yaml`, `…_dbinstances.yaml`, `…_dbusers.yaml` | the three resource types, as published |
 | `files/2.45.1/webhook-manifests.yaml` | the two webhook registrations, as published; applied under our names, calling our Service |
+| `files/2.45.1/role.yaml` | the operator's rights (a ClusterRole called `manager-role`), as published; applied as `db-operator` |
 | `templates/namespace.yaml.j2` | the namespace, Pod Security `restricted` |
 | `templates/serviceaccount.yaml.j2` | the operator's and the webhook's ServiceAccounts |
-| `templates/clusterrole.yaml.j2` | the operator's and the webhook's rights, and the rights added to `admin` |
+| `templates/clusterrole.yaml.j2` | the operator's rights (from `role.yaml`), the webhook's, and the rights added to `admin` |
 | `templates/clusterrolebinding.yaml.j2` | the two bindings |
 | `templates/configmap.yaml.j2` | the operator's configuration file |
 | `templates/issuer.yaml.j2`, `templates/certificate.yaml.j2` | the webhook's certificate, from cert-manager |

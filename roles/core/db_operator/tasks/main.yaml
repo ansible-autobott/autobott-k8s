@@ -5,10 +5,11 @@
 # db-operator: the operator that makes the databases and logins that apps declare (Database objects in their own
 # namespaces) on a PostgreSQL server, and its webhook. All of it as root with the admin kubeconfig (k8s_admin_access):
 # it is cluster-wide (resource types, ClusterRoles, webhook registrations), and its ServiceAccount reads and writes the
-# Secrets of every namespace, so the autobott account never works in its namespace. The resource types and the webhook
-# registrations come from the files that db-operator generates for its release, kept as published in files/<release>/
-# and adjusted as they are applied; the rest are our own templates. The webhook's certificate comes from cert-manager
-# (core/certmanager, which runs before this role). See About.md.
+# Secrets of every namespace, so the autobott account never works in its namespace. The resource types, the webhook
+# registrations and the operator's rights come from the files that db-operator generates for its release, kept as
+# published in files/<release>/ (the registrations adjusted as they are applied, the rights under our name); the rest
+# are our own templates. The webhook's certificate comes from cert-manager (core/certmanager, which runs before this
+# role). See About.md.
 
 - name: Main db-operator deployment
   tags:
