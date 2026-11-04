@@ -115,6 +115,10 @@ k8s_postgres_operator_namespace: cnpg-system
 # reads and writes every namespace's Secrets, so tasks/namespace.yaml refuses it to any app.
 k8s_certmanager_namespace: cert-manager
 
+# Namespace of db-operator, fixed by its role (core/db_operator): don't set it. Its ServiceAccount reads and writes
+# every namespace's Secrets, so tasks/namespace.yaml refuses it to any app.
+k8s_db_operator_namespace: db-operator
+
 # Inputs of tasks/namespace.yaml, set per app in the vars of the import:
 # Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let
 # the autobott account become root on the node.

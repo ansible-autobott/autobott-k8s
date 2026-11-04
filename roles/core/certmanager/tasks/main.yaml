@@ -37,32 +37,18 @@
              | ansible.builtin.from_yaml_all | select | list }}
       no_log: true
 
-    # The API server fills in `scope: "*"` on every rule of a webhook registration, and server-side apply replaces a
-    # rule list as a whole. Applied as published, the rules differ from the stored ones: once cert-manager's cainjector
-    # (which applies server-side too) has put the CA into the registration, the next run re-stamps our managed fields
-    # and reports the registration as changed (a dry run does too, until a real run has). With the scope spelled out
-    # applying changes nothing. A scope the manifest sets itself is kept.
-    - name: Spell out the default scope of the webhook rules
-      ansible.builtin.set_fact:
-        k8s_certmanager_docs: >-
-          {%- set out = namespace(docs=[]) -%}
-          {%- for doc in k8s_certmanager_docs -%}
-          {%-   set hooks = namespace(all=[]) -%}
-          {%-   for hook in doc.webhooks | default([]) -%}
-          {%-     set rules = namespace(all=[]) -%}
-          {%-     for rule in hook.rules | default([]) -%}
-          {%-       set rules.all = rules.all + [{'scope': '*'} | combine(rule)] -%}
-          {%-     endfor -%}
-          {%-     set hooks.all = hooks.all + [hook | combine({'rules': rules.all}) if rules.all else hook] -%}
-          {%-   endfor -%}
-          {%-   set out.docs = out.docs + [doc | combine({'webhooks': hooks.all}) if hooks.all else doc] -%}
-          {%- endfor -%}
-          {{ out.docs }}
-      no_log: true
-
     - name: Install cert-manager
       when: k8s_certmanager_config.state == 'present'
       block:
+        # The manifest has no scope on the rules of its webhook registrations, and the API server fills one in: spelled
+        # out in the copy we apply, or the registrations show up as changed. The k8s role's task file says why.
+        - name: Spell out the default scope of the webhook rules
+          ansible.builtin.import_role:
+            name: k8s
+            tasks_from: webhook_scope.yaml
+          vars:
+            k8s_webhook_docs: "{{ k8s_certmanager_docs }}"
+
         # In the manifest's order, with one addition: the namespace goes first, with Pod Security restricted
         # (cert-manager's three pods meet it) and the label that marks it as autobott-k8s's own. The new resource
         # types (CRDs) wait until the API serves them, the Deployments until they are available. The module gets no
@@ -79,9 +65,9 @@
             wait_condition: "{{ k8s_certmanager_established if item.kind == 'CustomResourceDefinition' else omit }}"
             wait_timeout: 300
           loop: >-
-            {{ (k8s_certmanager_docs | selectattr('kind', 'equalto', 'Namespace')
+            {{ (k8s_webhook_docs_scoped | selectattr('kind', 'equalto', 'Namespace')
                 | map('combine', k8s_certmanager_namespace_patch, recursive=true) | list)
-               + (k8s_certmanager_docs | rejectattr('kind', 'equalto', 'Namespace') | list) }}
+               + (k8s_webhook_docs_scoped | rejectattr('kind', 'equalto', 'Namespace') | list) }}
           loop_control:
             label: "{{ item.kind }}/{{ item.metadata.name }}"
           vars:

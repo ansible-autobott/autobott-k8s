@@ -100,20 +100,21 @@
 
 # The autobott account is namespace admin: in a system namespace that is the same as cluster admin. The cluster's other
 # namespaces fail the label check below; CloudNativePG's is refused by name too, because the label check's message
-# says how to pass it, and the operator's ServiceAccount reaches every namespace's Secrets and pods. So is
-# cert-manager's: autobott-k8s created it, so it would pass the label check, and its ServiceAccount reads and writes
-# every namespace's Secrets.
+# says how to pass it, and the operator's ServiceAccount reaches every namespace's Secrets and pods. So are
+# cert-manager's and db-operator's: autobott-k8s created them, so they would pass the label check, and their
+# ServiceAccounts read and write every namespace's Secrets.
 - name: Fail if the namespace is missing or reserved
   ansible.builtin.assert:
     that:
       - k8s_namespace | default('') | length > 0
       - k8s_namespace is not match('kube-')
       - k8s_namespace not in ['default', k8s_config.deployer.namespace, k8s_postgres_operator_namespace,
-                              k8s_certmanager_namespace]
+                              k8s_certmanager_namespace, k8s_db_operator_namespace]
     fail_msg: >-
       k8s_namespace must name the app's own namespace, not default, kube-*, the autobott account's namespace
-      {{ k8s_config.deployer.namespace }}, CloudNativePG's {{ k8s_postgres_operator_namespace }} or cert-manager's
-      {{ k8s_certmanager_namespace }} (got '{{ k8s_namespace | default('') }}').
+      {{ k8s_config.deployer.namespace }}, CloudNativePG's {{ k8s_postgres_operator_namespace }}, cert-manager's
+      {{ k8s_certmanager_namespace }} or db-operator's {{ k8s_db_operator_namespace }} (got
+      '{{ k8s_namespace | default('') }}').
     quiet: true
 
 # Admin there could exec into PostgreSQL and read or change the data of every app

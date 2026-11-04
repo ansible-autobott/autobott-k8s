@@ -12,6 +12,9 @@
 # cert-manager, which makes and renews the TLS certificates that other cluster software asks for, see
 # roles/core/certmanager.
 run_role_k8s_certmanager: true
+# db-operator, which makes the databases and logins that apps declare on a PostgreSQL server, see
+# roles/core/db_operator. Needs cert-manager above, for its webhook's certificate.
+run_role_k8s_db_operator: true
 
 #============================================================================================================
 # Database base

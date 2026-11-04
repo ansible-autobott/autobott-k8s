@@ -1,0 +1,15 @@
+---
+# The webhook's certificate, for the names the API server calls it by (the Service in the same namespace). cert-manager
+# keeps it in the Secret that the webhook's pod mounts, and renews it before it runs out.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: db-operator-webhook
+spec:
+  secretName: db-operator-webhook-cert
+  dnsNames:
+    - db-operator-webhook.{{ k8s_db_operator_namespace }}.svc
+    - db-operator-webhook.{{ k8s_db_operator_namespace }}.svc.cluster.local
+  issuerRef:
+    kind: Issuer
+    name: db-operator-selfsigned

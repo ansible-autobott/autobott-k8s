@@ -17,9 +17,11 @@
     - k8s
 
     # ===============  Core  =============== #
-    # cluster-wide software that other roles build on, installed from release manifests by root; cert-manager makes the
-    # TLS certificates they ask for
+    # cluster-wide software that other roles build on, installed by root; cert-manager makes the TLS certificates they
+    # ask for, db-operator makes the databases that apps declare (its webhook asks cert-manager for a certificate, so it
+    # comes after it)
     - core/certmanager
+    - core/db_operator
 
     # ===============  Database base  =============== #
     # shared PostgreSQL (the CloudNativePG operator and its cluster): before the apps that keep their data in it

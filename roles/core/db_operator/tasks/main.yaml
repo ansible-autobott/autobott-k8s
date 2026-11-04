@@ -1,0 +1,325 @@
+---
+# ============================================================================================================
+# db-operator Role
+# ============================================================================================================
+# db-operator: the operator that makes the databases and logins that apps declare (Database objects in their own
+# namespaces) on a PostgreSQL server, and its webhook. All of it as root with the admin kubeconfig (k8s_admin_access):
+# it is cluster-wide (resource types, ClusterRoles, webhook registrations), and its ServiceAccount reads and writes the
+# Secrets of every namespace, so the autobott account never works in its namespace. The resource types and the webhook
+# registrations come from the files that db-operator generates for its release, kept as published in files/<release>/
+# and adjusted as they are applied; the rest are our own templates. The webhook's certificate comes from cert-manager
+# (core/certmanager, which runs before this role). See About.md.
+
+- name: Main db-operator deployment
+  tags:
+    - role_k8s_db_operator
+  when: run_role_k8s_db_operator | bool
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  vars:
+    # db-operator's release: the folder of files/ with the files it generates, and the tag of the image that both
+    # Deployments run. They move together. To upgrade: About.md.
+    k8s_db_operator_release: "2.45.1"
+  block:
+    - name: Set merged db-operator configuration
+      ansible.builtin.set_fact:
+        k8s_db_operator_config: "{{ k8s_db_operator_defaults | combine(k8s_db_operator, recursive=true) }}"
+
+    - name: Fail if a setting is not valid
+      ansible.builtin.assert:
+        that:
+          - k8s_db_operator_config.state in ['present', 'absent']
+          - k8s_db_operator_config.log_level in ['debug', 'info', 'warn', 'error']
+          - k8s_db_operator_config.reconcile_interval | string is match('^([0-9]+(ms|s|m|h))+\\Z')
+          - k8s_db_operator_config.resources is mapping
+        fail_msg: >-
+          Check db-operator's settings: k8s_db_operator.state is present or absent; log_level is debug, info, warn or
+          error; reconcile_interval is a duration such as 60s, 5m or 1h30m; resources is a mapping.
+        quiet: true
+
+    # A cluster without cert-manager has no Certificate type
+    - name: Find cert-manager's Certificate type
+      kubernetes.core.k8s_info:
+        api_version: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        name: certificates.cert-manager.io
+      register: k8s_db_operator_certificate_type
+
+    # Everything the role applies, in five groups, in the order the groups are applied: the apply tasks below take one
+    # group each, and removing deletes all of them in reverse. The resource types and the webhook registrations are read
+    # from files/<release>/. The types are applied as published. The registrations are adjusted as upstream's kustomize
+    # does: they get our names, call our Service, and carry the annotation that has cert-manager put the CA into them.
+    # The caBundle is never ours: cert-manager's cainjector puts it in. Upstream's kustomize also gives the DbInstance
+    # type a conversion webhook, which we leave out: the webhook of 2.45.1 doesn't serve /convert, and with it the API
+    # server refuses every DbInstance, in either version (About.md).
+    # The templates make the rest, one file per kind; the two Deployments are in one file and applied apart.
+    # no_log: from -v on, the result would print all of it (the resource types alone are 50 KB).
+    - name: Collect db-operator's resources
+      ansible.builtin.set_fact:
+        k8s_db_operator_setup: >-
+          {{ (k8s_db_operator_made | selectattr('kind', 'equalto', 'Namespace') | list)
+             + k8s_db_operator_crds
+             + (k8s_db_operator_made | selectattr('kind', 'in', ['ServiceAccount', 'ClusterRole', 'ClusterRoleBinding',
+                                                                   'ConfigMap']) | list) }}
+        k8s_db_operator_certificate: >-
+          {{ k8s_db_operator_made | selectattr('kind', 'in', ['Issuer', 'Certificate']) | list }}
+        k8s_db_operator_webhook: >-
+          {{ (k8s_db_operator_made | selectattr('kind', 'equalto', 'Service') | list)
+             + (k8s_db_operator_made | selectattr('kind', 'equalto', 'Deployment')
+                | selectattr('metadata.name', 'equalto', 'db-operator-webhook') | list) }}
+        k8s_db_operator_registrations: >-
+          {%- set out = namespace(docs=[]) -%}
+          {%- for doc in lookup('ansible.builtin.file', k8s_db_operator_release ~ '/webhook-manifests.yaml')
+                         | ansible.builtin.from_yaml_all | select -%}
+          {%-   set out.docs = out.docs + [doc | combine(k8s_db_operator_registration_patch[doc.kind], recursive=true)
+                  | combine({'webhooks': doc.webhooks | map('combine', k8s_db_operator_webhook_patch, recursive=true)
+                                         | list})] -%}
+          {%- endfor -%}
+          {{ out.docs }}
+        k8s_db_operator_operator: >-
+          {{ k8s_db_operator_made | selectattr('kind', 'equalto', 'Deployment')
+             | selectattr('metadata.name', 'equalto', 'db-operator') | list }}
+      vars:
+        k8s_db_operator_made: >-
+          {{ query('ansible.builtin.template', *k8s_db_operator_manifests)
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+        k8s_db_operator_manifests:
+          - namespace.yaml.j2
+          - serviceaccount.yaml.j2
+          - clusterrole.yaml.j2
+          - clusterrolebinding.yaml.j2
+          - configmap.yaml.j2
+          - issuer.yaml.j2
+          - certificate.yaml.j2
+          - service.yaml.j2
+          - deployment.yaml.j2
+        k8s_db_operator_crds: >-
+          {{ query('ansible.builtin.file', *k8s_db_operator_crd_files) | map('ansible.builtin.from_yaml') | list }}
+        k8s_db_operator_crd_files:
+          - "{{ k8s_db_operator_release }}/kinda.rocks_databases.yaml"
+          - "{{ k8s_db_operator_release }}/kinda.rocks_dbinstances.yaml"
+          - "{{ k8s_db_operator_release }}/kinda.rocks_dbusers.yaml"
+        # The Service the API server calls, and the certificate it checks it by (the Certificate's namespace and name)
+        k8s_db_operator_webhook_service:
+          namespace: "{{ k8s_db_operator_namespace }}"
+          name: db-operator-webhook
+        k8s_db_operator_ca_source: "{{ k8s_db_operator_namespace }}/db-operator-webhook"
+        k8s_db_operator_registration_patch:
+          MutatingWebhookConfiguration:
+            metadata:
+              name: db-operator-mutating
+              annotations:
+                cert-manager.io/inject-ca-from: "{{ k8s_db_operator_ca_source }}"
+          ValidatingWebhookConfiguration:
+            metadata:
+              name: db-operator-validating
+              annotations:
+                cert-manager.io/inject-ca-from: "{{ k8s_db_operator_ca_source }}"
+        # Each webhook keeps its own path
+        k8s_db_operator_webhook_patch:
+          clientConfig:
+            service: "{{ k8s_db_operator_webhook_service }}"
+      no_log: true
+
+    - name: Install db-operator
+      when: k8s_db_operator_config.state == 'present'
+      block:
+        # The webhook's certificate comes from cert-manager: without it nothing here would ever be ready
+        - name: Fail if cert-manager isn't deployed
+          ansible.builtin.assert:
+            that:
+              - k8s_db_operator_certificate_type.resources | length > 0
+            fail_msg: >-
+              db-operator's webhook gets its certificate from cert-manager, which isn't deployed on this cluster: deploy
+              core/certmanager first (run_role_k8s_certmanager: true, tag role_k8s_certmanager).
+            quiet: true
+
+        # The registrations have no scope on their rules, and the API server fills one in: spelled out in the copy we
+        # apply, or they show up as changed. The k8s role's task file says why.
+        - name: Spell out the default scope of the webhook rules
+          ansible.builtin.import_role:
+            name: k8s
+            tasks_from: webhook_scope.yaml
+          vars:
+            k8s_webhook_docs: "{{ k8s_db_operator_registrations }}"
+
+        # The namespace first, with Pod Security restricted. The new resource types (CRDs) wait until the API serves
+        # them. db-operator's webhook, which is registered further down, checks none of these objects. The module gets
+        # the namespace for the namespaced objects, which don't set one.
+        - name: Apply db-operator's namespace, resource types, accounts and configuration
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_db_operator_namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: "{{ item.kind == 'CustomResourceDefinition' }}"
+            wait_condition: "{{ k8s_db_operator_established if item.kind == 'CustomResourceDefinition' else omit }}"
+            wait_timeout: 300
+          loop: "{{ k8s_db_operator_setup }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          vars:
+            k8s_db_operator_established:
+              type: Established
+              status: "True"
+
+        # cert-manager's webhook checks every Issuer and Certificate. Its role waits until the webhook answers, but a
+        # run that starts as cert-manager restarts, or right after it was installed, may still be refused: retried.
+        - name: Ask cert-manager for the webhook's certificate
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_db_operator_namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+          loop: "{{ k8s_db_operator_certificate }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          register: k8s_db_operator_applied
+          until: k8s_db_operator_applied is not failed
+          retries: 6
+          delay: 5
+
+        # The webhook's pod can't start without the Secret that holds the certificate. Not in check mode: a dry run
+        # issues nothing to wait for.
+        - name: Wait until cert-manager has issued the webhook's certificate
+          when: not ansible_check_mode
+          kubernetes.core.k8s_info:
+            api_version: cert-manager.io/v1
+            kind: Certificate
+            namespace: "{{ k8s_db_operator_namespace }}"
+            name: db-operator-webhook
+            wait: true
+            wait_condition:
+              type: Ready
+              status: "True"
+            wait_timeout: 120
+
+        # The Deployment waits until its pod is ready, which it is once the webhook listens
+        - name: Apply db-operator's webhook
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_db_operator_namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: "{{ item.kind == 'Deployment' }}"
+            wait_timeout: 300
+          loop: "{{ k8s_db_operator_webhook }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+        # From here on the API server calls the webhook for every database object and, with failure policy Fail,
+        # refuses them while it can't: so the registrations come only now that the webhook runs, and the operator last.
+        - name: Register db-operator's webhook with the API server
+          kubernetes.core.k8s:
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+          loop: "{{ k8s_webhook_docs_scoped }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+        # cert-manager's cainjector copies the webhook's CA into the registrations a few seconds after they exist. Until
+        # then the API server can't call the webhook: the first database object of the next role would fail with an x509
+        # error. Not in check mode: a dry run creates nothing to wait for.
+        - name: Wait until the API server can call db-operator's webhook
+          when: not ansible_check_mode
+          kubernetes.core.k8s_info:
+            api_version: admissionregistration.k8s.io/v1
+            kind: "{{ item.kind }}"
+            name: "{{ item.metadata.name }}"
+          register: k8s_db_operator_registration
+          until: >-
+            k8s_db_operator_registration.resources | length > 0
+            and (k8s_db_operator_registration.resources | first).webhooks | default([]) | length > 0
+            and (k8s_db_operator_registration.resources | first).webhooks
+                | map(attribute='clientConfig.caBundle', default='') | reject | list | length == 0
+          retries: 30
+          delay: 5
+          loop: "{{ k8s_webhook_docs_scoped }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+        - name: Apply db-operator's operator
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_db_operator_namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: true
+            wait_timeout: 300
+          loop: "{{ k8s_db_operator_operator }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+    # Removing db-operator deletes its resource types, and every Database, DbUser and DbInstance with them. Their
+    # finalizers need the operator, which goes first: they would never finish, and the types would hang. So not while
+    # one exists. This role runs before the ones that declare them, so removing them in the same run would come too
+    # late. A cluster that never had db-operator has no such types, and finds nothing.
+    - name: Remove db-operator
+      when: k8s_db_operator_config.state == 'absent'
+      block:
+        - name: Find the Databases, DbUsers and DbInstances of the cluster
+          kubernetes.core.k8s_info:
+            api_version: "{{ item.api_version }}"
+            kind: "{{ item.kind }}"
+          register: k8s_db_operator_objects
+          loop:
+            - api_version: kinda.rocks/v1beta1
+              kind: Database
+            - api_version: kinda.rocks/v1beta1
+              kind: DbUser
+            - api_version: kinda.rocks/v1
+              kind: DbInstance
+          loop_control:
+            label: "{{ item.kind }}"
+
+        - name: Fail if Databases, DbUsers or DbInstances still exist
+          vars:
+            k8s_db_operator_found: >-
+              {{ k8s_db_operator_objects.results | map(attribute='resources') | flatten(levels=1) }}
+            # <kind> <namespace>/<name>, or <kind> <name> for the cluster-wide DbInstances
+            k8s_db_operator_found_names: >-
+              {%- set out = namespace(names=[]) -%}
+              {%- for object in k8s_db_operator_found -%}
+              {%-   set out.names = out.names + [object.kind ~ ' ' ~ object.metadata.namespace ~ '/'
+                                                  ~ object.metadata.name if object.metadata.namespace is defined
+                                                  else object.kind ~ ' ' ~ object.metadata.name] -%}
+              {%- endfor -%}
+              {{ out.names | join(', ') }}
+          ansible.builtin.assert:
+            that:
+              - k8s_db_operator_found | length == 0
+            fail_msg: >-
+              db-operator can't be removed while Databases, DbUsers or DbInstances exist: deleting its resource types
+              deletes every one of them, and without the operator the finalizers they carry never finish. Found
+              {{ k8s_db_operator_found_names }}. Remove what declares them first, in an earlier run (the apps that have
+              a Database, and the PostgreSQL role that registers the server), then remove db-operator.
+            quiet: true
+
+        # The reverse of the apply order: the operator first, then the registrations (so that nothing calls a webhook
+        # that is going away), the webhook, the certificate, and the resource types and the namespace last. The role
+        # waits for those two to be gone, so that what comes next finds them gone. cert-manager's objects only exist
+        # where its types do.
+        - name: Delete db-operator's resources
+          when: item.apiVersion != 'cert-manager.io/v1' or k8s_db_operator_certificate_type.resources | length > 0
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_db_operator_namespace }}"
+            definition: "{{ item }}"
+            state: absent
+            wait: "{{ item.kind in ['CustomResourceDefinition', 'Namespace'] }}"
+            wait_timeout: 300
+          loop: >-
+            {{ (k8s_db_operator_setup + k8s_db_operator_certificate + k8s_db_operator_webhook
+                + k8s_db_operator_registrations + k8s_db_operator_operator) | reverse | list }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"

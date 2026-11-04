@@ -46,8 +46,10 @@ certificates, no setting but `state`. Root applies all of it with the admin kube
   - The cainjector, which puts the CA into the registrations, applies server-side too. After that, applying the manifest
     as published re-stamped our entry in the registrations' managed fields: the module reported both as changed in the
     next real run, and in every dry run until then. Only that bookkeeping differed, nothing in the registrations.
-  - So the role adds `scope: "*"` to every rule that has none, as it applies the manifest (the file stays as
-    published). A scope the manifest sets itself is kept. Applying then changes nothing, from the first run on.
+  - So the role adds `scope: "*"` to every rule that has none, as it installs the manifest (the file stays as
+    published). A scope the manifest sets itself is kept. Applying then changes nothing, from the first run on. The
+    logic is the `k8s` role's `tasks/webhook_scope.yaml`, shared with `core/db_operator`, which does the same for its
+    registrations; `state: absent` doesn't run it.
 - **What the autobott account gets:** cert-manager's `view` and `edit` roles carry the labels that add them to
   Kubernetes's `view`, `edit` and `admin` roles, and the manifest stays as published. So the autobott account, which is
   admin in the app namespaces, can create and change Certificates, Issuers and CertificateRequests there (checked). It
