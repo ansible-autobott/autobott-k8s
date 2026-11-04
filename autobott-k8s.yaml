@@ -12,7 +12,8 @@
   gather_facts: false
   roles:
     # ===============  Cluster  =============== #
-    # sets up deploying to the cluster (deploy user, robot account, CA copy); app roles import its tasks/namespace.yaml
+    # how the roles reach the cluster's API (checks the host's access, creates the autobott account); app roles import
+    # its tasks/namespace.yaml
     - k8s
 
     # ===============  Database base  =============== #

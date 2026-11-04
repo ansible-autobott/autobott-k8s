@@ -18,7 +18,7 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
   route to Authelia's Service (`http://authelia.<namespace>.svc.cluster.local:9091/api/authz/forward-auth`), and
   Traefik passes the request on only when Authelia approves, with the `Remote-User`, `Remote-Groups`, `Remote-Email`
   and `Remote-Name` headers of Authelia's answer. Authelia sends a browser that isn't logged in to its portal. Root
-  applies the Middleware with the admin kubeconfig: the deployer robot can't create Traefik Middlewares (k3s's
+  applies the Middleware with the admin kubeconfig: the autobott account can't create Traefik Middlewares (k3s's
   Traefik chart doesn't add them to the `admin` ClusterRole). A protected app's Ingress references it with
   `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`
   (`authelia-forwardauth@kubernetescrd`). Differences between apps (one or two factors, groups) are Authelia rules,

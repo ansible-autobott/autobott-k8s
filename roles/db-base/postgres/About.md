@@ -30,11 +30,11 @@ stays in a host directory, reserved for the server as a local PersistentVolume.
     - read the release notes first: some upgrades have manual steps.
 - **One instance, no standby:** on a single node a standby would only cost memory. `enablePDB: false`: with one
   instance a PodDisruptionBudget would only keep the node from being drained.
-- **Root deploys all of it; the robot never works in the namespace:**
-  - An admin of `k8s.postgres.namespace` could exec into PostgreSQL and read every app's data, and a deployer token is
-    admin in every namespace the robot is bound to.
-  - So the role bootstraps the namespace with `k8s_namespace_robot: false` and applies its manifests with the admin
-    kubeconfig. `namespace.yaml` refuses to bind the robot to that namespace for any role.
+- **Root deploys all of it; the autobott account never works in the namespace:**
+  - An admin of `k8s.postgres.namespace` could exec into PostgreSQL and read every app's data, and a token of the
+    autobott account is admin in every namespace the account is bound to.
+  - So the role bootstraps the namespace with `k8s_namespace_deployer: false` and applies its manifests with the admin
+    kubeconfig (`k8s_admin_access`). `namespace.yaml` refuses to bind the account to that namespace for any role.
   - `namespace.yaml` also refuses `cnpg-system` to every app by name (`k8s_postgres_operator_namespace`): the
     operator's ServiceAccount reaches every namespace's Secrets and pods.
   - CNPG's resource types aren't in the `admin` ClusterRole either: its manifest adds none of them to it.

@@ -2,10 +2,10 @@
 # ============================================================================================================
 # K8s app namespace (shared task file for app roles)
 # ============================================================================================================
-# Root side of deploying an app, with the admin kubeconfig: creates the app's namespace, lets the deployer robot
-# work inside it, and mints a short-lived token for the robot. The app role then deploys as the unprivileged
-# deploy user with that token. With k8s_namespace_state: absent it deletes the namespace instead (the robot cannot
-# delete namespaces). Either way only a new namespace, or one that autobott-k8s created: an existing namespace
+# Root side of deploying an app, with the admin kubeconfig (k8s_admin_access): creates the app's namespace, lets the
+# autobott account work inside it, and mints a short-lived token of that account. The app role then deploys as the
+# unprivileged deploy user with that token (k8s_deploy_access). With k8s_namespace_state: absent it deletes the
+# namespace instead (the autobott account cannot delete namespaces). Either way only a new namespace, or one that autobott-k8s created: an existing namespace
 # without its label app.kubernetes.io/managed-by=autobott-k8s is refused. See About.md ("App deployment").
 #
 # Inputs:
@@ -40,13 +40,13 @@
 #   k8s_namespace_postgres_password
 #                               the login's password, from the app's inventory secrets (required with
 #                               k8s_namespace_postgres). A new one reaches PostgreSQL with the next run.
-#   k8s_namespace_robot         false for a namespace the deployer robot must never work in (default true): root binds
-#                               no robot to it and mints no token, and the role applies its manifests as root. The
-#                               shared PostgreSQL's namespace is always refused to the robot.
+#   k8s_namespace_deployer      false for a namespace the autobott account must never work in (default true): root
+#                               doesn't bind the account to it and mints no token, and the role applies its manifests
+#                               as root. The shared PostgreSQL's namespace is always refused to the account.
 # Output:
 #   k8s_config                  the merged cluster settings (k8s_defaults + k8s)
-#   k8s_deployer_token          the token is k8s_deployer_token.stdout, kept in memory only (present with the robot
-#                               only)
+#   k8s_deployer_token          the token is k8s_deployer_token.stdout, kept in memory only (only with
+#                               k8s_namespace_deployer). The roles use it through k8s_deploy_access.
 #
 # Usage, in the app role's block. It runs as root: keep it out of the deploy user's block.
 #
@@ -61,10 +61,7 @@
 #     become: true
 #     become_user: "{{ k8s_config.deploy_user }}"
 #     module_defaults:
-#       group/kubernetes.core.k8s:          # add the same under group/kubernetes.core.helm for charts
-#         host: "{{ k8s_config.api_host }}"
-#         ca_cert: "{{ k8s_config.ca_cert }}"
-#         api_key: "{{ k8s_deployer_token.stdout }}"
+#       group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"   # the same under group/kubernetes.core.helm for charts
 #     block:
 #       - name: App resources
 #         kubernetes.core.k8s:
@@ -101,7 +98,7 @@
       set run_role_k8s: true (it defaults to run_role_k3s).
     quiet: true
 
-# The robot is namespace admin: in a system namespace that is the same as cluster admin. The cluster's other
+# The autobott account is namespace admin: in a system namespace that is the same as cluster admin. The cluster's other
 # namespaces fail the label check below; CloudNativePG's is refused by name too, because the label check's message
 # says how to pass it, and the operator's ServiceAccount reaches every namespace's Secrets and pods.
 - name: Fail if the namespace is missing or reserved
@@ -111,22 +108,22 @@
       - k8s_namespace is not match('kube-')
       - k8s_namespace not in ['default', k8s_config.deployer.namespace, k8s_postgres_operator_namespace]
     fail_msg: >-
-      k8s_namespace must name the app's own namespace, not default, kube-*, the robot's namespace
+      k8s_namespace must name the app's own namespace, not default, kube-*, the autobott account's namespace
       {{ k8s_config.deployer.namespace }} or CloudNativePG's {{ k8s_postgres_operator_namespace }}
       (got '{{ k8s_namespace | default('') }}').
     quiet: true
 
 # Admin there could exec into PostgreSQL and read or change the data of every app
-- name: Fail if the deployer robot would work in the shared PostgreSQL's namespace
+- name: Fail if the autobott account would work in the shared PostgreSQL's namespace
   ansible.builtin.assert:
     that:
-      - not (k8s_namespace_robot | bool) or k8s_namespace != k8s_config.postgres.namespace
+      - not (k8s_namespace_deployer | bool) or k8s_namespace != k8s_config.postgres.namespace
     fail_msg: >-
-      {{ k8s_namespace }} is the namespace of the shared PostgreSQL (k8s.postgres.namespace), where the deployer robot
-      must never work: give the app a namespace of its own.
+      {{ k8s_namespace }} is the namespace of the shared PostgreSQL (k8s.postgres.namespace), where the autobott
+      account must never work: give the app a namespace of its own.
     quiet: true
 
-# privileged would let the robot start pods that mount the host's / or join its network: root on the node
+# privileged would let the autobott account start pods that mount the host's / or join its network: root on the node
 - name: Fail if the Pod Security level is not baseline or restricted
   ansible.builtin.assert:
     that:
@@ -157,11 +154,12 @@
       database get the namespace's name, and PostgreSQL or CloudNativePG use those).
     quiet: true
 
-# The robot becomes admin in the namespace, and absent deletes it with everything in it: so only a new namespace or
-# one that autobott-k8s created. That keeps out the cluster's own namespaces without naming them.
+# The autobott account becomes admin in the namespace, and absent deletes it with everything in it: so only a new
+# namespace or one that autobott-k8s created. That keeps out the cluster's own namespaces without naming them.
 - name: Find the namespace {{ k8s_namespace }}
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   kubernetes.core.k8s_info:
-    kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
     api_version: v1
     kind: Namespace
     name: "{{ k8s_namespace }}"
@@ -181,7 +179,7 @@
       app's, label it: kubectl label namespace {{ k8s_namespace }} app.kubernetes.io/managed-by=autobott-k8s
     quiet: true
 
-# Root labels the namespace of an app that keeps its data in the shared PostgreSQL (the robot can't change namespaces):
+# Root labels the namespace of an app that keeps its data in the shared PostgreSQL (the account can't change namespaces):
 # the label lets its pods through the server's NetworkPolicy, and tells a later run that the app has a database there
 - name: Note whether the app has a database on the shared PostgreSQL
   ansible.builtin.set_fact:
@@ -192,11 +190,10 @@
 - name: Bootstrap the namespace {{ k8s_namespace }}
   when: k8s_namespace_state == 'present'
   module_defaults:
-    group/kubernetes.core.k8s:
-      kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   block:
     # Traefik doesn't build a route whose Middleware is missing: its requests would go to whatever else answers the
-    # host. Root's job, like the rest of the bootstrap: the robot can't read Middlewares.
+    # host. Root's job, like the rest of the bootstrap: the autobott account can't read Middlewares.
     - name: Find the forwardAuth Middleware of the cluster's Authelia
       when: k8s_namespace_sso | bool
       kubernetes.core.k8s_info:
@@ -219,7 +216,8 @@
 
     # An app can't start without its database, and its password only goes to a server that autobott-k8s deployed (in a
     # namespace it created: not some other tool's cluster at the same place). Root's job, like the rest of the
-    # bootstrap: the robot can't read the shared PostgreSQL. A cluster without CloudNativePG finds nothing either.
+    # bootstrap: the autobott account can't read the shared PostgreSQL. A cluster without CloudNativePG finds nothing
+    # either.
     - name: Find the shared PostgreSQL
       when: k8s_namespace_postgres | bool
       kubernetes.core.k8s_info:
@@ -267,10 +265,10 @@
               'pod-security.kubernetes.io/enforce': k8s_namespace_pod_security}
              | combine({'autobott-k8s/postgres-client': 'true'} if k8s_namespace_postgres | bool else {}) }}
 
-    # Absent without the robot: a namespace that the robot must never work in loses a binding it got earlier
-    - name: Let the deployer robot work in the namespace
+    # Absent without the account: a namespace the autobott account must never work in loses a binding it got earlier
+    - name: Let the autobott account work in the namespace
       kubernetes.core.k8s:
-        state: "{{ 'present' if k8s_namespace_robot | bool else 'absent' }}"
+        state: "{{ 'present' if k8s_namespace_deployer | bool else 'absent' }}"
         definition:
           apiVersion: rbac.authorization.k8s.io/v1
           kind: RoleBinding
@@ -305,26 +303,26 @@
     # The admin ClusterRole must not reach anything that runs as cluster admin. On k3s that is the helm-controller's
     # HelmChart, which installs charts with full admin: k3s keeps it out of admin, checked here instead of assumed.
     # A cluster without HelmCharts answers no as well. Also in check mode: asking changes nothing.
-    - name: Ask whether the deployer robot can create HelmCharts in {{ k8s_namespace }}
-      when: k8s_namespace_robot | bool
+    - name: Ask whether the autobott account can create HelmCharts in {{ k8s_namespace }}
+      when: k8s_namespace_deployer | bool
       ansible.builtin.command: >-
         {{ k8s_config.kubectl }} --kubeconfig {{ k8s_config.admin_kubeconfig }}
         auth can-i create helmcharts.helm.cattle.io -n {{ k8s_namespace }}
         --as=system:serviceaccount:{{ k8s_config.deployer.namespace }}:{{ k8s_config.deployer.service_account }}
-      register: k8s_robot_helmcharts
+      register: k8s_deployer_helmcharts
       changed_when: false
-      failed_when: k8s_robot_helmcharts.stdout not in ['yes', 'no']
+      failed_when: k8s_deployer_helmcharts.stdout not in ['yes', 'no']
       check_mode: false
 
-    - name: Fail if the deployer robot can create HelmCharts
-      when: k8s_namespace_robot | bool
+    - name: Fail if the autobott account can create HelmCharts
+      when: k8s_namespace_deployer | bool
       ansible.builtin.assert:
         that:
-          - k8s_robot_helmcharts.stdout == 'no'
+          - k8s_deployer_helmcharts.stdout == 'no'
         fail_msg: >-
-          The deployer robot can create HelmCharts in {{ k8s_namespace }}: k3s's helm-controller installs them with
-          cluster admin, so the robot would be cluster admin too. Find what grants it (kubectl auth can-i --list) and
-          take it away before deploying.
+          The autobott account can create HelmCharts in {{ k8s_namespace }}: k3s's helm-controller installs them with
+          cluster admin, so the account would be cluster admin too. Find what grants it (kubectl auth can-i --list)
+          and take it away before deploying.
         quiet: true
 
     # Next to the shared cluster, where CloudNativePG reads it: it sets the login's password from it. With the label
@@ -426,8 +424,8 @@
 
     # Each app role mints its own token, so a long playbook run never hits an expired one. Also in check mode: the
     # app role's dry run needs the token, and minting one changes nothing in the cluster.
-    - name: Mint a short-lived deployer token
-      when: k8s_namespace_robot | bool
+    - name: Mint a short-lived token of the autobott account
+      when: k8s_namespace_deployer | bool
       ansible.builtin.command: >-
         {{ k8s_config.kubectl }} --kubeconfig {{ k8s_config.admin_kubeconfig }}
         create token {{ k8s_config.deployer.service_account }}
@@ -443,8 +441,9 @@
 # the shared PostgreSQL from being removed. A cluster without CloudNativePG finds no login object.
 - name: Find a login of the app on the shared PostgreSQL
   when: k8s_namespace_state == 'absent' or not (k8s_namespace_postgres | bool)
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   kubernetes.core.k8s_info:
-    kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
     api_version: postgresql.cnpg.io/v1
     kind: DatabaseRole
     namespace: "{{ k8s_config.postgres.namespace }}"
@@ -456,8 +455,7 @@
     - k8s_namespace_state == 'absent' or not (k8s_namespace_postgres | bool)
     - k8s_namespace_had_postgres | bool or k8s_namespace_postgres_leftover.resources | default([]) | length > 0
   module_defaults:
-    group/kubernetes.core.k8s:
-      kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   block:
     - name: Delete the objects of the app's login and database, and its password
       kubernetes.core.k8s:
@@ -498,8 +496,9 @@
 
 - name: Delete the app with its namespace {{ k8s_namespace }}
   when: k8s_namespace_state == 'absent'
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   kubernetes.core.k8s:
-    kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
     api_version: v1
     kind: Namespace
     name: "{{ k8s_namespace }}"

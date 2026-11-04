@@ -71,10 +71,7 @@
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
-        group/kubernetes.core.k8s:
-          host: "{{ k8s_config.api_host }}"
-          ca_cert: "{{ k8s_config.ca_cert }}"
-          api_key: "{{ k8s_deployer_token.stdout }}"
+        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # One template per resource kind, applied in the order of k8s_romm_manifests: the Secrets, the claims and the
         # Services before the Deployments that use them (RomM reaches MariaDB through its Service as it starts),

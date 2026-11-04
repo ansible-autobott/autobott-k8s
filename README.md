@@ -6,7 +6,8 @@ Ansible playbooks to deploy self-hosted apps to Kubernetes, on the hosts managed
 
 AutoBott sets up Debian servers, including a single-node k3s cluster. AutoBott-k8s deploys apps onto that cluster:
 every role generates Kubernetes manifests and applies them through the cluster API. Nothing is installed on the host,
-and the cluster must already be there.
+and the cluster must already be there: AutoBott's k3s role also provides what deploying needs on the host (a deploy
+user, a copy of the cluster's CA, two packages).
 
 It runs with the same inventory as AutoBott, so one inventory describes both the hosts and the apps on their
 clusters.

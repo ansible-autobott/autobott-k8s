@@ -1,5 +1,5 @@
 ---
-# Applied by root: the deployer robot can't create Traefik Middlewares. A protected app's Ingress references it in
+# Applied by root: the autobott account can't create Traefik Middlewares. A protected app's Ingress references it in
 # its annotation traefik.ingress.kubernetes.io/router.middlewares, as k8s_sso_middleware_ref names it
 # (<namespace>-<name>@kubernetescrd). Traefik then asks Authelia about every request, passes it on only when Authelia
 # approves, and copies the Remote-* headers of Authelia's answer (the logged-in user) into it.

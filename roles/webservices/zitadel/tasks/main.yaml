@@ -101,10 +101,7 @@
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
-        group/kubernetes.core.k8s:
-          host: "{{ k8s_config.api_host }}"
-          ca_cert: "{{ k8s_config.ca_cert }}"
-          api_key: "{{ k8s_deployer_token.stdout }}"
+        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # The login UI signs its calls to the API with a key of its own, which Zitadel checks with the public half
         # (SystemAPIUsers in the ConfigMap). Only the two of them use it, so it is no setting: the role makes it once
@@ -125,9 +122,12 @@
                  if k8s_zitadel_login_secret.resources else '' }}
           no_log: true
 
-        # openssl comes with ca-certificates on Debian. Also in check mode: it changes nothing.
+        # On the machine that runs Ansible, not on the cluster's host: autobott-k8s only talks to the cluster's API.
+        # openssl comes with any Linux or macOS. Also in check mode: it changes nothing.
         - name: Generate the login UI's key, the first time
           when: k8s_zitadel_login_key | length == 0
+          delegate_to: localhost
+          become: false
           ansible.builtin.command: openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048
           register: k8s_zitadel_login_key_new
           changed_when: false

@@ -142,12 +142,13 @@
             group: "{{ k8s_authelia_config.gid }}"
             mode: "0750"
 
-    # The deployer robot can't create Traefik Middlewares (k3s's Traefik doesn't add them to the admin ClusterRole):
+    # The autobott account can't create Traefik Middlewares (k3s's Traefik doesn't add them to the admin ClusterRole):
     # root applies it, like the namespace. state: absent deletes it with the namespace.
     - name: Apply the forwardAuth Middleware as root
       when: k8s_authelia_config.state == 'present'
+      module_defaults:
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       kubernetes.core.k8s:
-        kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
         namespace: "{{ k8s_config.sso.namespace }}"
         definition: "{{ item }}"
         apply: true
@@ -165,10 +166,7 @@
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
-        group/kubernetes.core.k8s:
-          host: "{{ k8s_config.api_host }}"
-          ca_cert: "{{ k8s_config.ca_cert }}"
-          api_key: "{{ k8s_deployer_token.stdout }}"
+        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # One template per resource kind, applied in the order of k8s_authelia_manifests: the ConfigMap, the Secret
         # and the claim before the Deployment that uses them (wait: true waits for the pod). The manifests don't set

@@ -100,10 +100,7 @@
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
-        group/kubernetes.core.k8s:
-          host: "{{ k8s_config.api_host }}"
-          ca_cert: "{{ k8s_config.ca_cert }}"
-          api_key: "{{ k8s_deployer_token.stdout }}"
+        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # One template per resource kind, applied in the order of k8s_xbvr_manifests: the Secret and the claims
         # before the Deployment that uses them (wait: true waits for its pod). The manifests don't set the

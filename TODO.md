@@ -29,15 +29,15 @@ and `todo list --json` cover the common actions — run `todo --help`.
 - [ ] i dont like the ans -> kube ops jump
   ideally the autbot role would provision the kubebot user, that has no root only the capability to mint a token
 - [ ] modify the k8s roles to allow direct cluster access as well
-    - name: Deploy with the deployer token
-      delegate_to: "{{ k8s_deploy_on }}"
-      become: "{{ k8s_deploy_become }}"
-      become_user: "{{ k8s_config.deploy_user }}"
-      module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_deploy_auth }}"
-      block:
-        - name: Apply the index manifests
-          ...unchanged...
+  - name: Deploy with the deployer token
+    delegate_to: "{{ k8s_deploy_on }}"
+    become: "{{ k8s_deploy_become }}"
+    become_user: "{{ k8s_config.deploy_user }}"
+    module_defaults:
+      group/kubernetes.core.k8s: "{{ k8s_deploy_auth }}"
+    block:
+      - name: Apply the index manifests
+        ...unchanged...
 - [ ] note
    OK, lets set a step back;
     at the moment the /home/bott/datos/edit/programacion/autobott/autobott-k8s/roles/k8s does too much,
@@ -105,7 +105,11 @@ and `todo list --json` cover the common actions — run `todo --help`.
 - [ ] roles/k8s/About.md: mention the Middleware check under App deployment
   The root bullet (:45) doesn't say that root checks the Middleware for a protected app; only the Single sign-on section does.
 - [ ] Keep app namespaces from publishing host ports
-  From the k3s review in autobott (its TODO [5]): the ClusterRole admin lets the robot create NodePort and LoadBalancer Services, which ServiceLB and kube-proxy publish on the node before UFW sees the traffic. Fix in namespace.yaml: a ResourceQuota per app namespace with services.loadbalancers: "0" and services.nodeports: "0" (admin cannot edit quotas). The other half (spec.externalIPs, the DenyServiceExternalIPs admission plugin) belongs to the k3s role.
+  From the k3s review in autobott (its TODO [5]): the ClusterRole admin lets the autobott account create NodePort and LoadBalancer Services, which ServiceLB and kube-proxy publish on the node before UFW sees the traffic. Fix in namespace.yaml: a ResourceQuota per app namespace with services.loadbalancers: "0" and services.nodeports: "0" (admin cannot edit quotas). The other half (spec.externalIPs, the DenyServiceExternalIPs admission plugin) belongs to the k3s role.
+- [ ] Move the PostgreSQL login and the Authelia check out of namespace.yaml
+  namespace.yaml does more than the access to the API: its PostgreSQL part (the login, the database, the namespace's label) would sit better in db-base/postgres, as a task file that the app roles import, and the Middleware check in web-base/authelia. Left for later on 2026-11-03: it changes every app role's imports.
+- [ ] Drop the one-time cleanups of the access split
+  In the release after next: the block "Remove the account's former name" in roles/k8s/tasks/main.yaml (autobott-deployer and its bindings), and in autobott's k3s role the two tasks that remove kubeops and /etc/autobott-k8s.
 
 ## Authelia
 
@@ -135,3 +139,10 @@ and `todo list --json` cover the common actions — run `todo --help`.
   Nothing backs it up yet (roles/db-base/postgres/About.md; design D4 in docs/superpowers/specs/2026-11-02-shared-postgres-design.md), and a copy of a running PostgreSQL's data folder may not restore. Options: CNPG's backups to S3-style storage (Barman Cloud plugin), or a nightly dump into a host folder that goback picks up. The restore must also cover autobott's k3s-reset.sh, a reinstalled host with the data disks kept, and deploying the shared PostgreSQL again after state: absent: CNPG can't adopt an existing data folder (a new cluster moves data_dir/pgdata aside and starts empty, checked on the VM), so the role refuses to deploy while data_dir/pgdata exists without its cluster. The Postgres apps then stay down with their data intact, and the run stops at the shared server's role (turn it and its apps off to bring the other apps back). Recovery by hand until then, outlined in the role's About.md: move pgdata away, deploy the server alone, load the old databases from a temporary PostgreSQL on the moved folder (pg_dumpall), then deploy the apps. Ignored for now (2026-11-03).
 - [ ] Shared PostgreSQL: a connection limit per app
   Each app's login has no connection limit (DatabaseRole connectionLimit -1, roles/k8s/tasks/namespace.yaml), so an app that leaks connections can use up the server's max_connections (CNPG's default: 100) and cut every other app off. Fix: set spec.connectionLimit per login, maybe as a namespace.yaml input. From the review of 2026-11-03.
+
+# db-operator migration
+
+- [ ] Explore breaking db-operator's dependency on cert-manager
+  db-operator has no code for its webhook's certificate: its chart and its kubebuilder scaffold leave creating it, writing it into the webhook registrations and the CRDs' conversion settings, and renewing it to cert-manager. Even the chart's own-certificate option relies on cert-manager's CA injector, and its Helm-generated certificate is a stub ("not implemented yet"). Options: run without the webhook (it fills in defaults, checks templates and schema/extension names, translates DbInstance v1beta1/v1: check what still works without it); Ansible generates a long-lived certificate and patches it into the registrations (renewed only when the playbook runs); move the checks into the CRDs (CEL rules, schema defaults) and keep one API version; or ask upstream for self-managed certificates like CNPG's.
+- [ ] Explore db-operator's cross-tenant login takeover
+  Read in its code on 2026-11-04, not tested. A Database object uses its credentials Secret as is when that Secret already exists (internal/controller/database_controller.go: createSecret only when it's missing, then ParseDatabaseSecretData), so a namespace can name another app's login in it; CreateOrUpdateUser then sets that login's password with db-operator's admin login (pkg/utils/database/postgres.go, updateUser: ALTER ROLE). The login name and password also go into that SQL unescaped (createUser, updateUser), unlike the schema and extension names fixed after its issue #353. Its webhook doesn't look at the Secret. Not reported upstream (issue #101 even documents the pre-made Secret as the way to choose names), and the repo has no private reporting channel. To do: reproduce on the VM; weigh mitigations: a non-superuser admin login (PostgreSQL 16+ only lets a CREATEROLE login change logins it administers: protects logins db-operator didn't create, not the other db-operator apps), a ValidatingAdmissionPolicy refusing a credentials Secret whose login doesn't start with its namespace, an upstream fix; then tell the maintainer privately. Gate before a second app or people with per-app access use db-operator.

@@ -135,10 +135,7 @@
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
-        group/kubernetes.core.k8s:
-          host: "{{ k8s_config.api_host }}"
-          ca_cert: "{{ k8s_config.ca_cert }}"
-          api_key: "{{ k8s_deployer_token.stdout }}"
+        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # An Ingress that skips Authelia must not outlive its setting, and this repo doesn't prune: the paths of a
         # bypass that was emptied would stay open. First, so a run that fails later has closed them.

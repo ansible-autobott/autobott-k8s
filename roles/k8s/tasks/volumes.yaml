@@ -2,11 +2,12 @@
 # ============================================================================================================
 # K8s app volumes (imported by namespace.yaml)
 # ============================================================================================================
-# Root side, with the admin kubeconfig: turns the host directories of k8s_namespace_volumes into local
-# PersistentVolumes named <namespace>-<name>, each reserved (claimRef) for the claim <name> of the app's namespace.
-# The app role then creates that claim, with volumeName: <namespace>-<name>. The deployer robot cannot create
-# PersistentVolumes, and Pod Security keeps hostPath out of app pods. See About.md ("Host directories: local
-# PersistentVolumes").
+# Root side, with the admin kubeconfig (k8s_admin_access): turns the host directories of k8s_namespace_volumes into
+# local PersistentVolumes named <namespace>-<name>, each reserved (claimRef) for the claim <name> of the app's
+# namespace. The app role then creates that claim, with volumeName: <namespace>-<name>. The autobott account cannot
+# create PersistentVolumes, and Pod Security keeps hostPath out of app pods. See About.md ("Host directories: local
+# PersistentVolumes"). Creating the directories is the one thing autobott-k8s still does on the host (About.md,
+# "Only the API").
 #
 # Reads k8s_namespace, k8s_namespace_volumes, k8s_namespace_state and k8s_config (set by namespace.yaml).
 
@@ -14,8 +15,7 @@
 - name: PersistentVolumes for the host directories of {{ k8s_namespace }}
   when: k8s_namespace_state == 'present'
   module_defaults:
-    group/kubernetes.core.k8s:
-      kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   vars:
     # State directories (app config, databases): root keeps them as the app's own. A volume with create: true is a
     # shared directory that root only creates when it is missing.
@@ -303,8 +303,9 @@
 # stay as they are.
 - name: Delete the PersistentVolumes of the namespace {{ k8s_namespace }}
   when: k8s_namespace_state == 'absent'
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   kubernetes.core.k8s:
-    kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
     api_version: v1
     kind: PersistentVolume
     label_selectors:

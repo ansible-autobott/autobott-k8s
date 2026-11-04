@@ -2,9 +2,10 @@
 # ============================================================================================================
 # K8s
 # ============================================================================================================
-# The Kubernetes cluster the app roles deploy to. This repo does not install Kubernetes: it expects a cluster that
-# already runs on the host, and its admin kubeconfig. With that, the k8s role sets up the rest (deploy user, robot
-# account, copy of the API server's CA). The defaults fit the autobott k3s role. See About.md.
+# The Kubernetes cluster the app roles deploy to, and how they reach its API. This repo only talks to the API: it
+# expects a cluster that already runs on the host, with its admin kubeconfig, a deploy user and a public copy of the
+# API server's CA there (autobott's k3s role provides all three). The k8s role checks them and creates the autobott
+# account that the apps are deployed with. The defaults fit the autobott k3s role. See About.md.
 
 # current version
 autobott_k8s_version: v0.1.0
@@ -18,28 +19,30 @@ k8s: {}
 
 # Default configuration structure: fits the autobott k3s role
 k8s_defaults:
-  # Full-admin kubeconfig on the host, readable by root only. Used as root to set up deploying (robot account, CA
-  # copy, app namespaces) and to mint deployer tokens, never to deploy apps.
+  # Full-admin kubeconfig on the host, readable by root only. Used as root to set up deploying (the autobott account,
+  # app namespaces) and to mint the account's tokens, never to deploy apps.
   admin_kubeconfig: /etc/rancher/k3s/k3s.yaml
 
-  # kubectl on the host, used with the admin kubeconfig to read the CA and to mint deployer tokens
+  # kubectl on the host, used with the admin kubeconfig to mint the autobott account's tokens
   kubectl: /usr/local/bin/kubectl
 
   # API server, as reached from the host
   api_host: https://127.0.0.1:6443
 
-  # Public copy of the API server's CA, which the k8s role writes from the admin kubeconfig on every run: lets the
-  # deploy user check the API server
-  ca_cert: /etc/autobott-k8s/server-ca.crt
+  # Public copy of the API server's CA, which autobott's k3s role keeps up to date: lets the deploy user check the API
+  # server. On a cluster autobott doesn't install, provide one yourself.
+  ca_cert: /etc/rancher/k3s/server-ca.crt
 
-  # Unprivileged Linux user that deploys the apps (no password, no SSH keys, no sudo), created by the k8s role
-  deploy_user: kubeops
+  # Unprivileged Linux user that deploys the apps (no password, no SSH keys, no sudo), created by autobott's k3s
+  # role. On a cluster autobott doesn't install, create one yourself.
+  deploy_user: kubeans
 
-  # Robot account the deploy user acts as, created by the k8s role: admin only inside the app namespaces that
-  # tasks/namespace.yaml binds it to. Its tokens are minted per app role and kept in memory only.
+  # The autobott account (a ServiceAccount) that the deploy user acts as, created by the k8s role: admin only inside
+  # the app namespaces that tasks/namespace.yaml binds it to. Its tokens are minted per app role and kept in memory
+  # only.
   deployer:
     namespace: autobott-system
-    service_account: autobott-deployer
+    service_account: autobott
     token_duration: 1h
 
   # Domain of the apps: each app's default host is <app>.<domain>, and Authelia's cookie covers it. It needs a dot:
@@ -80,6 +83,21 @@ k8s_defaults:
 # an app role run alone (-t role_k8s_<app>) reads it for its default host before any of them ran.
 k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
 
+# How the roles reach the API: the module_defaults of the kubernetes.core modules, derived from the settings above
+# (don't set them), e.g.
+#   module_defaults:
+#     group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+# k8s_admin_access: root's setup work (app namespaces, the autobott account and its rights, volumes, operators), with
+# the admin kubeconfig.
+k8s_admin_access:
+  kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
+# k8s_deploy_access: the apps' manifests, as the deploy user, with the token of the autobott account that
+# tasks/namespace.yaml mints for each app role, checking the API server with the CA copy.
+k8s_deploy_access:
+  host: "{{ k8s_config.api_host }}"
+  ca_cert: "{{ k8s_config.ca_cert }}"
+  api_key: "{{ k8s_deployer_token.stdout }}"
+
 # The forwardAuth Middleware as a protected app's Ingress names it, in its annotation
 # traefik.ingress.kubernetes.io/router.middlewares. Derived from k8s.sso, so the Authelia role and the app roles agree
 # on it: don't set it.
@@ -95,7 +113,7 @@ k8s_postgres_operator_namespace: cnpg-system
 
 # Inputs of tasks/namespace.yaml, set per app in the vars of the import:
 # Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let
-# the deployer robot become root on the node.
+# the autobott account become root on the node.
 k8s_namespace_pod_security: baseline
 # present, or absent to delete the app namespace and everything in it
 k8s_namespace_state: present
@@ -109,6 +127,6 @@ k8s_namespace_sso: false
 k8s_namespace_postgres: false
 # Password of that login, from the app's inventory secrets: required with k8s_namespace_postgres
 k8s_namespace_postgres_password: ""
-# false for a namespace the deployer robot must never work in (the shared PostgreSQL's): root binds no robot to it
-# and mints no token, so the role applies its manifests as root
-k8s_namespace_robot: true
+# false for a namespace the autobott account must never work in (the shared PostgreSQL's): root doesn't bind the
+# account to it and mints no token, so the role applies its manifests as root
+k8s_namespace_deployer: true
