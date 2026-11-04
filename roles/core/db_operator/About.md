@@ -30,17 +30,17 @@ deployed: the role stops with a message when it isn't).
     the last is the operator's ClusterRole (published as `manager-role`).
   - The release has no manifest to apply as it is: its `config/` is kustomize input, and Helm is the only complete
     packaging. This repo doesn't run Helm, so the rest is ours, in `templates/`, one file per kind: the namespace, the
-    two ServiceAccounts, the three ClusterRoles with the two bindings (the operator's rules come from `role.yaml`), the
-    operator's configuration, the Issuer and the Certificate, the webhook's Service, and the two Deployments.
+    two ServiceAccounts, the two ClusterRoles (the operator's, whose rules come from `role.yaml`, and the one added to
+    `admin`) with the operator's binding, the operator's configuration, the Issuer and the Certificate, the webhook's
+    Service, and the two Deployments.
   - The chart (`https://github.com/db-operator/charts`, `charts/db-operator`, version 3.17.0) is only the reference for
-    the pods' command, flags and environment, the webhook's rights and the configuration. It is read, never run. It
-    packages db-operator 2.44.0, a release older than ours, so where that mattered the release's own source was read
-    (below).
+    the pods' command, flags and environment and for the configuration. It is read, never run. It packages
+    db-operator 2.44.0, a release older than ours, so where that mattered the release's own source was read (below).
   - The image is the release's, `ghcr.io/db-operator/db-operator:2.45.1`: one image, two commands, `controller` (the
     operator) and `webhook`. The folder and the image tag move together: `k8s_db_operator_release` in `tasks/main.yaml`.
 - **How it is applied:** root, with server-side apply, one object at a time, in this order:
   1. the namespace, the three resource types (waiting until the API serves them), the ServiceAccounts, the
-     ClusterRoles and bindings, the operator's configuration;
+     ClusterRoles and the operator's binding, the operator's configuration;
   2. the Issuer and the Certificate (tried again for up to 30 seconds while cert-manager's own webhook refuses them),
      then wait until the Certificate is Ready: the webhook's pod can't start without its Secret;
   3. the webhook's Service and Deployment (waiting until its pod is ready);
@@ -54,6 +54,7 @@ deployed: the role stops with a message when it isn't).
     role, fixed by this role). The label alone would let an app role take it over, and db-operator's ServiceAccount
     reads and writes the Secrets of every namespace. The autobott account is not bound there.
   - Both pods keep their API token: the image builds its Kubernetes client from it as it starts, the webhook's pod too.
+    The webhook's account has no rights, though (see "What the webhook may do").
 - **The webhook and its certificate:**
   - The webhook (`db-operator webhook`, port 9443, behind the Service `db-operator-webhook` on 443) fills in and
     checks `Database`, `DbUser` and `DbInstance` objects as the API server receives them. It refuses, for instance, an
@@ -109,7 +110,18 @@ deployed: the role stops with a message when it isn't).
     account run any pod, in `kube-system` too: root on the node. So the account only gets what the code declares.
   - The generated file spells the batch resource `cronjob` (singular), which matches nothing. That would only matter
     for backups with CronJobs, which this role doesn't use; the file stays as published.
-  - The webhook's ClusterRole is the chart's: read and write on the three types.
+- **What the webhook may do: nothing.** Its ServiceAccount is bound to no role.
+  - The chart gives the webhook read and write on the three types (`templates/webhook/cluster_role.yaml`), but the
+    webhook of release 2.45.1 doesn't use them: the files under `internal/webhook/` only check the object in the
+    request and make no call to the API (checked in the source: no `Get`, `List`, `Create`, `Update`, `Patch` or
+    `Delete`, and the only `kubebuilder:rbac` markers are in `internal/controller/`).
+  - It is the most exposed pod, and a stolen token with those rights could repoint `DbInstance/postgres` (the entry
+    the operator logs in to with its admin login) or delete `Database` objects.
+  - It keeps its ServiceAccount and token only because the image builds a Kubernetes client as it starts, and that
+    needs the token, not rights. Checked: without any role the pod starts, answers every check and logs no
+    "forbidden".
+  - The first version of this role (9d9069f) gave it the chart's ClusterRole and a binding. A task deletes both where
+    they exist ("Remove the rights that the webhook's account used to have"); drop it in the release after next.
 - **What the autobott account gets:**
   - The ClusterRole `db-operator-app-databases` carries the label
     `rbac.authorization.k8s.io/aggregate-to-admin: "true"`, which adds its rules to Kubernetes's `admin` ClusterRole.
@@ -141,8 +153,9 @@ deployed: the role stops with a message when it isn't).
   - point `k8s_db_operator_release` in `tasks/main.yaml` at it: the folder and the image tag move together;
   - read the release notes first, then compare with ours (`templates/`): the new release's `cmd/main.go` (flags and
     environment) and `pkg/config/config.go` (the configuration file), and the chart's templates and `values.yaml` if
-    the chart caught up (new flags, new environment, new permissions for the webhook). The operator's rights come with
-    `role.yaml`: read what changed in it against the old one;
+    the chart caught up (new flags, new environment). The operator's rights come with `role.yaml`: read what changed in
+    it against the old one. The webhook has no rights: check that the new release's `internal/webhook/` still makes no
+    call to the API, and that its `kubebuilder:rbac` markers are still only in `internal/controller/`;
   - check the conversion webhook: `curl -sk -X POST https://<the Service's IP>/convert` from the node. Anything but
     404 means the release serves it (see "No conversion webhook");
   - the next run applies it over the old one. Objects the new release no longer has stay in the cluster (no pruning,
@@ -186,6 +199,12 @@ Checked on the vagrant VM on 2026-11-04:
   list/watch/get". A scratch `v1` `DbInstance` with its credentials Secret in a scratch namespace was reconciled: the
   operator read the Secret, wrote the status conditions, and only met network errors (the shared PostgreSQL's network
   rule doesn't let it in yet). The scratch objects were deleted afterwards.
+- **The webhook without rights:** the cleanup task deleted the first version's ClusterRole and binding, and the
+  webhook's account then answered `no` to get, list, update, delete and create on the three types. After a restart the
+  pod is `1/1` and still checks everything: a bad extension name in a `Database`, a plain `password.value` in a `v1`
+  `DbInstance` and an unsupported access type in a `DbUser` are refused with the webhook's own messages, the valid
+  objects pass (`created (server dry run)`), and its log has no "forbidden" or "cannot list/watch/get" and no error.
+  A removal and a fresh install give the same.
 
 ## Configuration Reference
 
@@ -205,9 +224,9 @@ release (`2.45.1`) is the task variable `k8s_db_operator_release` in `tasks/main
 | `files/2.45.1/webhook-manifests.yaml` | the two webhook registrations, as published; applied under our names, calling our Service |
 | `files/2.45.1/role.yaml` | the operator's rights (a ClusterRole called `manager-role`), as published; applied as `db-operator` |
 | `templates/namespace.yaml.j2` | the namespace, Pod Security `restricted` |
-| `templates/serviceaccount.yaml.j2` | the operator's and the webhook's ServiceAccounts |
-| `templates/clusterrole.yaml.j2` | the operator's rights (from `role.yaml`), the webhook's, and the rights added to `admin` |
-| `templates/clusterrolebinding.yaml.j2` | the two bindings |
+| `templates/serviceaccount.yaml.j2` | the operator's and the webhook's ServiceAccounts (the webhook's is bound to no role) |
+| `templates/clusterrole.yaml.j2` | the operator's rights (from `role.yaml`), and the rights added to `admin` |
+| `templates/clusterrolebinding.yaml.j2` | the operator's binding |
 | `templates/configmap.yaml.j2` | the operator's configuration file |
 | `templates/issuer.yaml.j2`, `templates/certificate.yaml.j2` | the webhook's certificate, from cert-manager |
 | `templates/service.yaml.j2` | the webhook's Service |

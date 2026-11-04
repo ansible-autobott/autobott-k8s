@@ -4,30 +4,9 @@
 # applied under our name. Not the chart's rules, which also give the account Deployments and ReplicaSets (create and
 # update, cluster-wide: it could run any pod, in kube-system too), ServiceMonitors, CRDs and CronJobs, none of which
 # the code of this release uses. Cluster-wide, because a Database object is in the app's namespace and its Secret is
-# made there.
+# made there. The webhook's account gets no ClusterRole at all (see serviceaccount.yaml.j2).
 {{ lookup('ansible.builtin.file', k8s_db_operator_release ~ '/role.yaml') | ansible.builtin.from_yaml
    | combine({'metadata': {'name': 'db-operator'}}, recursive=true) | to_nice_yaml(indent=2) }}
----
-# The webhook's rules, as the chart ships them (templates/webhook/cluster_role.yaml)
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: db-operator-webhook
-rules:
-  - apiGroups:
-      - kinda.rocks
-    resources:
-      - databases
-      - dbinstances
-      - dbusers
-    verbs:
-      - create
-      - delete
-      - get
-      - list
-      - patch
-      - update
-      - watch
 ---
 # What lets the autobott account declare databases: the label adds these rules to Kubernetes's admin ClusterRole, which
 # the account has in each app namespace (the k8s role's tasks/namespace.yaml). Databases and logins are namespaced; the
