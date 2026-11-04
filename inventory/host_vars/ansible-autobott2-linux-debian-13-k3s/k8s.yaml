@@ -7,6 +7,13 @@
 # The k8s role is on because autobott's run_role_k3s is, and its defaults fit autobott's k3s as is.
 
 #============================================================================================================
+# Core
+#============================================================================================================
+# cert-manager, which makes and renews the TLS certificates that other cluster software asks for, see
+# roles/core/certmanager.
+run_role_k8s_certmanager: true
+
+#============================================================================================================
 # Database base
 #============================================================================================================
 # One PostgreSQL for the apps that keep their data in it (Zitadel), run by the CloudNativePG operator, see

@@ -16,6 +16,11 @@
     # its tasks/namespace.yaml
     - k8s
 
+    # ===============  Core  =============== #
+    # cluster-wide software that other roles build on, installed from release manifests by root; cert-manager makes the
+    # TLS certificates they ask for
+    - core/certmanager
+
     # ===============  Database base  =============== #
     # shared PostgreSQL (the CloudNativePG operator and its cluster): before the apps that keep their data in it
     - db-base/postgres

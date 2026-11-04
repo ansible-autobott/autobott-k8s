@@ -1,0 +1,164 @@
+---
+# ============================================================================================================
+# cert-manager Role
+# ============================================================================================================
+# cert-manager, installed from its release manifest. All of it as root with the admin kubeconfig (k8s_admin_access): it
+# is cluster-wide (resource types, ClusterRoles, webhooks) and no app lives in its namespace, so the autobott account
+# has nothing to do here. The roles that ask it for certificates (core/db_operator) come after this one. See About.md.
+
+- name: Main cert-manager deployment
+  tags:
+    - role_k8s_certmanager
+  when: run_role_k8s_certmanager | bool
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  vars:
+    # cert-manager's release manifest, kept as published in files/. It installs cert-manager in
+    # k8s_certmanager_namespace (a default of the k8s role, which refuses that namespace to the apps), and two
+    # leader-election Roles in kube-system. To upgrade: About.md.
+    k8s_certmanager_manifest: cert-manager-1.21.3.yaml
+  block:
+    - name: Set merged cert-manager configuration
+      ansible.builtin.set_fact:
+        k8s_certmanager_config: "{{ k8s_certmanager_defaults | combine(k8s_certmanager, recursive=true) }}"
+
+    - name: Fail if a setting is not valid
+      ansible.builtin.assert:
+        that:
+          - k8s_certmanager_config.state in ['present', 'absent']
+        fail_msg: "k8s_certmanager.state must be present or absent, got '{{ k8s_certmanager_config.state }}'."
+        quiet: true
+
+    # Parsed once: 1 MB of YAML. no_log: from -v on, the result would print all of it.
+    - name: Read cert-manager's release manifest
+      ansible.builtin.set_fact:
+        k8s_certmanager_docs: >-
+          {{ lookup('ansible.builtin.file', k8s_certmanager_manifest)
+             | ansible.builtin.from_yaml_all | select | list }}
+      no_log: true
+
+    # The API server fills in `scope: "*"` on every rule of a webhook registration, and server-side apply replaces a
+    # rule list as a whole. Applied as published, the rules differ from the stored ones: once cert-manager's cainjector
+    # (which applies server-side too) has put the CA into the registration, the next run re-stamps our managed fields
+    # and reports the registration as changed (a dry run does too, until a real run has). With the scope spelled out
+    # applying changes nothing. A scope the manifest sets itself is kept.
+    - name: Spell out the default scope of the webhook rules
+      ansible.builtin.set_fact:
+        k8s_certmanager_docs: >-
+          {%- set out = namespace(docs=[]) -%}
+          {%- for doc in k8s_certmanager_docs -%}
+          {%-   set hooks = namespace(all=[]) -%}
+          {%-   for hook in doc.webhooks | default([]) -%}
+          {%-     set rules = namespace(all=[]) -%}
+          {%-     for rule in hook.rules | default([]) -%}
+          {%-       set rules.all = rules.all + [{'scope': '*'} | combine(rule)] -%}
+          {%-     endfor -%}
+          {%-     set hooks.all = hooks.all + [hook | combine({'rules': rules.all}) if rules.all else hook] -%}
+          {%-   endfor -%}
+          {%-   set out.docs = out.docs + [doc | combine({'webhooks': hooks.all}) if hooks.all else doc] -%}
+          {%- endfor -%}
+          {{ out.docs }}
+      no_log: true
+
+    - name: Install cert-manager
+      when: k8s_certmanager_config.state == 'present'
+      block:
+        # In the manifest's order, with one addition: the namespace goes first, with Pod Security restricted
+        # (cert-manager's three pods meet it) and the label that marks it as autobott-k8s's own. The new resource
+        # types (CRDs) wait until the API serves them, the Deployments until they are available. The module gets no
+        # namespace: each object of the manifest names its own (cert-manager, and kube-system for the leader-election
+        # Roles).
+        - name: Apply cert-manager's resources
+          kubernetes.core.k8s:
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: "{{ item.kind in ['CustomResourceDefinition', 'Deployment'] }}"
+            wait_condition: "{{ k8s_certmanager_established if item.kind == 'CustomResourceDefinition' else omit }}"
+            wait_timeout: 300
+          loop: >-
+            {{ (k8s_certmanager_docs | selectattr('kind', 'equalto', 'Namespace')
+                | map('combine', k8s_certmanager_namespace_patch, recursive=true) | list)
+               + (k8s_certmanager_docs | rejectattr('kind', 'equalto', 'Namespace') | list) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          vars:
+            k8s_certmanager_established:
+              type: Established
+              status: "True"
+            k8s_certmanager_namespace_patch:
+              metadata:
+                labels:
+                  app.kubernetes.io/managed-by: autobott-k8s
+                  pod-security.kubernetes.io/enforce: restricted
+
+        # The webhook makes its own CA, and cert-manager's cainjector copies it into both webhook registrations a few
+        # seconds after the webhook starts. Until then the API server can't call the webhook: the first Issuer or
+        # Certificate of the next role would fail with "failed calling webhook" or an x509 error. Not in check mode:
+        # a dry run creates nothing to wait for.
+        - name: Wait until the API server can call cert-manager's webhook
+          when: not ansible_check_mode
+          kubernetes.core.k8s_info:
+            api_version: admissionregistration.k8s.io/v1
+            kind: "{{ item }}"
+            name: cert-manager-webhook
+          register: k8s_certmanager_registration
+          until: >-
+            k8s_certmanager_registration.resources | length > 0
+            and (k8s_certmanager_registration.resources | first).webhooks | default([]) | length > 0
+            and (k8s_certmanager_registration.resources | first).webhooks
+                | map(attribute='clientConfig.caBundle', default='') | reject | list | length == 0
+          retries: 30
+          delay: 5
+          loop:
+            - MutatingWebhookConfiguration
+            - ValidatingWebhookConfiguration
+
+    # Removing cert-manager deletes its resource types, and every Certificate with them: so not while one exists. This
+    # role runs before the ones that ask for certificates, so removing them in the same run would come too late. A
+    # cluster that never had cert-manager has no Certificate type, and finds nothing.
+    - name: Remove cert-manager
+      when: k8s_certmanager_config.state == 'absent'
+      block:
+        - name: Find cert-manager's Certificate type
+          kubernetes.core.k8s_info:
+            api_version: apiextensions.k8s.io/v1
+            kind: CustomResourceDefinition
+            name: certificates.cert-manager.io
+          register: k8s_certmanager_type
+
+        - name: Find the Certificates of the cluster
+          when: k8s_certmanager_type.resources | length > 0
+          kubernetes.core.k8s_info:
+            api_version: cert-manager.io/v1
+            kind: Certificate
+          register: k8s_certmanager_certificates
+
+        - name: Fail if Certificates still exist
+          vars:
+            k8s_certmanager_found: "{{ k8s_certmanager_certificates.resources | default([]) }}"
+          ansible.builtin.assert:
+            that:
+              - k8s_certmanager_found | length == 0
+            fail_msg: >-
+              cert-manager can't be removed while Certificates exist: its resource types go with it, and every
+              Certificate with them. Found
+              {{ k8s_certmanager_found | map(attribute='metadata.namespace')
+                 | zip(k8s_certmanager_found | map(attribute='metadata.name')) | map('join', '/') | join(', ') }}.
+              Remove what asks for them first, in an earlier run (db-operator: k8s_db_operator.state: absent, tag
+              role_k8s_db_operator), then remove cert-manager.
+            quiet: true
+
+        # The reverse of the manifest: the webhooks and the Deployments first, the resource types and the namespace
+        # last. Those two go away in the background: waiting for them, so that what comes next finds them gone.
+        - name: Delete cert-manager's resources
+          kubernetes.core.k8s:
+            definition: "{{ item }}"
+            state: absent
+            wait: "{{ item.kind in ['CustomResourceDefinition', 'Namespace'] }}"
+            wait_timeout: 300
+          loop: "{{ k8s_certmanager_docs | reverse | list }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"

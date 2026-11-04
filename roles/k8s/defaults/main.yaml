@@ -111,6 +111,10 @@ k8s_postgres_host: "{{ k8s_config.postgres.cluster }}-rw.{{ k8s_config.postgres.
 # ServiceAccount reaches every namespace's Secrets and pods, so tasks/namespace.yaml refuses it to any app.
 k8s_postgres_operator_namespace: cnpg-system
 
+# Namespace of cert-manager, fixed by its release manifest (role core/certmanager): don't set it. Its ServiceAccount
+# reads and writes every namespace's Secrets, so tasks/namespace.yaml refuses it to any app.
+k8s_certmanager_namespace: cert-manager
+
 # Inputs of tasks/namespace.yaml, set per app in the vars of the import:
 # Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let
 # the autobott account become root on the node.
