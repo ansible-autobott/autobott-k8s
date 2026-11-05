@@ -20,8 +20,13 @@ run_role_k8s_db_operator: true
 # Database base
 #============================================================================================================
 # One PostgreSQL for the apps that keep their data in it (Zitadel), run by the CloudNativePG operator, see
-# roles/db-base/postgres. Its data: /var/lib/autobott-k8s/postgres.
+# roles/db-base/postgres. Its data: /var/lib/autobott-k8s/postgres. It is registered with db-operator above, which logs
+# in with the password below.
 run_role_k8s_postgres: true
+k8s_postgres:
+  # test VM only; on a real host it goes in the inventory secrets
+  secrets:
+    admin_password: vagrantonly-dbo2
 
 #============================================================================================================
 # Web base

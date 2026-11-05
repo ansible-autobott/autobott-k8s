@@ -26,6 +26,25 @@ spec:
   enableSuperuserAccess: false
   # With one instance a PodDisruptionBudget would only keep the node from being drained
   enablePDB: false
+  # db-operator's login (it makes the apps' databases and logins), made and kept by CloudNativePG, with the password
+  # from the Secret next to the cluster (secret.yaml.j2). Declared here and not as a DatabaseRole object: db-operator
+  # grants the login of every database it makes to its own login, and a DatabaseRole removes (REVOKE) the memberships it
+  # doesn't list before it sets the password. That REVOKE fails, because db-operator's own grant depends on the one that
+  # PostgreSQL gave it, so once a database exists a DatabaseRole never applies a new password. A managed role changes
+  # the password first. Its membership step keeps failing the same way, for good: the Cluster lists the login under
+  # status.managedRolesStatus.cannotReconcile, and PostgreSQL's log gets a few error lines about it each time
+  # CloudNativePG reconciles the roles (a new password, a change of the Cluster). That is harmless (About.md,
+  # "db-operator").
+  managed:
+    roles:
+      - name: "{{ config.admin_login }}"
+        ensure: present
+        login: true
+        createdb: true
+        createrole: true
+        superuser: false
+        passwordSecret:
+          name: {{ config.admin_login }}-login
   # CloudNativePG names the data claim after the instance (<cluster>-1): it binds the PersistentVolume that root
   # reserved for it on data_dir. A local volume can't grow, and doesn't limit the space either.
   storage:
@@ -41,8 +60,14 @@ spec:
   resources: {{ config.resources | to_json }}
   postgresql:
     parameters: {{ parameters | to_json }}
-    # Each login reaches only the database with its own name (its app's), and only over TLS. These rules come after
+    # An app's login reaches only the database with its own name, and only over TLS. These rules come after
     # CloudNativePG's own (its local socket and replication logins), before its default, which they make unreachable.
+    # The first rule that matches wins, so db-operator's login comes first: it makes the database of every app, and the
+    # next rule would let it reach only a database with its own name. That one login may connect without TLS (host, not
+    # hostssl), because db-operator 2.45.1 never copies the DbInstance's endpoint.sslConnection into its
+    # status.mainEndpoint, and its Database controller reads the SSL mode from there, so it always connects with
+    # sslmode=disable. The app logins stay TLS-only. Go back to hostssl once upstream fixes it (TODO.md).
     pg_hba:
+      - host all {{ config.admin_login }} all scram-sha-256
       - hostssl sameuser all all scram-sha-256
       - host all all all reject

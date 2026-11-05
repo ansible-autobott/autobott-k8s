@@ -45,12 +45,13 @@ stays in a host directory, reserved for the server as a local PersistentVolume.
   - Both objects use `retain`: deleting them (the app removed) leaves the login and the database in PostgreSQL.
   - The names `postgres`, `template0`, `template1` and `app` are refused (PostgreSQL's, and CNPG's bootstrap database).
 - **Each app reaches only its own database:**
-  - NetworkPolicies let in only the namespaces that root labelled `autobott-k8s/postgres-client: "true"`, on 5432,
-    plus the operator (`app.kubernetes.io/name: cloudnative-pg` in `cnpg-system`) on 8000, the instance manager's
-    status port.
+  - NetworkPolicies let in only the namespaces that root labelled `autobott-k8s/postgres-client: "true"`, and the pods
+    that carry that label themselves in any namespace (see "db-operator"), on 5432, plus the operator
+    (`app.kubernetes.io/name: cloudnative-pg` in `cnpg-system`) on 8000, the instance manager's status port.
   - `pg_hba` comes after CNPG's own rules (its local socket and replication logins): `hostssl sameuser all all
     scram-sha-256`, then `host all all all reject`. TLS is required, and a login reaches only the database with its
-    own name. CNPG's default rule (`host all all all`) becomes unreachable.
+    own name. CNPG's default rule (`host all all all`) becomes unreachable. db-operator's login has a rule of its own
+    in front of these, without the TLS requirement (see "db-operator").
   - Clients use `sslmode=require` without checking the server's certificate (CNPG's own CA): the traffic never leaves
     the node.
 - **No superuser access:** `enableSuperuserAccess: false`, nothing logs in as `postgres`. CNPG manages the logins and
@@ -75,11 +76,14 @@ stays in a host directory, reserved for the server as a local PersistentVolume.
 - **Settings:** `parameters` are postgresql.conf settings on top of CNPG's. The role passes them as strings, which is
   how CNPG takes them. Some restart PostgreSQL, and with it every app's connections.
 - **Removing it:**
-  - `state: absent` is refused while an app is still deployed on the server (its `DatabaseRole`). Remove those apps
+  - `state: absent` is refused while an app is still deployed on the server: while a db-operator `Database` object
+    names the server entry (`spec.instance`), and the message lists them as `<namespace>/<name>`. Remove those apps
     first, in an earlier run: this role runs before the apps, so their removal in the same run would come too late.
-  - Otherwise it deletes the namespace, with the Cluster and its Secrets, and the PV. `data_dir` stays, and so does
-    the operator: deleting CNPG's resource types would delete every CNPG object of the cluster. To remove the
-    operator by hand, once no Cluster is left: `kubectl delete -f files/cnpg-1.30.1.yaml`.
+    (The per-app logins of the old way, `k8s_namespace_postgres`, are not checked any more.)
+  - Otherwise it deletes the server entry (`DbInstance`) first, then the namespace, with the Cluster and its Secrets,
+    and the PV. `data_dir` stays, and so does the operator: deleting CNPG's resource types would delete every CNPG
+    object of the cluster. To remove the operator by hand, once no Cluster is left:
+    `kubectl delete -f files/cnpg-1.30.1.yaml`.
   - Deploying it again is refused while `data_dir` holds the old data (next point).
 - **Refused, not handled: a new cluster over existing data.** This happens after a k3s reset, on a reinstalled host,
   or when deploying again after `state: absent`. CNPG has no supported way to adopt a data directory: a new Cluster
@@ -99,7 +103,105 @@ stays in a host directory, reserved for the server as a local PersistentVolume.
   backups pick up.
 - **Dry runs:** on a host where the operator isn't installed yet, `--check` fails at the operator's install: its
   namespace doesn't exist in a dry run, nor do CNPG's resource types later on. Like the other first dry runs
-  (TODO.md).
+  (TODO.md). The same goes for db-operator's types (next section).
+
+## db-operator
+
+db-operator (role `core/db_operator`) makes the databases and logins of the apps that declare them, on this server.
+This role gives it what it needs: a login of its own on the server, and the server entry (a `DbInstance` object) that
+the apps' `Database` objects name. It stops with "deploy core/db_operator first" before anything changes when
+db-operator's types don't exist, and waits at the end until db-operator reports the entry ready.
+
+- **Settings:** `instance` (default `postgres`) is the entry's name, the one thing the apps refer to (`spec.instance`
+  of their `Database`); `admin_login` (default `db-operator`) is the login; `secrets.admin_password` is its password
+  (required, in the inventory secrets, e.g. `openssl rand -hex 24`). The names are lowercase, up to 50 letters, digits
+  and `-`.
+- **The login and what it may do:**
+  - It can log in, create databases (`CREATEDB`) and create logins (`CREATEROLE`), and is no superuser: `\du
+    db-operator` shows "Create role, Create DB". Making databases and logins worked with it, so CNPG's superuser access
+    stays off.
+  - On PostgreSQL 18 such a login can only change the logins it made itself: after `SET ROLE "db-operator"`, `ALTER
+    ROLE app PASSWORD 'x'` (and the same for `zitadel`) fails with "permission denied to alter role".
+  - db-operator owns the databases it makes (`\l` shows it as their owner); the app's login gets all privileges on its
+    database and on the schema `public`, and could create its own schemas and tables.
+- **Why the login is a managed role of the Cluster, not a `DatabaseRole`:**
+  - The password is in the Secret `<admin_login>-login` next to the server (label `cnpg.io/reload`), and CNPG sets it on
+    the login. The login is declared in the Cluster (`spec.managed.roles`, `templates/cluster.yaml.j2`).
+  - db-operator grants the login of every database it makes to its own login (`GRANT "<app login>" TO "db-operator"`,
+    always), and PostgreSQL itself gives a login that creates a role the admin option on it. So `db-operator` becomes a
+    member of every app login, in two grants, the second depending on the first.
+  - A `DatabaseRole` object removes the memberships it doesn't list (`REVOKE`) before it sets the password (CNPG
+    1.30.1, `internal/management/controller/databaserole_controller.go`, `updateExistingRole`). That `REVOKE` can't
+    work here, so once a database exists a `DatabaseRole` never applies a new password. Checked on 2026-11-04 with a
+    `DatabaseRole`: the object stayed `applied: false` ("dependent privileges exist"), the `REVOKE` was retried every 30
+    seconds in PostgreSQL's log, and db-operator could no longer log in, because the Secret and PostgreSQL disagreed.
+  - A managed role sets the password first. Its membership step fails in the same way, but afterwards. Checked: a
+    changed `admin_password` with databases present is applied within seconds (the Cluster's
+    `status.managedRolesStatus.passwordStatus.<admin_login>.resourceVersion` follows the Secret's, which is what this
+    role waits for), and db-operator logs in with it again.
+  - The price is a note that doesn't go away. Once a database exists, the next time CNPG reconciles the roles (a new
+    password, a change of the Cluster) the Cluster lists the login under `status.managedRolesStatus.cannotReconcile`
+    ("could not perform UPDATE_MEMBERSHIPS on role db-operator", status `pending-reconciliation`), and PostgreSQL's log
+    gets three `roles_reconciler` error lines (`REVOKE "<app login>" FROM "db-operator"`, "dependent privileges
+    exist") at that moment and none in between (checked for 3 minutes). The Cluster stays `Ready` ("Cluster in healthy
+    state") and nothing else is affected. Without a database (no membership) the login shows as `reconciled`. The old
+    `cannotReconcile` line stays after the databases are gone, until the managed role is taken out of the Cluster and
+    put back; by then it only reads as a leftover.
+- **Network and TLS:**
+  - Pods that carry the label `autobott-k8s/postgres-client: "true"` reach port 5432 from any namespace (a second peer
+    of the NetworkPolicy `allow-postgres-clients`). db-operator's operator pod carries it. The peer for the namespaces
+    that root labelled stays until the apps have switched over.
+  - `pg_hba`: db-operator's login has a rule of its own, first: `host all <admin_login> all scram-sha-256`. It has to
+    reach every database (the app rule after it lets a login reach only the database with its own name), and it is
+    allowed to connect **without TLS**: db-operator 2.45.1 never copies the DbInstance's `endpoint.sslConnection`
+    into its `status.mainEndpoint`, and its Database controller reads the SSL mode from there, so it always connects
+    with `sslmode=disable`. Checked: with `hostssl` the connection is refused ("no encryption") and no `Database` gets
+    ready. Upstream `main` has the same code (checked on 2026-11-05; 2.45.1 is the latest release).
+  - The app logins stay TLS-only (checked: `zitadel` without TLS is refused). What crosses the node's pod network
+    unencrypted is db-operator's SQL, including the passwords it sets for the app logins; its own password stays safe
+    (SCRAM), and only labelled pods reach the port.
+  - `sslConnection` stays on in the DbInstance, without a check of the server's certificate: db-operator's own checks
+    of the server use it, and its Database controller will once upstream fixes the bug. Then change the rule back to
+    `hostssl` (TODO.md, "db-operator migration").
+- **The server entry:** `DbInstance/<instance>` (cluster-wide), in the version `kinda.rocks/v1`: the password comes
+  from the Secret (`valueFrom.secret`; the v1 webhook refuses a plain value) and `v1beta1` doesn't work (see
+  `roles/core/db_operator/About.md`). Host `<cluster>-rw.<namespace>.svc`, port 5432, engine postgres. No namespace
+  filter (any namespace may ask for a database), no grant rules.
+- **A new password** reaches db-operator through the Secret, which it watches: it logs in with the new one at its next
+  reconcile (within its reconcile interval, 60 s by default). Until then its logins fail (a few lines in PostgreSQL's
+  log), and the entry and the `Database` objects report not ready for a moment; they recover by themselves. The role's
+  wait for the entry allows 150 s for that.
+- **Removal:** refused while a `Database` names the entry (see "Removing it" above); `state: absent` deletes the entry
+  before the namespace. db-operator's own removal is refused while the entry exists, so remove this server first.
+  Deleting the Cluster's namespace doesn't touch the login in PostgreSQL's data (`data_dir` stays).
+
+Checked on the vagrant VM on 2026-11-05 (the failure of the `DatabaseRole` on 2026-11-04):
+
+- **Deploy over the login of an earlier `DatabaseRole`** (deleted by hand, `retain` keeps the login): `make
+  vagrant-run TAG=role_k8s_postgres` `failed=0`; the entry is ready; `\du db-operator` "Create role, Create DB"; the
+  Cluster shows the login as `reconciled`, with the Secret's `resourceVersion` as its password version.
+- **A test database** (`Database/test` in a scratch namespace, `deletionProtected: false`): ready at once; database
+  and login `dbo-test-test`; the Secret `test-db` has `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` and
+  `CONNECTION_STRING`; no "forbidden" or permission error in db-operator's log (its first reconcile logs `Secret
+  "test-db" not found` and goes on, as it makes the Secret). From a labelled pod the app login created a schema and a
+  table; the same pod without the label gets "timeout expired".
+- **TLS:** from a labelled pod the `db-operator` login connects with `sslmode=disable` and with `require`; `zitadel`
+  with `sslmode=disable` is refused. Before the rule was changed, `db-operator` without TLS was refused.
+- **Removal refused:** with the database present, `state: absent` of this role fails and names `dbo-test/test`; the
+  same for db-operator's role, which names `Database dbo-test/test, DbInstance postgres`. With no database, a dry run
+  of `state: absent` asks for no password, passes the check and plans to delete the entry before the namespace.
+- **Password change with a database present** (`vagrantonly-dbo` to `vagrantonly-dbo2`): `failed=0`; the Cluster's
+  password version followed the Secret's; the entry was ready again after 9 tries of 5 s (db-operator's next
+  reconcile), `Database/test` stayed `true`, a second `Database` created afterwards was ready at once. PostgreSQL
+  logged a few failed logins of `db-operator` around the change and, at it, three `REVOKE` errors; the
+  `cannotReconcile` note appeared.
+- **Clean up:** deleting the `Database` objects dropped their databases and logins (`\l` lists `app postgres template0
+  template1 zitadel`), no membership left; Zitadel answered 200 before and after all of this.
+- **The login made from nothing:** with `managed` taken out of the Cluster and the login dropped (`DROP ROLE`), one run
+  of this role re-applied the Cluster, CNPG made the login with the Secret's password at once (the password wait needed
+  no retry), the entry was ready after one retry.
+- **Nothing left to change:** `--check --diff` `changed=0`, with databases present and after the clean up; a real run on
+  the settled VM changed nothing either (`ok=41 changed=0`).
 
 ## Configuration Reference
 
@@ -111,6 +213,9 @@ stays in a host directory, reserved for the server as a local PersistentVolume.
 | `data_dir` | `/var/lib/autobott-k8s/postgres` | PostgreSQL's data (the claim `<cluster>-1`) |
 | `parameters` | `{}` | postgresql.conf settings, e.g. `max_connections: 200` |
 | `resources` | 50m / 256Mi, 1Gi limit | of the PostgreSQL container |
+| `instance` | `postgres` | name of the server's entry in db-operator, which the apps' `Database` objects name |
+| `admin_login` | `db-operator` | db-operator's login on the server (its password is in the Secret `<admin_login>-login`) |
+| `secrets.admin_password` | none, required | password of that login (inventory secrets, `openssl rand -hex 24`) |
 
 The namespace and the cluster's name are the `k8s` role's `k8s.postgres.namespace` and `k8s.postgres.cluster` (both
 `postgres`); the apps connect to `k8s_postgres_host`, derived from them.
@@ -120,4 +225,6 @@ The namespace and the cluster's name are the `k8s` role's `k8s.postgres.namespac
 | `files/cnpg-1.30.1.yaml` | CNPG's release manifest, as published |
 | `templates/configmap.yaml.j2` | the operator's configuration (in `cnpg-system`) |
 | `templates/netpol.yaml.j2` | the apps' and the operator's way in |
-| `templates/cluster.yaml.j2` | the shared PostgreSQL |
+| `templates/secret.yaml.j2` | the password of db-operator's login |
+| `templates/cluster.yaml.j2` | the shared PostgreSQL, with db-operator's login as a managed role and its `pg_hba` rule |
+| `templates/dbinstance.yaml.j2` | the server entry for db-operator |
