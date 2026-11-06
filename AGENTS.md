@@ -10,8 +10,8 @@ Ansible playbooks that deploy self-hosted apps to Kubernetes, on the hosts and w
   templates) and applies them through the cluster API. It only talks to the API. The cluster must already be there,
   and what deploying needs on the host comes from autobott's k3s role: the admin kubeconfig, the deploy user
   `kubeans`, a copy of the cluster's CA and two packages. In the cluster, it adds its `autobott` account
-  (`roles/k8s`). The only cluster-wide software it adds is the CloudNativePG operator, behind the shared PostgreSQL
-  (`db-base/postgres`).
+  (`roles/k8s`). The only cluster-wide software it adds is cert-manager and db-operator (`roles/core/`), which
+  makes the apps' databases, and the CloudNativePG operator, behind the shared PostgreSQL (`db-base/postgres`).
 - **Same inventory as autobott:** same hosts, `host_vars`, sops secrets and key. This repo's settings live next to
   autobott's in the inventory, so every variable here starts with `k8s_` (see [Role Conventions](#role-conventions)).
 
@@ -74,11 +74,13 @@ release by the time the PR is merged.
 contacted; the `k8s` role gathers the few it needs):
 1. **`k8s`** — how the roles reach the cluster's API: checks the access the host provides, creates the `autobott`
    account (`run_role_k8s`, defaults to autobott's `run_role_k3s`)
-2. **database base** — `db-base/postgres`: the shared PostgreSQL (the CloudNativePG operator and one cluster), before
-   the apps that keep their data in it
-3. **web base** — `web-base/authelia`: the cluster's single sign-on (Authelia and the forwardAuth Middleware that
+2. **core** — `core/certmanager` (cert-manager) and `core/db_operator` (db-operator, whose webhook gets its
+   certificate from cert-manager, so it comes second): cluster-wide software that other roles build on
+3. **database base** — `db-base/postgres`: the shared PostgreSQL (the CloudNativePG operator and one cluster, and its
+   entry in db-operator), before the apps that keep their data in it
+4. **web base** — `web-base/authelia`: the cluster's single sign-on (Authelia and the forwardAuth Middleware that
    protected apps reference), before the apps that sit behind it
-4. **app roles** — each deploys one app into its own namespace
+5. **app roles** — each deploys one app into its own namespace
 
 ### Deploy model
 
@@ -88,10 +90,10 @@ Ansible connects over SSH like autobott and talks to the API from the host (it i
   - binds the `autobott` account (`autobott-system/autobott`) to it;
   - mints a 1h token, kept in memory;
   - for an app behind single sign-on, first checks that the cluster's Authelia Middleware exists. The account can't
-    create Traefik Middlewares, so root also applies that one (`web-base/authelia`);
-  - for an app that keeps its data in the shared PostgreSQL, gives it a login and a database there.
+    create Traefik Middlewares, so root also applies that one (`web-base/authelia`).
 - **the app role** then applies its manifests as the unprivileged `kubeans` user with that token
-  (`k8s_deploy_access`).
+  (`k8s_deploy_access`). An app that keeps its data in the shared PostgreSQL declares its database in them (a
+  db-operator `Database` object): root makes no login for it.
 
 One exception: the `autobott` account never works in the shared PostgreSQL's namespace (admin there could read every
 app's data), so `db-base/postgres` applies everything as root (`k8s_namespace_deployer: false`).
@@ -105,6 +107,7 @@ autobott's k3s role provides `kubeans`, the CA copy and the packages. The `k8s` 
 roles/
   k8s/           # access to the cluster's API (settings, the two logins, the autobott account);
                  # tasks/namespace.yaml is shared by all app roles
+  core/          # certmanager (cert-manager), db_operator (db-operator: makes the apps' databases and logins)
   db-base/       # postgres (the shared PostgreSQL: the CloudNativePG operator and one cluster for every app)
   web-base/      # authelia (single sign-on, with the forwardAuth Middleware of the protected apps)
   webservices/   # index (the cluster's front page, with links to the apps; the template for new app roles),
@@ -157,11 +160,12 @@ Key rules:
 - Host directories (app data, media): pass them to `namespace.yaml` as `k8s_namespace_volumes`, which turns each into
   a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim (`volumeName:
   <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in `roles/k8s/About.md`
-- An app that keeps its data in PostgreSQL uses the shared one, never a server of its own: it passes
-  `k8s_namespace_postgres: true` and `k8s_namespace_postgres_password` (its inventory secret) in the `namespace.yaml`
-  import, and connects to `k8s_postgres_host` on 5432 with its namespace as the database and the user, over TLS
-  (`sslmode=require`). The app must support the shared server's PostgreSQL major version. See "Shared PostgreSQL" in
-  `roles/k8s/About.md`
+- An app that keeps its data in PostgreSQL uses the shared one, never a server of its own: it applies a `Database`
+  object (`database.yaml.j2`, `instance` from its `database.instance` setting, `deletionProtected: true`) after its
+  NetworkPolicy and before its workload, waits until it is ready, labels its pods `autobott-k8s/postgres-client:
+  "true"`, and reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` from the
+  Secret db-operator writes, over TLS (`sslmode=require`). The app must support the shared server's PostgreSQL major
+  version. See `roles/webservices/zitadel` and "Shared PostgreSQL" in `roles/k8s/About.md`
 - Apply manifests as the deploy user, one resource per loop item, with server-side apply
   (field manager `autobott-k8s`) — copy the deploy block of `roles/webservices/index`
 - Never spell out the API login. Take it from the `k8s` role as `module_defaults`: `group/kubernetes.core.k8s:
@@ -190,12 +194,14 @@ inventory vagrant generates.
    block as the deploy user; tag `role_k8s_<rolename>`
 4. Write the manifests in `templates/`, one file per resource kind (`deployment.yaml.j2`, `netpol.yaml.j2`, ...),
    and list them in apply order in `k8s_<rolename>_manifests` of the deploy task
-5. Add the role to `autobott-k8s.yaml`
-6. List its app on the index: add it to the task "List the apps of the other roles that are on" in
+5. If the app keeps its data in PostgreSQL, copy the `Database` object (`templates/database.yaml.j2`), the
+   `database.instance` setting and the two waits (the object ready, its Secret there) from `roles/webservices/zitadel`
+6. Add the role to `autobott-k8s.yaml`
+7. List its app on the index: add it to the task "List the apps of the other roles that are on" in
    `roles/webservices/index/tasks/main.yaml` (the index reads the roles' settings, see its About.md)
-7. Enable it in `inventory/host_vars/ansible-autobott2-linux-debian-13-k3s/k8s.yaml` and test:
+8. Enable it in `inventory/host_vars/ansible-autobott2-linux-debian-13-k3s/k8s.yaml` and test:
    `make vagrant-run TAG=role_k8s_<rolename>,k8s_index`
-8. Lint: `make lint`
+9. Lint: `make lint`
 
 ## Key Files
 
@@ -203,9 +209,12 @@ inventory vagrant generates.
 |------|---------|
 | `autobott-k8s.yaml` | Main playbook — add new roles here |
 | `roles/k8s/defaults/main.yaml` | Cluster settings and the logins (`k8s_admin_access`, `k8s_deploy_access`); contains `autobott_k8s_version` — bump before release |
-| `roles/k8s/tasks/namespace.yaml` | Shared by app roles: namespace, the `autobott` account's access and token, Middleware check, the app's database on the shared PostgreSQL |
+| `roles/k8s/tasks/namespace.yaml` | Shared by app roles: namespace, the `autobott` account's access and token, Middleware check |
 | `roles/k8s/tasks/volumes.yaml` | Imported by `namespace.yaml`: host directories as local PVs reserved for the app's claims |
+| `roles/k8s/tasks/webhook_scope.yaml` | Shared by `core/certmanager` and `core/db_operator`: spells out the default scope of the rules of webhook registrations before they are applied |
 | `roles/db-base/postgres/files/` | CloudNativePG's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
+| `roles/core/certmanager/files/` | cert-manager's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
+| `roles/core/db_operator/files/` | The files db-operator's release generates (resource types, webhook registrations, operator rights), as published; excluded from lint (`roles/.ansible-lint`) |
 | `roles/webservices/index` | The cluster's front page with links to the apps — the template for new app roles |
 | `Makefile` | All commands — read before running anything |
 | `inventory/vagrant.yaml` | Overlay on autobott's vagrant inventory |

@@ -3,8 +3,9 @@
 ## Overview
 
 autobott-k8s deploys apps to a Kubernetes cluster that already runs on the host; it never installs Kubernetes, and it
-only talks to the cluster's API (see "Only the API"). The only cluster-wide software it adds is the CloudNativePG
-operator, behind the shared PostgreSQL (`roles/db-base/postgres`). The `k8s` role is about reaching the API:
+only talks to the cluster's API (see "Only the API"). The only cluster-wide software it adds is cert-manager and
+db-operator (`roles/core/`), and the CloudNativePG operator behind the shared PostgreSQL (`roles/db-base/postgres`).
+The `k8s` role is about reaching the API:
 - the settings;
 - a check that the host provides the access autobott-k8s deploys with;
 - the `autobott` account that the apps are deployed with (`tasks/main.yaml`);
@@ -125,8 +126,15 @@ What keeps the account from being root on the node (namespace admin alone would 
    namespace's `default` ServiceAccount.
 7. Never in the shared PostgreSQL's namespace: admin there could exec into PostgreSQL and read every app's data.
    `namespace.yaml` refuses to bind the account to it, whichever role asks. Nor in CloudNativePG's operator namespace
-   (`cnpg-system`), refused by name: the operator's ServiceAccount reaches every namespace's Secrets and pods.
+   (`cnpg-system`), refused by name: the operator's ServiceAccount reaches every namespace's Secrets and pods. The same
+   goes for `cert-manager` and `db-operator`, also refused by name: the ServiceAccounts of both read and write the
+   Secrets of every namespace.
    CloudNativePG's resource types aren't in the `admin` ClusterRole either: its manifest adds none of them to it.
+   The two newer pieces do add rights to `admin`, on purpose, and only inside the app namespaces:
+   - cert-manager's own roles aggregate into `admin` and `edit`, so the account may create and change Certificates,
+     Issuers and CertificateRequests there, but no ClusterIssuers;
+   - db-operator's ClusterRole `db-operator-app-databases` adds `databases` and `dbusers`, so an app can declare its
+     database (see "Shared PostgreSQL"); the servers (`DbInstance`) stay root's.
 
 Why it is built this way:
 
@@ -260,33 +268,34 @@ behind the Middleware.
 ## Shared PostgreSQL
 
 `k8s.postgres` says where the cluster's shared PostgreSQL lives: its namespace (`namespace`, default `postgres`) and
-the name of its CloudNativePG cluster (`cluster`, default `postgres`). The `db-base/postgres` role deploys both (its
-About.md covers the operator, the server and its limits). An app that keeps its data in PostgreSQL gets a login and a
-database there, instead of a server of its own.
+the name of its CloudNativePG cluster (`cluster`, default `postgres`). The `db-base/postgres` role deploys both and
+registers the server with db-operator (`roles/core/db_operator`); its About.md covers the operator, the server, its
+limits and how apps reach it. An app that keeps its data in PostgreSQL gets a login and a database there, instead of
+a server of its own, and `namespace.yaml` has no part in it any more: the app declares them itself.
 
-- **One input:** the app role passes `k8s_namespace_postgres: true` and `k8s_namespace_postgres_password` (from the
-  app's inventory secrets) to `tasks/namespace.yaml`. Before it creates the namespace, root looks the shared cluster
-  up, and fails the run when it's missing or its namespace isn't one autobott-k8s created (the password never goes
-  to another tool's server): deploy it first (`run_role_k8s_postgres: true`, tag `role_k8s_postgres`).
-- **Root creates the login and the database,** both named after the app's namespace, the database owned by the login:
-  CloudNativePG `DatabaseRole` and `Database` objects next to the cluster, and the password in a Secret
-  `login-<namespace>` there, from which CloudNativePG sets it (again whenever it changes). Root waits until both exist
-  before the app deploys. `postgres`, `template0`, `template1` and `app` are refused as namespaces of such an app:
-  PostgreSQL and CloudNativePG use these names.
-- **The app connects** to `k8s_postgres_host` (`<cluster>-rw.<namespace>.svc`, port 5432), with its namespace as the
-  database and the user, and TLS required (`sslmode=require`; the server's certificate isn't checked: the traffic
-  never leaves the node). Like `k8s_sso_middleware_ref`, `k8s_postgres_host` is a default of this role, derived from
-  `k8s.postgres`: don't set it.
-- **Each app reaches only its own database:** root labels the app's namespace `autobott-k8s/postgres-client: "true"`
-  (the account can't change namespaces), the shared PostgreSQL's NetworkPolicy only lets in labelled namespaces, and
-  its `pg_hba` lets a login into the database with its own name only.
-- **Removing the app** (`state: absent`), or dropping `k8s_namespace_postgres`: root deletes the two objects, the
-  password's Secret and the label. The login and the database stay in PostgreSQL (`retain`): deploying the app again
-  takes them over, and the app finds its data. Root finds the objects by the label or by the login's object, so a
-  namespace deleted by hand doesn't leave them behind.
+- **The app declares its database:** a db-operator `Database` object in its own namespace
+  (`templates/database.yaml.j2`, `instance` from its `database.instance` setting, `deletionProtected: true`), applied
+  by the deploy user like the rest. The account may do that: db-operator adds `databases` and `dbusers` to `admin`.
+  db-operator then makes the database and a login for it on the server, both named `<namespace>-<name>`, and writes
+  the connection details into a Secret in the app's namespace. See `roles/webservices/zitadel` for the pattern.
+- **The order of the run:** the app applies its NetworkPolicy and the `Database` object first, waits until the object
+  reports ready and its Secret exists, and only then the workload, which can't start without that Secret.
+- **The app connects** with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`
+  from that Secret, with TLS required (`sslmode=require`; the server's certificate isn't checked: the traffic never
+  leaves the node). The host is `<cluster>-rw.<namespace>.svc` on 5432. The app must support the server's PostgreSQL
+  major version.
+- **Each app reaches only its own database:** the login only gets into the database with its own name (`pg_hba`). The
+  shared PostgreSQL's NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, and
+  the app labels its pods with it. Anyone who can create pods can set that label, the `autobott` account too, so on the
+  network the isolation between apps rests on who may create pods. What guards the data are the logins: an app has the
+  password of its own login only, and that login reaches only its own database.
+- **Removing the app** (`state: absent`) deletes the namespace and the `Database` object with it, but the database and
+  the login stay in PostgreSQL (deletion protection): deploying the app again takes them over, and the app finds its
+  data. db-operator has to be running, and the server entry present, while the app is removed: it takes its finalizer
+  off the object, and without it the namespace stays in `Terminating`.
 - **The `autobott` account never works in the shared PostgreSQL's namespace:** its role passes
   `k8s_namespace_deployer: false`, so root doesn't bind the account there and mints no token, and the role applies
-  its manifests as root.
+  its manifests as root. db-operator's own login on the server is the server's business (see `db-base/postgres`).
 
 ## Host directories: local PersistentVolumes
 
@@ -347,5 +356,6 @@ PersistentVolumes that root sets up: `tasks/volumes.yaml`, imported by `namespac
 |------|---------|
 | `defaults/main.yaml` | Cluster settings (`k8s`), `autobott_k8s_version`, the logins `k8s_admin_access` and `k8s_deploy_access`, inputs of `namespace.yaml` |
 | `tasks/main.yaml` | Checks the host's side of the access (admin kubeconfig, deploy user, CA copy) and creates the `autobott` account; first role of the play |
-| `tasks/namespace.yaml` | Shared by app roles: namespace (only its own), the account's access to it, a 1h token of the account, the app's login and database on the shared PostgreSQL; or deletes the namespace |
+| `tasks/namespace.yaml` | Shared by app roles: namespace (only its own), the account's access to it, a 1h token of the account, the Authelia Middleware check; or deletes the namespace |
 | `tasks/volumes.yaml` | Imported by `namespace.yaml`: the app's host directories as local PVs reserved for its claims |
+| `tasks/webhook_scope.yaml` | Shared by `core/certmanager` and `core/db_operator`: spells out the default scope of the rules of webhook registrations before they are applied |

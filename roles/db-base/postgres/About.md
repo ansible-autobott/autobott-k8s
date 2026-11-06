@@ -6,9 +6,10 @@ Installs the CloudNativePG operator (CNPG, `ghcr.io/cloudnative-pg/cloudnative-p
 app of the cluster that keeps its data in PostgreSQL. One server instead of one per app means one memory cache and one
 set of background processes for all of them. The server is a CNPG `Cluster` named `k8s.postgres.cluster`, in the
 namespace `k8s.postgres.namespace` (both `postgres` by default). These are settings of the `k8s` role, which the app
-roles read too. Each app gets a login and a database of its own from the `k8s` role's `tasks/namespace.yaml`
-(`k8s_namespace_postgres`, see "Shared PostgreSQL" in `roles/k8s/About.md`), and reaches only those. PostgreSQL's data
-stays in a host directory, reserved for the server as a local PersistentVolume.
+roles read too. Each app gets a login and a database of its own from db-operator (`roles/core/db_operator`), made from
+a `Database` object that the app declares in its own namespace (see "Shared PostgreSQL" in `roles/k8s/About.md`), and
+reaches only those. This role registers the server with db-operator and gives it a login of its own (see
+"db-operator"). PostgreSQL's data stays in a host directory, reserved for the server as a local PersistentVolume.
 
 ## Decisions
 
@@ -36,23 +37,34 @@ stays in a host directory, reserved for the server as a local PersistentVolume.
   - So the role bootstraps the namespace with `k8s_namespace_deployer: false` and applies its manifests with the admin
     kubeconfig (`k8s_admin_access`). `namespace.yaml` refuses to bind the account to that namespace for any role.
   - `namespace.yaml` also refuses `cnpg-system` to every app by name (`k8s_postgres_operator_namespace`): the
-    operator's ServiceAccount reaches every namespace's Secrets and pods.
+    operator's ServiceAccount reaches every namespace's Secrets and pods. It does the same for `cert-manager` and
+    `db-operator`.
   - CNPG's resource types aren't in the `admin` ClusterRole either: its manifest adds none of them to it.
-- **A login and a database per app:**
-  - Both are named after the app's namespace, and the database is owned by the login. Root creates them through
-    `DatabaseRole` and `Database` objects in this namespace, with the password in the Secret `login-<namespace>`
-    (`kubernetes.io/basic-auth`). CNPG sets the login's password from it, and again whenever it changes.
-  - Both objects use `retain`: deleting them (the app removed) leaves the login and the database in PostgreSQL.
-  - The names `postgres`, `template0`, `template1` and `app` are refused (PostgreSQL's, and CNPG's bootstrap database).
+- **A login and a database per app, made by db-operator, not by this role:**
+  - The app declares a `Database` object in its own namespace that names the server entry (see "db-operator").
+    db-operator makes the database and a login for it on the server, both named `<namespace>-<name>`, and writes the
+    connection details into a Secret in the app's namespace. The database is owned by db-operator, and the login has
+    all rights on it. See `roles/webservices/zitadel` for the pattern.
+  - The apps' objects are deletion protected: removing an app deletes its `Database` object but leaves the database
+    and the login in PostgreSQL, and deploying the app again takes them over. db-operator has to be running, with the
+    server entry in place, while an app is removed: it takes its finalizer off the object, and without it the app's
+    namespace stays in `Terminating` (see Zitadel's About.md).
+  - This role makes no login or database for an app. It only removes what the old way (a CloudNativePG `DatabaseRole`
+    and `Database` per app, made by the `k8s` role) left behind in its namespace: a cleanup task in `tasks/main.yaml`
+    (TODO.md, "Drop the one-time cleanup of the old per-app PostgreSQL objects").
 - **Each app reaches only its own database:**
-  - NetworkPolicies let in only the namespaces that root labelled `autobott-k8s/postgres-client: "true"`, and the pods
-    that carry that label themselves in any namespace (see "db-operator"), on 5432, plus the operator
-    (`app.kubernetes.io/name: cloudnative-pg` in `cnpg-system`) on 8000, the instance manager's status port.
+  - A NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, in any namespace, on
+    5432, plus the operator (`app.kubernetes.io/name: cloudnative-pg` in `cnpg-system`) on 8000, the instance manager's
+    status port.
+  - **That label is not a lock:** anyone who can create pods in a namespace can set it, the `autobott` account
+    included. So on the network, the isolation of one app from another rests on who may create pods; every pod that
+    carries the label reaches the port. What guards the data are the logins and the `pg_hba` rules below: an app has
+    the password of its own login only, and that login reaches only its own database.
   - `pg_hba` comes after CNPG's own rules (its local socket and replication logins): `hostssl sameuser all all
-    scram-sha-256`, then `host all all all reject`. TLS is required, and a login reaches only the database with its
-    own name. CNPG's default rule (`host all all all`) becomes unreachable. db-operator's login has a rule of its own
-    in front of these, without the TLS requirement (see "db-operator").
-  - Clients use `sslmode=require` without checking the server's certificate (CNPG's own CA): the traffic never leaves
+    scram-sha-256`, then `host all all all reject`. TLS is required for app logins, and a login reaches only the
+    database with its own name. CNPG's default rule (`host all all all`) becomes unreachable. db-operator's login has a
+    rule of its own in front of these, without the TLS requirement (see "db-operator").
+  - Apps use `sslmode=require` without checking the server's certificate (CNPG's own CA): the traffic never leaves
     the node.
 - **No superuser access:** `enableSuperuserAccess: false`, nothing logs in as `postgres`. CNPG manages the logins and
   the databases over the local socket. For a look inside, as root on the host:
@@ -148,9 +160,9 @@ db-operator's types don't exist, and waits at the end until db-operator reports 
     `cannotReconcile` line stays after the databases are gone, until the managed role is taken out of the Cluster and
     put back; by then it only reads as a leftover.
 - **Network and TLS:**
-  - Pods that carry the label `autobott-k8s/postgres-client: "true"` reach port 5432 from any namespace (a second peer
-    of the NetworkPolicy `allow-postgres-clients`). db-operator's operator pod carries it. The peer for the namespaces
-    that root labelled stays until the apps have switched over.
+  - Pods that carry the label `autobott-k8s/postgres-client: "true"` reach port 5432 from any namespace (the
+    NetworkPolicy `allow-postgres-clients`). db-operator's operator pod carries it, and so do the apps' pods (see
+    "Each app reaches only its own database" for what that label does and doesn't guard).
   - `pg_hba`: db-operator's login has a rule of its own, first: `host all <admin_login> all scram-sha-256`. It has to
     reach every database (the app rule after it lets a login reach only the database with its own name), and it is
     allowed to connect **without TLS**: db-operator 2.45.1 never copies the DbInstance's `endpoint.sslConnection`
@@ -218,7 +230,7 @@ Checked on the vagrant VM on 2026-11-05 (the failure of the `DatabaseRole` on 20
 | `secrets.admin_password` | none, required | password of that login (inventory secrets, `openssl rand -hex 24`) |
 
 The namespace and the cluster's name are the `k8s` role's `k8s.postgres.namespace` and `k8s.postgres.cluster` (both
-`postgres`); the apps connect to `k8s_postgres_host`, derived from them.
+`postgres`); the apps connect to `<cluster>-rw.<namespace>.svc` (db-operator puts it in their Secret as `POSTGRES_HOST`).
 
 | File | Purpose |
 |------|---------|

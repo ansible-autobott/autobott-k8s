@@ -20,8 +20,9 @@ clusters.
 * dry runs with the diff of every changed resource (`--check --diff`)
 * single sign-on: one Authelia per cluster in front of the protected apps, through a Traefik forwardAuth
   Middleware. One login opens them all
+* cert-manager and db-operator, for the roles that build on them
 * a shared PostgreSQL, run by the CloudNativePG operator: one server for every app that keeps its data in
-  PostgreSQL, each app with a login and a database of its own
+  PostgreSQL, each app with a login and a database of its own, made by db-operator from the app's `Database` object
 * an index page on the cluster's domain, with links to the apps that are on; also the starting point for new roles
 * Zitadel, an identity provider (OIDC, SAML) with its own login, its data in the shared PostgreSQL, for the apps that
   sign in with it
