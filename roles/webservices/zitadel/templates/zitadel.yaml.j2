@@ -1,6 +1,6 @@
 {% set config = k8s_zitadel_config %}
-# Zitadel's configuration, over its defaults (cmd/defaults.yaml in the Zitadel repo). No secrets: the database
-# passwords are in the Secret zitadel (secrets.yaml).
+# Zitadel's configuration, over its defaults (cmd/defaults.yaml in the Zitadel repo). No secrets: the database login is
+# in db-operator's Secret zitadel-database, which the pod passes as environment variables.
 
 # Traefik ends TLS and talks h2c to Zitadel. Browsers reach Zitadel at https://<ExternalDomain>[:<ExternalPort>]:
 # every URL Zitadel builds, the OIDC issuer included, uses it.
@@ -11,16 +11,14 @@ ExternalSecure: true
 TLS:
   Enabled: false
 
-# Zitadel's login and database on the shared PostgreSQL, both named after its namespace: root created them, the
-# database owned by the login, and Zitadel creates its schemas in it as it starts. No admin: Zitadel never creates
-# logins or databases. TLS without checking the server's certificate: the traffic never leaves the node.
+# Zitadel's login and database on the shared PostgreSQL, made by db-operator (the Database object, database.yaml.j2):
+# Zitadel creates its schemas in it as it starts. No admin: Zitadel never creates logins or databases. The server, the
+# database, the login and its password come from db-operator's Secret zitadel-database, as environment variables
+# (deployment.yaml.j2), which win over this file. What stays here: TLS without checking the server's certificate (the
+# traffic never leaves the node), which the server demands of app logins.
 Database:
   Postgres:
-    Host: {{ k8s_postgres_host | to_json }}
-    Port: 5432
-    Database: {{ config.namespace | to_json }}
     User:
-      Username: {{ config.namespace | to_json }}
       SSL:
         Mode: require
 

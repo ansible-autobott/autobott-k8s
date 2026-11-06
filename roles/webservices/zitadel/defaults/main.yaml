@@ -4,7 +4,8 @@
 # ============================================================================================================
 # Zitadel (identity provider: users, organizations, OIDC and SAML) with its login UI, in its own namespace. A
 # standalone app with its own login, never behind Authelia: other apps sign in with it over OIDC or SAML. Its data
-# stays in the shared PostgreSQL (role db-base/postgres), in a database of its own. See About.md.
+# stays in the shared PostgreSQL (role db-base/postgres), in a database of its own that db-operator makes for the
+# Database object of this role. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.
@@ -17,8 +18,9 @@ k8s_zitadel: {}
 
 # Default configuration structure
 k8s_zitadel_defaults:
-  # present, or absent to delete the namespace and everything in it. Its login and database stay in the shared
-  # PostgreSQL: deployed again with the same masterkey, Zitadel finds its instance.
+  # present, or absent to delete the namespace and everything in it. Its database and its login stay in the shared
+  # PostgreSQL (the Database object is deletion protected): deployed again with the same masterkey, Zitadel finds its
+  # instance.
   state: present
 
   namespace: zitadel
@@ -33,9 +35,12 @@ k8s_zitadel_defaults:
     # Encrypts the keys in Zitadel's database: exactly 32 characters (openssl rand -hex 16). Keep it: Zitadel can't
     # read a database encrypted with another masterkey.
     masterkey: ""
-    # Password of Zitadel's login on the shared PostgreSQL (openssl rand -hex 24). Root sets it there on every run: a
-    # new one takes effect with the next run.
-    db_password: ""
+
+  database:
+    # The shared PostgreSQL's server entry in db-operator: the name db-base/postgres gives it (its instance setting).
+    # The Database object of this role names it. Zitadel's database and its login get db-operator's names for them,
+    # <namespace>-zitadel.
+    instance: postgres
 
   # The first instance, which Zitadel creates when it starts on an empty database. Zitadel keeps all of this in its
   # database: changing it afterwards changes nothing, change it in Zitadel's console instead.
