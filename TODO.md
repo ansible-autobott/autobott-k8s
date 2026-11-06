@@ -110,6 +110,8 @@ and `todo list --json` cover the common actions — run `todo --help`.
   namespace.yaml does more than the access to the API: its PostgreSQL part (the login, the database, the namespace's label) would sit better in db-base/postgres, as a task file that the app roles import, and the Middleware check in web-base/authelia. Left for later on 2026-11-03: it changes every app role's imports.
 - [ ] Drop the one-time cleanups of the access split
   In the release after next: the block "Remove the account's former name" in roles/k8s/tasks/main.yaml (autobott-deployer and its bindings), and in autobott's k3s role the two tasks that remove kubeops and /etc/autobott-k8s.
+- [ ] Drop the one-time cleanup of the old per-app PostgreSQL objects
+  In the release after next: the cleanup task in roles/db-base/postgres/tasks/main.yaml (objects labelled autobott-k8s/namespace in the shared PostgreSQL's namespace), left from before db-operator.
 
 ## Authelia
 

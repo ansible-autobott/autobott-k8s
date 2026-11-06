@@ -29,17 +29,6 @@
 #   k8s_namespace_sso           true when the app's Ingresses sit behind the cluster's Authelia (default false).
 #                               With present, root then looks up the forwardAuth Middleware (k8s.sso) before it
 #                               creates the namespace, and fails the run when it doesn't exist.
-#   k8s_namespace_postgres      true when the app keeps its data in the shared PostgreSQL (default false). With
-#                               present, root looks up the shared cluster (k8s.postgres) before it creates the
-#                               namespace, and fails the run when it doesn't exist; then it gives the app a login and a
-#                               database there, both named after the namespace (the database owned by the login), and
-#                               lets the namespace's pods reach the server. The app connects to k8s_postgres_host.
-#                               With absent, or once the app no longer asks for it, root deletes the login's and the
-#                               database's objects: the login and the database themselves stay in PostgreSQL, and
-#                               deploying the app again takes them over.
-#   k8s_namespace_postgres_password
-#                               the login's password, from the app's inventory secrets (required with
-#                               k8s_namespace_postgres). A new one reaches PostgreSQL with the next run.
 #   k8s_namespace_deployer      false for a namespace the autobott account must never work in (default true): root
 #                               doesn't bind the account to it and mints no token, and the role applies its manifests
 #                               as root. The shared PostgreSQL's namespace is always refused to the account.
@@ -142,22 +131,6 @@
     fail_msg: "k8s_namespace_state must be present or absent, got '{{ k8s_namespace_state }}'."
     quiet: true
 
-# The login and the database get the namespace's name: PostgreSQL itself and CloudNativePG use these ones. The message
-# never shows the password.
-- name: Fail if the app's database has no password or would take a reserved name
-  when:
-    - k8s_namespace_state == 'present'
-    - k8s_namespace_postgres | bool
-  ansible.builtin.assert:
-    that:
-      - k8s_namespace_postgres_password | string | length > 0
-      - k8s_namespace not in ['postgres', 'template0', 'template1', 'app']
-    fail_msg: >-
-      The app of {{ k8s_namespace }} keeps its data in the shared PostgreSQL: set the password of its login in the
-      inventory secrets, and give it a namespace other than postgres, template0, template1 or app (its login and its
-      database get the namespace's name, and PostgreSQL or CloudNativePG use those).
-    quiet: true
-
 # The autobott account becomes admin in the namespace, and absent deletes it with everything in it: so only a new
 # namespace or one that autobott-k8s created. That keeps out the cluster's own namespaces without naming them.
 - name: Find the namespace {{ k8s_namespace }}
@@ -182,14 +155,6 @@
       app.kubernetes.io/managed-by=autobott-k8s). Give the app another namespace or, if this one really is the
       app's, label it: kubectl label namespace {{ k8s_namespace }} app.kubernetes.io/managed-by=autobott-k8s
     quiet: true
-
-# Root labels the namespace of an app that keeps its data in the shared PostgreSQL (the account can't change namespaces):
-# the label lets its pods through the server's NetworkPolicy, and tells a later run that the app has a database there
-- name: Note whether the app has a database on the shared PostgreSQL
-  ansible.builtin.set_fact:
-    k8s_namespace_had_postgres: >-
-      {{ (k8s_namespace_found.resources | first).metadata.labels['autobott-k8s/postgres-client'] | default('') == 'true'
-         if k8s_namespace_found.resources else false }}
 
 - name: Bootstrap the namespace {{ k8s_namespace }}
   when: k8s_namespace_state == 'present'
@@ -218,43 +183,6 @@
           (run_role_k8s_authelia: true, tag role_k8s_authelia).
         quiet: true
 
-    # An app can't start without its database, and its password only goes to a server that autobott-k8s deployed (in a
-    # namespace it created: not some other tool's cluster at the same place). Root's job, like the rest of the
-    # bootstrap: the autobott account can't read the shared PostgreSQL. A cluster without CloudNativePG finds nothing
-    # either.
-    - name: Find the shared PostgreSQL
-      when: k8s_namespace_postgres | bool
-      kubernetes.core.k8s_info:
-        api_version: "{{ item.api_version }}"
-        kind: "{{ item.kind }}"
-        namespace: "{{ item.namespace | default(omit) }}"
-        name: "{{ item.name }}"
-      register: k8s_namespace_postgres_server
-      loop:
-        - api_version: v1
-          kind: Namespace
-          name: "{{ k8s_config.postgres.namespace }}"
-        - api_version: postgresql.cnpg.io/v1
-          kind: Cluster
-          namespace: "{{ k8s_config.postgres.namespace }}"
-          name: "{{ k8s_config.postgres.cluster }}"
-      loop_control:
-        label: "{{ item.kind }}/{{ item.name }}"
-
-    - name: Fail if the app keeps its data in a shared PostgreSQL that isn't deployed
-      when: k8s_namespace_postgres | bool
-      ansible.builtin.assert:
-        that:
-          - k8s_namespace_postgres_server.results[0].resources | length > 0
-          - (k8s_namespace_postgres_server.results[0].resources | first).metadata.labels['app.kubernetes.io/managed-by']
-            | default('') == 'autobott-k8s'
-          - k8s_namespace_postgres_server.results[1].resources | length > 0
-        fail_msg: >-
-          The app of {{ k8s_namespace }} keeps its data in the shared PostgreSQL, but its cluster
-          {{ k8s_config.postgres.namespace }}/{{ k8s_config.postgres.cluster }} doesn't exist, or autobott-k8s didn't
-          create its namespace: deploy it first (run_role_k8s_postgres: true, tag role_k8s_postgres).
-        quiet: true
-
     - name: Create the namespace {{ k8s_namespace }}
       kubernetes.core.k8s:
         definition:
@@ -262,12 +190,9 @@
           kind: Namespace
           metadata:
             name: "{{ k8s_namespace }}"
-            labels: "{{ k8s_namespace_labels }}"
-      vars:
-        k8s_namespace_labels: >-
-          {{ {'app.kubernetes.io/managed-by': 'autobott-k8s',
-              'pod-security.kubernetes.io/enforce': k8s_namespace_pod_security}
-             | combine({'autobott-k8s/postgres-client': 'true'} if k8s_namespace_postgres | bool else {}) }}
+            labels:
+              app.kubernetes.io/managed-by: autobott-k8s
+              pod-security.kubernetes.io/enforce: "{{ k8s_namespace_pod_security }}"
 
     # Absent without the account: a namespace the autobott account must never work in loses a binding it got earlier
     - name: Let the autobott account work in the namespace
@@ -329,103 +254,6 @@
           and take it away before deploying.
         quiet: true
 
-    # Next to the shared cluster, where CloudNativePG reads it: it sets the login's password from it. With the label
-    # cnpg.io/reload it does so as soon as the password changes; without it, only at some later reconciliation, and
-    # the app would restart with a password PostgreSQL doesn't know yet. no_log: the password.
-    - name: Keep the password of the app's login next to the shared PostgreSQL
-      when: k8s_namespace_postgres | bool
-      kubernetes.core.k8s:
-        apply: true
-        server_side_apply:
-          field_manager: autobott-k8s
-          force_conflicts: true
-        definition:
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: "login-{{ k8s_namespace }}"
-            namespace: "{{ k8s_config.postgres.namespace }}"
-            labels:
-              app.kubernetes.io/managed-by: autobott-k8s
-              autobott-k8s/namespace: "{{ k8s_namespace }}"
-              cnpg.io/reload: "true"
-          type: kubernetes.io/basic-auth
-          data:
-            username: "{{ k8s_namespace | b64encode }}"
-            password: "{{ k8s_namespace_postgres_password | string | b64encode }}"
-      register: k8s_namespace_postgres_secret
-      no_log: true
-
-    # retain: deleting these objects (app removed) leaves the login and the database in PostgreSQL
-    - name: Give the app a login and a database on the shared PostgreSQL
-      when: k8s_namespace_postgres | bool
-      kubernetes.core.k8s:
-        apply: true
-        server_side_apply:
-          field_manager: autobott-k8s
-          force_conflicts: true
-        definition: "{{ item }}"
-      loop:
-        - apiVersion: postgresql.cnpg.io/v1
-          kind: DatabaseRole
-          metadata:
-            name: "{{ k8s_namespace }}"
-            namespace: "{{ k8s_config.postgres.namespace }}"
-            labels:
-              app.kubernetes.io/managed-by: autobott-k8s
-              autobott-k8s/namespace: "{{ k8s_namespace }}"
-          spec:
-            cluster:
-              name: "{{ k8s_config.postgres.cluster }}"
-            name: "{{ k8s_namespace }}"
-            login: true
-            passwordSecret:
-              name: "login-{{ k8s_namespace }}"
-            databaseRoleReclaimPolicy: retain
-        - apiVersion: postgresql.cnpg.io/v1
-          kind: Database
-          metadata:
-            name: "{{ k8s_namespace }}"
-            namespace: "{{ k8s_config.postgres.namespace }}"
-            labels:
-              app.kubernetes.io/managed-by: autobott-k8s
-              autobott-k8s/namespace: "{{ k8s_namespace }}"
-          spec:
-            cluster:
-              name: "{{ k8s_config.postgres.cluster }}"
-            name: "{{ k8s_namespace }}"
-            owner: "{{ k8s_namespace }}"
-            databaseReclaimPolicy: retain
-      loop_control:
-        label: "{{ item.kind }}/{{ item.metadata.name }}"
-
-    # The app's first start needs both, and a restart for a new password needs the password in PostgreSQL: the login
-    # waits until CloudNativePG has applied the Secret as it is now (its resourceVersion). CloudNativePG retries the
-    # database until its owner exists.
-    - name: Wait until CloudNativePG has applied the app's login and database
-      when:
-        - k8s_namespace_postgres | bool
-        - not ansible_check_mode
-      kubernetes.core.k8s_info:
-        api_version: postgresql.cnpg.io/v1
-        kind: "{{ item }}"
-        namespace: "{{ k8s_config.postgres.namespace }}"
-        name: "{{ k8s_namespace }}"
-      register: k8s_namespace_postgres_object
-      until: >-
-        k8s_namespace_postgres_object.resources | length > 0
-        and (k8s_namespace_postgres_object.resources | first).status.applied | default(false)
-        and (k8s_namespace_postgres_object.resources | first).status.observedGeneration | default(0)
-            == (k8s_namespace_postgres_object.resources | first).metadata.generation
-        and (item != 'DatabaseRole'
-             or (k8s_namespace_postgres_object.resources | first).status.secretResourceVersion | default('')
-                == k8s_namespace_postgres_secret.result.metadata.resourceVersion)
-      retries: 30
-      delay: 2
-      loop:
-        - DatabaseRole
-        - Database
-
     # Each app role mints its own token, so a long playbook run never hits an expired one. Also in check mode: the
     # app role's dry run needs the token, and minting one changes nothing in the cluster.
     - name: Mint a short-lived token of the autobott account
@@ -438,65 +266,6 @@
       changed_when: false
       check_mode: false
       no_log: true
-
-# The app no longer keeps its data in the shared PostgreSQL (removed, or k8s_namespace_postgres turned off). retain:
-# the login and the database stay in PostgreSQL, and deploying the app again takes them over. Found by the namespace's
-# label, or by its login's object: that one also when the namespace was deleted by hand, whose leftovers would keep
-# the shared PostgreSQL from being removed. A cluster without CloudNativePG finds no login object.
-- name: Find a login of the app on the shared PostgreSQL
-  when: k8s_namespace_state == 'absent' or not (k8s_namespace_postgres | bool)
-  module_defaults:
-    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
-  kubernetes.core.k8s_info:
-    api_version: postgresql.cnpg.io/v1
-    kind: DatabaseRole
-    namespace: "{{ k8s_config.postgres.namespace }}"
-    name: "{{ k8s_namespace }}"
-  register: k8s_namespace_postgres_leftover
-
-- name: Remove the app's objects from the shared PostgreSQL
-  when:
-    - k8s_namespace_state == 'absent' or not (k8s_namespace_postgres | bool)
-    - k8s_namespace_had_postgres | bool or k8s_namespace_postgres_leftover.resources | default([]) | length > 0
-  module_defaults:
-    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
-  block:
-    - name: Delete the objects of the app's login and database, and its password
-      kubernetes.core.k8s:
-        api_version: "{{ item.api_version }}"
-        kind: "{{ item.kind }}"
-        namespace: "{{ k8s_config.postgres.namespace }}"
-        name: "{{ item.name }}"
-        state: absent
-        wait: true
-      loop:
-        - api_version: postgresql.cnpg.io/v1
-          kind: Database
-          name: "{{ k8s_namespace }}"
-        - api_version: postgresql.cnpg.io/v1
-          kind: DatabaseRole
-          name: "{{ k8s_namespace }}"
-        - api_version: v1
-          kind: Secret
-          name: "login-{{ k8s_namespace }}"
-      loop_control:
-        label: "{{ item.kind }}/{{ item.name }}"
-
-    # With absent the label goes with the namespace
-    - name: Stop letting the namespace's pods reach the shared PostgreSQL
-      when:
-        - k8s_namespace_state == 'present'
-        - k8s_namespace_had_postgres | bool
-      kubernetes.core.k8s:
-        state: patched
-        merge_type: merge
-        definition:
-          apiVersion: v1
-          kind: Namespace
-          metadata:
-            name: "{{ k8s_namespace }}"
-            labels:
-              autobott-k8s/postgres-client: null
 
 - name: Delete the app with its namespace {{ k8s_namespace }}
   when: k8s_namespace_state == 'absent'

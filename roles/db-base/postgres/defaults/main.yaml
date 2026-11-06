@@ -3,10 +3,9 @@
 # Shared PostgreSQL Role Defaults
 # ============================================================================================================
 # The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there, in the namespace and under
-# the name of k8s.postgres (the k8s role's cluster settings, which the app roles read too). The apps get their login
-# and database through the k8s role's tasks/namespace.yaml (k8s_namespace_postgres). The server is also registered with
-# db-operator (role core/db_operator), which makes databases and logins on it for the Database objects that apps
-# declare. PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
+# the name of k8s.postgres (the k8s role's cluster settings, which the app roles read too). The server is registered
+# with db-operator (role core/db_operator), which makes the apps' databases and logins on it for the Database objects
+# that they declare. PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.

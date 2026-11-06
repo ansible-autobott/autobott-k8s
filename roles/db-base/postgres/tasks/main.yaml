@@ -4,10 +4,9 @@
 # ============================================================================================================
 # The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there. All of it as root with the
 # admin kubeconfig (k8s_admin_access): the operator is cluster-wide, and the autobott account must never work in the
-# PostgreSQL's namespace (admin there could read every app's data). The apps get their login and database from the k8s
-# role's tasks/namespace.yaml (k8s_namespace_postgres). The PostgreSQL is also registered with db-operator
-# (core/db_operator, which has to be deployed first): its login and the server entry that the apps' Database objects
-# name. See About.md.
+# PostgreSQL's namespace (admin there could read every app's data). The apps get their login and database from
+# db-operator (core/db_operator, which has to be deployed first), for the Database objects they declare: this role
+# registers the PostgreSQL with it, with its login and the server entry that those objects name. See About.md.
 
 - name: Main postgres deployment
   tags:
@@ -363,3 +362,49 @@
                   The server entry {{ k8s_postgres_config.instance }} isn't ready: check the admin password, the
                   pg_hba line and the network rule, and db-operator's log (kubectl logs -n db-operator
                   deploy/db-operator).
+
+    # Left from before db-operator, November 2026; drop in the release after next. Until then the k8s role gave each
+    # app a login and a database here as objects of CloudNativePG (and the Secret with the login's password), all
+    # labelled autobott-k8s/namespace. Their logins and databases stay in PostgreSQL (the objects had the policy
+    # retain): only the objects go, so they don't compete with db-operator. The admin login's Secret has no such label.
+    # A type CloudNativePG doesn't have (older release) finds nothing.
+    - name: Remove the old per-app objects of the shared PostgreSQL
+      when: k8s_postgres_config.state == 'present'
+      module_defaults:
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+      block:
+        - name: Find CloudNativePG's types for logins and databases
+          kubernetes.core.k8s_info:
+            api_version: apiextensions.k8s.io/v1
+            kind: CustomResourceDefinition
+            name: "{{ item }}.postgresql.cnpg.io"
+          loop:
+            - databaseroles
+            - databases
+          register: k8s_postgres_old_types
+          loop_control:
+            label: "{{ item }}"
+
+        - name: Delete the old per-app objects
+          kubernetes.core.k8s:
+            api_version: "{{ item.api_version }}"
+            kind: "{{ item.kind }}"
+            namespace: "{{ k8s_config.postgres.namespace }}"
+            label_selectors:
+              - autobott-k8s/namespace
+            delete_all: true
+            state: absent
+            wait: true
+          loop:
+            - api_version: postgresql.cnpg.io/v1
+              kind: Database
+              present: "{{ k8s_postgres_old_types.results[1].resources | length > 0 }}"
+            - api_version: postgresql.cnpg.io/v1
+              kind: DatabaseRole
+              present: "{{ k8s_postgres_old_types.results[0].resources | length > 0 }}"
+            - api_version: v1
+              kind: Secret
+              present: true
+          when: item.present | bool
+          loop_control:
+            label: "{{ item.kind }}"
