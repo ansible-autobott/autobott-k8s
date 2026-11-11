@@ -99,6 +99,10 @@ spec:
               value: ""
             - name: DBO_RECONCILE_INTERVAL
               value: {{ config.reconcile_interval | string | to_json }}
+            # Reconcile a Database or DbUser only when it changed or is unhealthy, not on every event
+            # (without it the operator sets the app login's password again each time)
+            - name: DBO_CHECK_FOR_CHANGES
+              value: "true"
             - name: POD_NAME
               valueFrom:
                 fieldRef:

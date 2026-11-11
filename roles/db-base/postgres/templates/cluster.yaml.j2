@@ -60,14 +60,18 @@ spec:
   resources: {{ config.resources | to_json }}
   postgresql:
     parameters: {{ parameters | to_json }}
-    # An app's login reaches only the database with its own name, and only over TLS. These rules come after
-    # CloudNativePG's own (its local socket and replication logins), before its default, which they make unreachable.
-    # The first rule that matches wins, so db-operator's login comes first: it makes the database of every app, and the
-    # next rule would let it reach only a database with its own name. That one login may connect without TLS (host, not
-    # hostssl), because db-operator 2.45.1 never copies the DbInstance's endpoint.sslConnection into its
-    # status.mainEndpoint, and its Database controller reads the SSL mode from there, so it always connects with
-    # sslmode=disable. The app logins stay TLS-only. Go back to hostssl once upstream fixes it (TODO.md).
+    # An app's login reaches only the database with its own name. These rules come after CloudNativePG's own (its local
+    # socket and replication logins), before its default, which they make unreachable. The first rule that matches wins,
+    # so db-operator's login comes first: it makes the database of every app, and the next rule would let it reach only
+    # a database with its own name.
+    # Neither rule requires TLS (host, not hostssl): db-operator 2.45.1 never copies the DbInstance's
+    # endpoint.sslConnection into its status.mainEndpoint, and its Database controller reads the SSL mode from there, so
+    # it always connects with sslmode=disable. That holds for its own login and for the app logins, which it uses to
+    # check each database: under hostssl that check failed on every pass and kept db-operator reprocessing the Database
+    # without pause. The apps still ask for TLS (sslmode=require), but the server no longer enforces it: passwords and
+    # db-operator's SQL cross the node's pod network in clear. Go back to hostssl on both lines once upstream fixes it
+    # (TODO.md), then check that rejections are 0 and the loop stays gone.
     pg_hba:
       - host all {{ config.admin_login }} all scram-sha-256
-      - hostssl sameuser all all scram-sha-256
+      - host sameuser all all scram-sha-256
       - host all all all reject
