@@ -59,6 +59,19 @@
           (openssl rand -hex 24): k8s_postgres.secrets.admin_password
         quiet: true
 
+    # db-operator puts the password unquoted into its connection string: a space, a single quote or a backslash would
+    # break it (or change it). The message never shows the password.
+    - name: Fail if the admin password can't go into db-operator's connection string
+      when: k8s_postgres_config.state == 'present'
+      ansible.builtin.assert:
+        that:
+          - k8s_postgres_config.secrets.admin_password | string is match('^[^\\s\'\\\\]+\\Z')
+        fail_msg: >-
+          The password of db-operator's login (k8s_postgres.secrets.admin_password) has a space, a single quote or a
+          backslash: db-operator puts it unquoted into its connection string. Use letters and digits only
+          (openssl rand -hex 24).
+        quiet: true
+
     # The server entry is a DbInstance of db-operator, and there is no such type where db-operator isn't deployed. Asked
     # for both ways: without the type, deploying stops before anything changes; removing deletes the entry only where
     # the type exists (deleting an object of a missing type fails).
@@ -312,19 +325,30 @@
         # 5 seconds apart. Not in check mode: a dry run creates nothing to wait for.
         - name: Wait until CloudNativePG has applied db-operator's password
           when: not ansible_check_mode
-          kubernetes.core.k8s_info:
-            api_version: postgresql.cnpg.io/v1
-            kind: Cluster
-            namespace: "{{ k8s_config.postgres.namespace }}"
-            name: "{{ k8s_config.postgres.cluster }}"
-          register: k8s_postgres_roles
-          until: >-
-            k8s_postgres_roles.resources | length > 0
-            and ((k8s_postgres_roles.resources | first).status.managedRolesStatus.passwordStatus | default({}))
-                .get(k8s_postgres_config.admin_login, {}).get('resourceVersion', '')
-                == (k8s_postgres_admin_secret.results | first).result.metadata.resourceVersion
-          retries: 30
-          delay: 5
+          block:
+            - name: Wait for the password to be applied
+              kubernetes.core.k8s_info:
+                api_version: postgresql.cnpg.io/v1
+                kind: Cluster
+                namespace: "{{ k8s_config.postgres.namespace }}"
+                name: "{{ k8s_config.postgres.cluster }}"
+              register: k8s_postgres_roles
+              until: >-
+                k8s_postgres_roles.resources | length > 0
+                and ((k8s_postgres_roles.resources | first).status.managedRolesStatus.passwordStatus | default({}))
+                    .get(k8s_postgres_config.admin_login, {}).get('resourceVersion', '')
+                    == (k8s_postgres_admin_secret.results | first).result.metadata.resourceVersion
+              retries: 30
+              delay: 5
+          rescue:
+            - name: Fail if the password wasn't applied
+              ansible.builtin.fail:
+                msg: >-
+                  CloudNativePG did not apply the password of db-operator's login {{ k8s_postgres_config.admin_login }}
+                  in time: look at status.managedRolesStatus of the Cluster
+                  (kubectl get cluster.postgresql.cnpg.io -n {{ k8s_config.postgres.namespace }}
+                  {{ k8s_config.postgres.cluster }} -o yaml), and at the CloudNativePG operator's log in
+                  {{ k8s_postgres_operator_namespace }}. Last result: {{ ansible_failed_result.msg | default('none') }}
 
         - name: Register the shared PostgreSQL as a server of db-operator
           kubernetes.core.k8s:
@@ -360,51 +384,6 @@
               ansible.builtin.fail:
                 msg: >-
                   The server entry {{ k8s_postgres_config.instance }} isn't ready: check the admin password, the
-                  pg_hba line and the network rule, and db-operator's log (kubectl logs -n db-operator
-                  deploy/db-operator).
-
-    # Left from before db-operator, November 2026; drop in the release after next. Until then the k8s role gave each
-    # app a login and a database here as objects of CloudNativePG (and the Secret with the login's password), all
-    # labelled autobott-k8s/namespace. Their logins and databases stay in PostgreSQL (the objects had the policy
-    # retain): only the objects go, so they don't compete with db-operator. The admin login's Secret has no such label.
-    # A type CloudNativePG doesn't have (older release) finds nothing.
-    - name: Remove the old per-app objects of the shared PostgreSQL
-      when: k8s_postgres_config.state == 'present'
-      module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
-      block:
-        - name: Find CloudNativePG's types for logins and databases
-          kubernetes.core.k8s_info:
-            api_version: apiextensions.k8s.io/v1
-            kind: CustomResourceDefinition
-            name: "{{ item }}.postgresql.cnpg.io"
-          loop:
-            - databaseroles
-            - databases
-          register: k8s_postgres_old_types
-          loop_control:
-            label: "{{ item }}"
-
-        - name: Delete the old per-app objects
-          kubernetes.core.k8s:
-            api_version: "{{ item.api_version }}"
-            kind: "{{ item.kind }}"
-            namespace: "{{ k8s_config.postgres.namespace }}"
-            label_selectors:
-              - autobott-k8s/namespace
-            delete_all: true
-            state: absent
-            wait: true
-          loop:
-            - api_version: postgresql.cnpg.io/v1
-              kind: Database
-              present: "{{ k8s_postgres_old_types.results[1].resources | length > 0 }}"
-            - api_version: postgresql.cnpg.io/v1
-              kind: DatabaseRole
-              present: "{{ k8s_postgres_old_types.results[0].resources | length > 0 }}"
-            - api_version: v1
-              kind: Secret
-              present: true
-          when: item.present | bool
-          loop_control:
-            label: "{{ item.kind }}"
+                  network rule, and db-operator's log (kubectl logs -n db-operator deploy/db-operator). Its health
+                  check comes through a different connection path than the one that logs in, so a pg_hba line is not
+                  necessarily the cause. Last result: {{ ansible_failed_result.msg | default('none') }}
