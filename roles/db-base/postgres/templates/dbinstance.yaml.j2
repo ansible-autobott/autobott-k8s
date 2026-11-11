@@ -5,7 +5,7 @@
 # one doesn't work (roles/core/db_operator/About.md), and v1 takes the password only from a Secret. No namespace
 # filter: any namespace may ask for a database. TLS is on, without a check of the server's certificate (what the apps
 # do too, sslmode=require): db-operator's own checks of the server use it. Its Database controller doesn't, in 2.45.1,
-# and connects without TLS (cluster.yaml.j2 says why, and which rule lets it in). Left on, so that TLS is used
+# and connects without TLS (cluster.yaml.j2 says why: the server accepts that for now). Left on, so that TLS is used
 # everywhere once upstream fixes that.
 apiVersion: kinda.rocks/v1
 kind: DbInstance

@@ -42,8 +42,8 @@ with a login of its own, which db-operator (`roles/core/db_operator`) makes from
   - **How Zitadel gets it:** as environment variables, on the init container and on Zitadel itself, from one list in
     `templates/deployment.yaml.j2` (`ZITADEL_DATABASE_POSTGRES_HOST`, `_PORT`, `_DATABASE`, `_USER_USERNAME`,
     `_USER_PASSWORD`). They win over the configuration file, which keeps only the TLS mode of the login
-    (`User.SSL.Mode: require`: the server takes app logins over TLS only, and the traffic never leaves the node, so the
-    certificate isn't checked). The pod `zitadel` (not the login UI, which never talks to PostgreSQL) carries the label
+    (`User.SSL.Mode: require`: Zitadel asks for TLS, the server does not enforce it for now, and the traffic never
+    leaves the node, so the certificate isn't checked). The pod `zitadel` (not the login UI, which never talks to PostgreSQL) carries the label
     `autobott-k8s/postgres-client: "true"` that the shared PostgreSQL's network rule asks for.
   - **Who owns what:** db-operator owns the database (`db-operator` is its owner in `\l`); Zitadel's login has all rights
     on it and creates its own schemas and tables, so `init zitadel` needs no admin. The login reaches no other database.
@@ -52,14 +52,8 @@ with a login of its own, which db-operator (`roles/core/db_operator`) makes from
   - **The Secret is db-operator's,** not this role's: the role doesn't make it and leaves it out of the pod's
     `checksum/config`. db-operator keeps the password in it; it makes a new one (and sets it on the login) only when the
     Secret is gone, e.g. after the namespace was deleted. Zitadel reads it at start.
-- **Switching from the old per-app database:** until this version, root gave Zitadel a login and a database named
-  `zitadel` (the k8s role's `tasks/namespace.yaml`, with `secrets.db_password`). The first run of this version removes
-  those objects from the `postgres` namespace and the label from Zitadel's namespace, as that file does for any app that
-  stops asking; the login and the database `zitadel` stay on the server. Zitadel then starts on a new, empty database,
-  `zitadel-zitadel`, and creates a new instance. On the test VM that is the intention: the old data was dropped by hand
-  (`DROP DATABASE zitadel`, `DROP ROLE zitadel`). A real host that already runs Zitadel has to copy `zitadel` into
-  `zitadel-zitadel` (`pg_dump`, `pg_restore`) before Zitadel first starts on the new, empty database, or its users and
-  settings stay behind in the old one. Not run here.
+- **An older database:** a host with Zitadel's data in an older, per-app database would need a copy into
+  `zitadel-zitadel` first. No such host exists: only the test VM ever had one.
 - **The login UI's key:** the login UI calls Zitadel's API as the system user `login-client` (role
   `IAM_LOGIN_CLIENT`), with JWTs signed by an RSA key, and Zitadel checks them with the public half (`SystemAPIUsers`,
   in the ConfigMap). That is how Zitadel's Helm chart connects them, instead of the token file that Zitadel writes once,
@@ -106,16 +100,13 @@ with a login of its own, which db-operator (`roles/core/db_operator`) makes from
   place, while the namespace is deleted: it takes its finalizer off the Database object first, and without it the
   namespace stays in `Terminating`. While the Database object exists, `db-base/postgres` refuses to be removed.
 
-Checked on the vagrant VM on 2026-11-06 (Zitadel switched from the old per-app database `zitadel`):
+Checked on the vagrant VM on 2026-11-06:
 
 - **Deploy** (`make vagrant-run TAG=role_k8s_zitadel`): `failed=0`. `Database/zitadel` reports `status.status: true`; the
   Secret `zitadel-database` has `POSTGRES_DB` and `POSTGRES_USER` `zitadel-zitadel`, `POSTGRES_HOST`
   `postgres-rw.postgres.svc`, `POSTGRES_PORT` `5432` (so the Go templates reached the cluster as they were, and
   db-operator filled them in) and `POSTGRES_PASSWORD`. `zitadel` and `login` are `1/1`; the discovery URL answers 200;
   the init container verified its schemas without an admin. `\l` shows `zitadel-zitadel` owned by `db-operator`.
-- **The old way is gone:** the same run removed the old `DatabaseRole`, CloudNativePG `Database` and Secret
-  `login-zitadel` from `postgres`, and the label `autobott-k8s/postgres-client` from the namespace. The old login and
-  database stayed, and were dropped by hand (`DROP DATABASE zitadel`, `DROP ROLE zitadel`).
 - **Removal guard:** with `Database/zitadel` present, a dry run of `state: absent` for `db-base/postgres` fails with
   "Apps are still deployed on the shared PostgreSQL: their Database objects (zitadel/zitadel) ...".
 - **Removed and deployed again keeps the data:** before removal the eventstore held 618 events of the one instance

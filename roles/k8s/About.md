@@ -3,7 +3,7 @@
 ## Overview
 
 autobott-k8s deploys apps to a Kubernetes cluster that already runs on the host; it never installs Kubernetes, and it
-only talks to the cluster's API (see "Only the API"). The only cluster-wide software it adds is cert-manager and
+only talks to the cluster's API (see "Only the API"). The cluster-wide software it adds is cert-manager and
 db-operator (`roles/core/`), and the CloudNativePG operator behind the shared PostgreSQL (`roles/db-base/postgres`).
 The `k8s` role is about reaching the API:
 - the settings;
@@ -281,9 +281,14 @@ a server of its own, and `namespace.yaml` has no part in it any more: the app de
 - **The order of the run:** the app applies its NetworkPolicy and the `Database` object first, waits until the object
   reports ready and its Secret exists, and only then the workload, which can't start without that Secret.
 - **The app connects** with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`
-  from that Secret, with TLS required (`sslmode=require`; the server's certificate isn't checked: the traffic never
-  leaves the node). The host is `<cluster>-rw.<namespace>.svc` on 5432. The app must support the server's PostgreSQL
+  from that Secret, asking for TLS (`sslmode=require`; the server's certificate isn't checked: the traffic never
+  leaves the node). The server does not enforce TLS for now (see `db-base/postgres`). The host is `<cluster>-rw.<namespace>.svc` on 5432. The app must support the server's PostgreSQL
   major version.
+- **What a new host needs:**
+  - `run_role_k8s_certmanager: true`, `run_role_k8s_db_operator: true` and `run_role_k8s_postgres: true`;
+  - `k8s_postgres.secrets.admin_password` in the inventory secrets, the password of db-operator's login on the server
+    (`openssl rand -hex 24`: no spaces, single quotes or backslashes);
+  - `k8s_zitadel.secrets.db_password` no longer exists: Zitadel's database password is made by db-operator.
 - **Each app reaches only its own database:** the login only gets into the database with its own name (`pg_hba`). The
   shared PostgreSQL's NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, and
   the app labels its pods with it. Anyone who can create pods can set that label, the `autobott` account too, so on the

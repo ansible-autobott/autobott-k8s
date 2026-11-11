@@ -10,7 +10,7 @@ Ansible playbooks that deploy self-hosted apps to Kubernetes, on the hosts and w
   templates) and applies them through the cluster API. It only talks to the API. The cluster must already be there,
   and what deploying needs on the host comes from autobott's k3s role: the admin kubeconfig, the deploy user
   `kubeans`, a copy of the cluster's CA and two packages. In the cluster, it adds its `autobott` account
-  (`roles/k8s`). The only cluster-wide software it adds is cert-manager and db-operator (`roles/core/`), which
+  (`roles/k8s`). The cluster-wide software it adds is cert-manager and db-operator (`roles/core/`), which
   makes the apps' databases, and the CloudNativePG operator, behind the shared PostgreSQL (`db-base/postgres`).
 - **Same inventory as autobott:** same hosts, `host_vars`, sops secrets and key. This repo's settings live next to
   autobott's in the inventory, so every variable here starts with `k8s_` (see [Role Conventions](#role-conventions)).
@@ -162,10 +162,12 @@ Key rules:
   <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in `roles/k8s/About.md`
 - An app that keeps its data in PostgreSQL uses the shared one, never a server of its own: it applies a `Database`
   object (`database.yaml.j2`, `instance` from its `database.instance` setting, `deletionProtected: true`) after its
-  NetworkPolicy and before its workload, waits until it is ready, labels its pods `autobott-k8s/postgres-client:
-  "true"`, and reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` from the
-  Secret db-operator writes, over TLS (`sslmode=require`). The app must support the shared server's PostgreSQL major
-  version. See `roles/webservices/zitadel` and "Shared PostgreSQL" in `roles/k8s/About.md`
+  NetworkPolicy and before its workload, first checking that db-operator's type is there, then waiting until it is
+  ready (the waits are in a `block` with a `rescue` that says what to look at), labels its pods
+  `autobott-k8s/postgres-client: "true"`, and reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`
+  and `POSTGRES_PASSWORD` from the Secret db-operator writes, asking for TLS (`sslmode=require`; the server does not
+  enforce it for now). The app must support the shared server's PostgreSQL major version. See `roles/webservices/zitadel`
+  and "Shared PostgreSQL" in `roles/k8s/About.md`
 - Apply manifests as the deploy user, one resource per loop item, with server-side apply
   (field manager `autobott-k8s`) — copy the deploy block of `roles/webservices/index`
 - Never spell out the API login. Take it from the `k8s` role as `module_defaults`: `group/kubernetes.core.k8s:
@@ -195,7 +197,8 @@ inventory vagrant generates.
 4. Write the manifests in `templates/`, one file per resource kind (`deployment.yaml.j2`, `netpol.yaml.j2`, ...),
    and list them in apply order in `k8s_<rolename>_manifests` of the deploy task
 5. If the app keeps its data in PostgreSQL, copy the `Database` object (`templates/database.yaml.j2`), the
-   `database.instance` setting and the two waits (the object ready, its Secret there) from `roles/webservices/zitadel`
+   `database.instance` setting, the check that db-operator's type exists and the two waits with their `rescue` (the object
+   ready, its Secret there) from `roles/webservices/zitadel`
 6. Add the role to `autobott-k8s.yaml`
 7. List its app on the index: add it to the task "List the apps of the other roles that are on" in
    `roles/webservices/index/tasks/main.yaml` (the index reads the roles' settings, see its About.md)

@@ -15,7 +15,7 @@ TLS:
 # Zitadel creates its schemas in it as it starts. No admin: Zitadel never creates logins or databases. The server, the
 # database, the login and its password come from db-operator's Secret zitadel-database, as environment variables
 # (deployment.yaml.j2), which win over this file. What stays here: TLS without checking the server's certificate (the
-# traffic never leaves the node), which the server demands of app logins.
+# traffic never leaves the node). Zitadel asks for TLS; the server does not enforce it for now.
 Database:
   Postgres:
     User:

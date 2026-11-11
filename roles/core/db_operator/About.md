@@ -74,8 +74,10 @@ deployed: the role stops with a message when it isn't).
     10 seconds: harmless.
   - Renewal: cert-manager renews the certificate 30 days before it runs out. The cainjector then keeps the old CA in
     the registrations next to the new one, and the webhook reloads the new certificate from the mounted Secret within a
-    minute or so. Checked by deleting the Secret (cert-manager issued a new certificate at once): the pod served the new
-    one after about a minute, and database objects were accepted the whole time.
+    minute or so. Checked by deleting the Secret (cert-manager issued a new certificate at once, so a re-issue, not a
+    renewal): the pod served the new one after about a minute, and database objects were accepted the whole time. That
+    the cainjector keeps the old CA next to the new one comes from its documentation and this re-issue, not from a
+    renewal: re-check it on a cert-manager upgrade.
 - **The rules' scope, spelled out:** the registrations have no `scope` on their rules, the API server fills in `"*"`,
   and without it spelled out the registrations show up as changed in a dry run once the cainjector has put the CA in
   (checked). The role adds it to the copy it applies, through the `k8s` role's `tasks/webhook_scope.yaml` (shared with
@@ -108,8 +110,9 @@ deployed: the role stops with a message when it isn't).
     and ReplicaSets in every namespace, and rights on ServiceMonitors, CRDs and CronJobs. The code of release 2.45.1
     uses none of them (checked in its source), and create and update on Deployments cluster-wide would let the
     account run any pod, in `kube-system` too: root on the node. So the account only gets what the code declares.
-  - The generated file spells the batch resource `cronjob` (singular), which matches nothing. That would only matter
-    for backups with CronJobs, which this role doesn't use; the file stays as published.
+  - The generated file spells the batch resource `cronjob` (singular), which matches nothing. Nothing in release 2.45.1
+    uses that right, backups or not: its only mention of `batch` is the `kubebuilder:rbac` marker that generates the
+    line (checked in the source). The file stays as published.
 - **What the webhook may do: nothing.** Its ServiceAccount is bound to no role.
   - The chart gives the webhook read and write on the three types (`templates/webhook/cluster_role.yaml`), but the
     webhook of release 2.45.1 doesn't use them: the files under `internal/webhook/` only check the object in the
@@ -120,8 +123,6 @@ deployed: the role stops with a message when it isn't).
   - It keeps its ServiceAccount and token only because the image builds a Kubernetes client as it starts, and that
     needs the token, not rights. Checked: without any role the pod starts, answers every check and logs no
     "forbidden".
-  - The first version of this role (9d9069f) gave it the chart's ClusterRole and a binding. A task deletes both where
-    they exist ("Remove the rights that the webhook's account used to have"); drop it in the release after next.
 - **What the autobott account gets:**
   - The ClusterRole `db-operator-app-databases` carries the label
     `rbac.authorization.k8s.io/aggregate-to-admin: "true"`, which adds its rules to Kubernetes's `admin` ClusterRole.
@@ -135,6 +136,17 @@ deployed: the role stops with a message when it isn't).
   reads only two keys from the file, `databaseAwareness` (off unless it says `true`) and `serverVersionTTL` (1h unless
   set), so the chart's `backup` and `monitoring` keys change nothing there. The file has to exist: the operator stops
   without it.
+- **Reconciling:**
+  - The operator runs with `DBO_CHECK_FOR_CHANGES=true` (2.45.1: `cmd/main.go`, `database_controller.go`, `dbuser_controller.go`):
+    a `Database` or `DbUser` is only reconciled when it changed, or when its status is false. Without it the operator
+    reconciles on every event and sets the app login's password again each time.
+  - That variable is what keeps the loop of the health check (see "Network and TLS" in `db-base/postgres`) from
+    spinning, together with the server taking app logins without TLS. With the check on and the rules as they are, the
+    operator reconciled nothing in a minute on the settled VM.
+  - `reconcile_interval` reaches the `DbInstance` and `DbUser` controllers as a duration. The `Database` controller
+    computes its period as `r.Interval * time.Second` (`database_controller.go:296`), which overflows: a period of
+    about 147 years. So a `Database` is not re-checked on the interval, only on a change of it or its Secret, or when
+    it is unhealthy.
 - **Network:** the operator's pod carries the label `autobott-k8s/postgres-client: "true"`, so that the shared
   PostgreSQL's network rule can let it in by the label (`db-base/postgres`). The namespace has no network rules of its
   own.
@@ -147,6 +159,12 @@ deployed: the role stops with a message when it isn't).
     cert-manager's objects are only looked for where its types exist. A cluster that never had db-operator finds
     nothing to refuse and nothing to delete.
   - `core/certmanager` can't be removed while this role's Certificate exists, so remove db-operator first.
+  - The webhook has to be up as well as the operator: db-operator takes its finalizer off a `Database` with an update
+    of the object, and that update goes through the webhook (failure policy `Fail`). With the webhook down, the
+    objects, and the namespaces that hold them, stay in `Terminating`. To unstick a `Terminating` namespace: run this
+    role (it brings both pods back), then the removal goes on by itself; if an object is still stuck with the webhook
+    and the operator up, take its finalizer off by hand (`kubectl patch databases.kinda.rocks -n <ns> <name>
+    --type=merge -p '{"metadata":{"finalizers":null}}'`), which leaves the database and the login on the server.
 - **Upgrading db-operator:**
   - put the five files of the new release in `files/<new release>/`, unchanged (the paths are in the table above),
     update the sha256 values above, and delete the old folder;
@@ -163,7 +181,9 @@ deployed: the role stops with a message when it isn't).
 - **Dry runs:** on a host where db-operator isn't installed yet, `--check` fails at the install, because the namespace
   and the resource types don't exist in a dry run (TODO.md, "Make the first --check on a fresh host work"). Once it is
   installed, a dry run changes nothing, also right after a fresh install.
-- **Footprint:** the operator takes 22Mi and the webhook 15Mi, 1m CPU each. Both have a 64Mi request and a 256Mi limit
+- **Footprint** (measured on 2026-11-11, with `DBO_CHECK_FOR_CHANGES` on and the rules as they are): the operator takes
+  26Mi and the webhook 56Mi, 1m CPU each; the PostgreSQL pod 6m. Before the change, with the reconcile loop, the operator
+  took 345m and the PostgreSQL pod 750m. Both have a 64Mi request and a 256Mi limit
   (`resources`). The operator watches every Secret of the cluster, so its memory grows with their number.
 - **Open points** (TODO.md, section "db-operator migration"):
   - "Explore breaking db-operator's dependency on cert-manager": db-operator has no way to make its webhook's
@@ -212,7 +232,7 @@ Checked on the vagrant VM on 2026-11-04:
 |-------------------------------|---------|---------|
 | `state` | `present` | `absent` removes db-operator with its resource types and its namespace; refused while a `Database`, `DbUser` or `DbInstance` exists |
 | `log_level` | `info` | `debug`, `info`, `warn` or `error`, of the operator and the webhook |
-| `reconcile_interval` | `60s` | how often the operator checks every object again, e.g. `60s`, `5m` or `1h30m` |
+| `reconcile_interval` | `60s` | how often the operator checks every `DbInstance` and `DbUser` again, e.g. `60s`, `5m` or `1h30m`. It does not drive the re-checks of `Database` objects (see "Reconciling") |
 | `resources` | 10m / 64Mi, 256Mi limit | of each of the two Deployments |
 
 The namespace (`db-operator`) is the `k8s` role's `k8s_db_operator_namespace`: this role fixes it, don't set it. The

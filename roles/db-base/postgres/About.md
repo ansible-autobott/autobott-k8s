@@ -49,9 +49,7 @@ reaches only those. This role registers the server with db-operator and gives it
     and the login in PostgreSQL, and deploying the app again takes them over. db-operator has to be running, with the
     server entry in place, while an app is removed: it takes its finalizer off the object, and without it the app's
     namespace stays in `Terminating` (see Zitadel's About.md).
-  - This role makes no login or database for an app. It only removes what the old way (a CloudNativePG `DatabaseRole`
-    and `Database` per app, made by the `k8s` role) left behind in its namespace: a cleanup task in `tasks/main.yaml`
-    (TODO.md, "Drop the one-time cleanup of the old per-app PostgreSQL objects").
+  - This role makes no login or database for an app.
 - **Each app reaches only its own database:**
   - A NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, in any namespace, on
     5432, plus the operator (`app.kubernetes.io/name: cloudnative-pg` in `cnpg-system`) on 8000, the instance manager's
@@ -60,17 +58,18 @@ reaches only those. This role registers the server with db-operator and gives it
     included. So on the network, the isolation of one app from another rests on who may create pods; every pod that
     carries the label reaches the port. What guards the data are the logins and the `pg_hba` rules below: an app has
     the password of its own login only, and that login reaches only its own database.
-  - `pg_hba` comes after CNPG's own rules (its local socket and replication logins): `hostssl sameuser all all
-    scram-sha-256`, then `host all all all reject`. TLS is required for app logins, and a login reaches only the
-    database with its own name. CNPG's default rule (`host all all all`) becomes unreachable. db-operator's login has a
-    rule of its own in front of these, without the TLS requirement (see "db-operator").
-  - Apps use `sslmode=require` without checking the server's certificate (CNPG's own CA): the traffic never leaves
-    the node.
+  - `pg_hba` comes after CNPG's own rules (its local socket and replication logins): `host sameuser all all
+    scram-sha-256`, then `host all all all reject`. A login reaches only the database with its own name. CNPG's default
+    rule (`host all all all`) becomes unreachable. db-operator's login has a rule of its own in front of these (see
+    "db-operator"). **The server does not enforce TLS for now** (`host`, not `hostssl`, on both rules), see "Network
+    and TLS".
+  - Apps ask for TLS with `sslmode=require`, without checking the server's certificate (CNPG's own CA): the traffic
+    never leaves the node.
 - **No superuser access:** `enableSuperuserAccess: false`, nothing logs in as `postgres`. CNPG manages the logins and
   the databases over the local socket. For a look inside, as root on the host:
   `kubectl exec -n postgres -it postgres-1 -c postgres -- psql`.
 - **CNPG's own `app` database:** CNPG's bootstrap creates a database and a login `app` (with the Secret
-  `<cluster>-app`). Nothing uses them, and `app` is refused as an app's namespace.
+  `<cluster>-app`). Nothing uses them.
 - **Data in a host directory:**
   - `data_dir` (default `/var/lib/autobott-k8s/postgres`) is owned by `uid:gid` (26:26, the `postgres` user of CNPG's
     images), mode `0700`.
@@ -91,7 +90,6 @@ reaches only those. This role registers the server with db-operator and gives it
   - `state: absent` is refused while an app is still deployed on the server: while a db-operator `Database` object
     names the server entry (`spec.instance`), and the message lists them as `<namespace>/<name>`. Remove those apps
     first, in an earlier run: this role runs before the apps, so their removal in the same run would come too late.
-    (The per-app logins of the old way, `k8s_namespace_postgres`, are not checked any more.)
   - Otherwise it deletes the server entry (`DbInstance`) first, then the namespace, with the Cluster and its Secrets,
     and the PV. `data_dir` stays, and so does the operator: deleting CNPG's resource types would delete every CNPG
     object of the cluster. To remove the operator by hand, once no Cluster is left:
@@ -164,17 +162,25 @@ db-operator's types don't exist, and waits at the end until db-operator reports 
     NetworkPolicy `allow-postgres-clients`). db-operator's operator pod carries it, and so do the apps' pods (see
     "Each app reaches only its own database" for what that label does and doesn't guard).
   - `pg_hba`: db-operator's login has a rule of its own, first: `host all <admin_login> all scram-sha-256`. It has to
-    reach every database (the app rule after it lets a login reach only the database with its own name), and it is
-    allowed to connect **without TLS**: db-operator 2.45.1 never copies the DbInstance's `endpoint.sslConnection`
-    into its `status.mainEndpoint`, and its Database controller reads the SSL mode from there, so it always connects
-    with `sslmode=disable`. Checked: with `hostssl` the connection is refused ("no encryption") and no `Database` gets
-    ready. Upstream `main` has the same code (checked on 2026-11-05; 2.45.1 is the latest release).
-  - The app logins stay TLS-only (checked: `zitadel` without TLS is refused). What crosses the node's pod network
-    unencrypted is db-operator's SQL, including the passwords it sets for the app logins; its own password stays safe
-    (SCRAM), and only labelled pods reach the port.
+    reach every database (the app rule after it lets a login reach only the database with its own name).
+  - **The server does not enforce TLS for now:** both rules are `host`, not `hostssl`. db-operator 2.45.1 never copies
+    the DbInstance's `endpoint.sslConnection` into its `status.mainEndpoint`, and its Database controller reads the SSL
+    mode from there, so it always connects with `sslmode=disable`, as its own login and, for the health check of each
+    database, as the app's login. Upstream `main` has the same code (checked on 2026-11-05; 2.45.1 is the latest
+    release).
+  - Why not `hostssl` on the app rule: the health check as the app login is refused ("no encryption"), the `Database`'s
+    status turns false, db-operator's next reconcile sets it true and writes it, and that write starts the next
+    reconcile. Measured on the VM with `hostssl` there: 280 to 430 reconciles and as many rejections a minute, about 1.1
+    cores. With `host` and `DBO_CHECK_FOR_CHANGES` on (see `roles/core/db_operator/About.md`) there are no rejections
+    and no reconcile loop.
+  - What it costs: the server no longer refuses a connection without TLS. The apps still ask for it (`sslmode=require`;
+    Zitadel's connections show `ssl = t` in `pg_stat_ssl`), but db-operator's SQL, including the passwords it sets for
+    the app logins, crosses the node's pod network in clear. The passwords of the logins stay safe on the wire only as
+    far as SCRAM goes (the password is not sent), and only labelled pods reach the port.
   - `sslConnection` stays on in the DbInstance, without a check of the server's certificate: db-operator's own checks
-    of the server use it, and its Database controller will once upstream fixes the bug. Then change the rule back to
-    `hostssl` (TODO.md, "db-operator migration").
+    of the server use it, and its Database controller will once upstream fixes the bug. Then change both rules back to
+    `hostssl`, and check that the rejections are 0 and the loop stays gone (TODO.md, "Report db-operator's SSL bug
+    upstream").
 - **The server entry:** `DbInstance/<instance>` (cluster-wide), in the version `kinda.rocks/v1`: the password comes
   from the Secret (`valueFrom.secret`; the v1 webhook refuses a plain value) and `v1beta1` doesn't work (see
   `roles/core/db_operator/About.md`). Host `<cluster>-rw.<namespace>.svc`, port 5432, engine postgres. No namespace
@@ -182,7 +188,8 @@ db-operator's types don't exist, and waits at the end until db-operator reports 
 - **A new password** reaches db-operator through the Secret, which it watches: it logs in with the new one at its next
   reconcile (within its reconcile interval, 60 s by default). Until then its logins fail (a few lines in PostgreSQL's
   log), and the entry and the `Database` objects report not ready for a moment; they recover by themselves. The role's
-  wait for the entry allows 150 s for that.
+  wait for the entry allows 150 s for that. The wait for CloudNativePG to apply the password reads
+  `status.managedRolesStatus.passwordStatus`: re-check this wait when bumping CloudNativePG.
 - **Removal:** refused while a `Database` names the entry (see "Removing it" above); `state: absent` deletes the entry
   before the namespace. db-operator's own removal is refused while the entry exists, so remove this server first.
   Deleting the Cluster's namespace doesn't touch the login in PostgreSQL's data (`data_dir` stays).
@@ -197,8 +204,8 @@ Checked on the vagrant VM on 2026-11-05 (the failure of the `DatabaseRole` on 20
   `CONNECTION_STRING`; no "forbidden" or permission error in db-operator's log (its first reconcile logs `Secret
   "test-db" not found` and goes on, as it makes the Secret). From a labelled pod the app login created a schema and a
   table; the same pod without the label gets "timeout expired".
-- **TLS:** from a labelled pod the `db-operator` login connects with `sslmode=disable` and with `require`; `zitadel`
-  with `sslmode=disable` is refused. Before the rule was changed, `db-operator` without TLS was refused.
+- **TLS (with `hostssl` on the app rule, before 2026-11-11):** `zitadel` without TLS was refused; that is the rule
+  that made the reconcile loop. With `host`, Zitadel's connections all use TLS (`pg_stat_ssl`), because it asks for it.
 - **Removal refused:** with the database present, `state: absent` of this role fails and names `dbo-test/test`; the
   same for db-operator's role, which names `Database dbo-test/test, DbInstance postgres`. With no database, a dry run
   of `state: absent` asks for no password, passes the check and plans to delete the entry before the namespace.
