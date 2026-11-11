@@ -166,20 +166,6 @@
               type: Established
               status: "True"
 
-        # One-time cleanup, to drop in the release after next: the first version of this role (9d9069f, 2026-11-04)
-        # gave the webhook's account a ClusterRole and a binding of its own. It has none now, because the webhook makes
-        # no API calls (About.md), and applying doesn't remove what an earlier version made. Nothing to delete anywhere
-        # else. The binding goes first.
-        - name: Remove the rights that the webhook's account used to have
-          kubernetes.core.k8s:
-            api_version: rbac.authorization.k8s.io/v1
-            kind: "{{ item }}"
-            name: db-operator-webhook
-            state: absent
-          loop:
-            - ClusterRoleBinding
-            - ClusterRole
-
         # cert-manager's webhook checks every Issuer and Certificate. Its role waits until the webhook answers, but a
         # run that starts as cert-manager restarts, or right after it was installed, may still be refused: retried.
         - name: Ask cert-manager for the webhook's certificate
