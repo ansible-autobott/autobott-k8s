@@ -129,6 +129,25 @@
             k8s_zitadel_login_key: "{{ k8s_zitadel_login_key_new.stdout }}"
           no_log: true
 
+        # The Database type belongs to db-operator: without it the apply below would fail with a message about a
+        # missing resource kind.
+        - name: Find db-operator's Database type
+          kubernetes.core.k8s_info:
+            api_version: kinda.rocks/v1beta1
+            kind: Database
+            namespace: "{{ k8s_zitadel_config.namespace }}"
+          register: k8s_zitadel_database_type
+
+        - name: Fail if db-operator isn't deployed
+          ansible.builtin.assert:
+            that:
+              - k8s_zitadel_database_type.api_found
+            fail_msg: >-
+              Zitadel keeps its data in the shared PostgreSQL, and db-operator, which makes its database, isn't
+              installed on this cluster: deploy core/db_operator first (run_role_k8s_db_operator: true, tag
+              role_k8s_db_operator).
+            quiet: true
+
         # One template per resource kind, applied in the order of k8s_zitadel_manifests in the two apply tasks: the
         # NetworkPolicies first, so no other pod of the cluster ever reaches the API, and Zitadel's Database object,
         # from which db-operator makes its database and its login on the shared PostgreSQL, and the Secret
@@ -158,31 +177,42 @@
         # wait for.
         - name: Wait until db-operator has made Zitadel's database
           when: not ansible_check_mode
-          kubernetes.core.k8s_info:
-            api_version: kinda.rocks/v1beta1
-            kind: Database
-            namespace: "{{ k8s_zitadel_config.namespace }}"
-            name: zitadel
-          register: k8s_zitadel_database
-          until: >-
-            k8s_zitadel_database.resources | length > 0
-            and (k8s_zitadel_database.resources | first).status.status | default(false)
-          retries: 30
-          delay: 5
+          block:
+            - name: Wait for the Database to be ready
+              kubernetes.core.k8s_info:
+                api_version: kinda.rocks/v1beta1
+                kind: Database
+                namespace: "{{ k8s_zitadel_config.namespace }}"
+                name: zitadel
+              register: k8s_zitadel_database
+              until: >-
+                k8s_zitadel_database.resources | length > 0
+                and (k8s_zitadel_database.resources | first).status.status | default(false)
+              retries: 30
+              delay: 5
 
-        # no_log: the Secret holds the database password, which a wait that runs out would print
-        - name: Wait until the Secret with Zitadel's database login exists
-          when: not ansible_check_mode
-          kubernetes.core.k8s_info:
-            api_version: v1
-            kind: Secret
-            namespace: "{{ k8s_zitadel_config.namespace }}"
-            name: zitadel-database
-          register: k8s_zitadel_database_secret
-          until: k8s_zitadel_database_secret.resources | length > 0
-          retries: 30
-          delay: 5
-          no_log: true
+            # no_log: the Secret holds the database password, which a wait that runs out would print
+            - name: Wait for the Secret with Zitadel's database login
+              kubernetes.core.k8s_info:
+                api_version: v1
+                kind: Secret
+                namespace: "{{ k8s_zitadel_config.namespace }}"
+                name: zitadel-database
+              register: k8s_zitadel_database_secret
+              until: k8s_zitadel_database_secret.resources | length > 0
+              retries: 30
+              delay: 5
+              no_log: true
+          rescue:
+            # The failed wait's result is not shown: the Secret's would hold the password
+            - name: Fail if db-operator didn't make the database
+              ansible.builtin.fail:
+                msg: >-
+                  The wait for Zitadel's database (the Database object, then the Secret zitadel-database that db-operator
+                  fills) timed out. Check the setting k8s_zitadel.database.instance (it must name the server entry that
+                  the role db-base/postgres registers with db-operator), db-operator's log (kubectl logs -n db-operator
+                  deploy/db-operator) and the object's status (kubectl get databases.kinda.rocks -n
+                  {{ k8s_zitadel_config.namespace }} zitadel -o yaml).
 
         # The Secrets, the ConfigMap and the Services before the Deployments that use them; Zitadel (it sets up its
         # schemas as it starts), then the login UI (wait: true waits for each pod); the Ingress last, once they answer.
