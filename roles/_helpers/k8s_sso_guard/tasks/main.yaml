@@ -1,0 +1,83 @@
+---
+# ============================================================================================================
+# K8s SSO guard (imported by the app roles whose own login is off while Authelia stands in front)
+# ============================================================================================================
+# Closes the way in to an app that is about to lose its own login: deletes the Ingresses of its namespace that route
+# to its Services without Authelia's Middleware, before the role applies the workload without the login. Such an
+# Ingress is left from a run before the app's sso was on, and it would route to the app without any login until
+# web-base/vhosts runs at the end of the play (or forever, if a role in between fails). vhosts creates it again, with
+# the Middleware, from the app's entry (authelia: true); until then the app has no address.
+#
+# An Ingress counts as open when it routes to one of the Services and has no annotation
+# traefik.ingress.kubernetes.io/router.middlewares. Kept: the <name>-bypass Ingress of an entry whose Ingress <name>
+# has that annotation: vhosts' bypass paths skip Authelia on purpose (authelia_except_paths), and deleting them on
+# every run would only take them down until vhosts runs.
+#
+# Runs as whoever runs the role: the deploy user with the autobott account's token, which can list and delete the
+# Ingresses of the app's namespace. Also in check mode: there the deletes are only reported.
+#
+# Inputs:
+#   k8s_sso_guard_namespace   the app's namespace
+#   k8s_sso_guard_services    the names of the app's Services that have no login of their own (a list)
+# Output:
+#   k8s_sso_guard_open        the Ingresses it deleted (namespace and name of each)
+#
+# Usage, in the app role's deploy block (as the deploy user), before the task that applies the workload, only while
+# the app's own login is off:
+#
+#   - name: Close the Ingresses that reach the app without Authelia
+#     when: k8s_myapp_config.sso
+#     ansible.builtin.import_role:
+#       name: k8s_sso_guard
+#     vars:
+#       k8s_sso_guard_namespace: "{{ k8s_myapp_config.namespace }}"
+#       k8s_sso_guard_services:
+#         - myapp
+
+- name: Find the Ingresses of the namespace {{ k8s_sso_guard_namespace }}
+  kubernetes.core.k8s_info:
+    api_version: networking.k8s.io/v1
+    kind: Ingress
+    namespace: "{{ k8s_sso_guard_namespace }}"
+  register: k8s_sso_guard_found
+
+- name: Find the Ingresses that reach the app without Authelia
+  ansible.builtin.set_fact:
+    k8s_sso_guard_open: >-
+      {%- set annotation = 'traefik.ingress.kubernetes.io/router.middlewares' -%}
+      {%- set ns = namespace(guarded=[], open=[]) -%}
+      {%- for i in k8s_sso_guard_found.resources -%}
+      {%-   if (i.metadata.annotations | default({}))[annotation] | default('') | length > 0 -%}
+      {%-     set ns.guarded = ns.guarded + [i.metadata.name] -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {%- for i in k8s_sso_guard_found.resources -%}
+      {%-   set backends = [] -%}
+      {%-   if i.spec.defaultBackend is defined -%}
+      {%-     set _ = backends.append(i.spec.defaultBackend) -%}
+      {%-   endif -%}
+      {%-   for rule in i.spec.rules | default([]) -%}
+      {%-     for p in (rule.http | default({})).paths | default([]) -%}
+      {%-       set _ = backends.append(p.backend) -%}
+      {%-     endfor -%}
+      {%-   endfor -%}
+      {%-   set services = backends | map(attribute='service') | select('defined') | map(attribute='name') | list -%}
+      {%-   set vhost = (i.metadata.labels | default({}))['autobott-k8s/vhost'] | default('') -%}
+      {%-   set bypass = vhost | length > 0 and i.metadata.name == vhost ~ '-bypass' and vhost in ns.guarded -%}
+      {%-   if i.metadata.name not in ns.guarded and not bypass
+              and services | select('in', k8s_sso_guard_services) | list | length > 0 -%}
+      {%-     set ns.open = ns.open + [{'namespace': i.metadata.namespace, 'name': i.metadata.name}] -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ ns.open }}
+
+- name: Delete the Ingresses that reach the app without Authelia
+  kubernetes.core.k8s:
+    api_version: networking.k8s.io/v1
+    kind: Ingress
+    namespace: "{{ item.namespace }}"
+    name: "{{ item.name }}"
+    state: absent
+  loop: "{{ k8s_sso_guard_open }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"

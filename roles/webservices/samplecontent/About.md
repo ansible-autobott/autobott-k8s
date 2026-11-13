@@ -25,14 +25,17 @@ also the smallest app role of the repo, the starting point for new ones: copy it
 - **Read from the inventory, not from the cluster:** a task of `tasks/main.yaml` lists the entries of the vhosts list
   (`k8s_vhosts.entries`, see `roles/web-base/vhosts`) that are enabled, have a host and `link: true`: one link per
   entry, to its first host and its `link_path`, named by its `title`, marked "Authelia login" when `authelia: true`.
-  It merges the list with vhosts' defaults the way vhosts does and fills in the few entry defaults it reads (enabled,
-  title, link, link_path, authelia), so the list doesn't depend on the order of the roles in the play, or on which of
-  them run: `-t role_k8s_samplecontent` alone lists them all. Without `run_role_k8s_vhosts` the list is empty. The
-  catch-all entry (`hosts: []`) has no host: not listed.
+  It merges the list with vhosts' defaults the way vhosts does and fills in each entry with vhosts' entry defaults
+  (`k8s_vhosts_entry_defaults`; the title is the name, capitalized), so the list doesn't depend on the order of the
+  roles in the play, or on which of them run: `-t role_k8s_samplecontent` alone lists them all. Without
+  `run_role_k8s_vhosts` the list is empty. The catch-all entry (`hosts: []`) has no host: not listed.
 - **A new app is listed by its vhosts entry:** nothing to add here; `link: false` keeps it off the page.
-- **The list is the inventory's, as of this role's last run:** it shows the apps that are on, whether or not their
-  deployment went through. After enabling an app and deploying its role alone (`-t role_k8s_<app>`), run this role too
-  (a full run, or `-t role_k8s_samplecontent`).
+- **Every enabled entry is linked, also when its app is off:** the page reads the entries, not the apps' switches.
+  vhosts skips an entry whose app has no namespace, but its link stays on the page and leads nowhere. When you turn
+  an app off, set `enabled: false` on its entry or take the entry out.
+- **The list is the inventory's, as of this role's last run:** it shows the entries, whether or not their apps'
+  deployments went through. After adding an entry and deploying its app alone (`-t role_k8s_<app>`), run this role
+  too (a full run, or `-t role_k8s_samplecontent`).
 - **Links over HTTPS:** `https://<host>[:<https_port>]<link_path>`, for every app: the apps behind Authelia only work
   over HTTPS, the others work over it too. `https_port` is the port browsers reach Traefik's HTTPS on: by default
   the cluster setting `k8s.ingress.https_port` (443 unless set, then left out of the links; 8446 on the vagrant VM).

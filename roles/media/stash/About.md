@@ -22,8 +22,11 @@ PersistentVolumes").
     logging in twice (Authelia, then stash). Leave stash without one (Settings → Security).
   - A stash without a login is safe behind Authelia because only the ingress controller reaches it (the
     NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, so no pod runs before it
-    is isolated, and the Ingress comes last, from `web-base/vhosts`. Stash's Deployment is the same with or without
-    `sso`, and a login set in its own UI stays.
+    is isolated. With `sso: true` it then deletes the Ingresses of the namespace that reach stash without Authelia's
+    Middleware (left from a run without `sso`; role `_helpers/k8s_sso_guard`): an Ingress comes back only from
+    `web-base/vhosts`, at the end of the play, behind Authelia. Until then stash has no address (run vhosts too when
+    you run this role alone). Stash's Deployment is the same with or without `sso`, and a login set in its own UI
+    stays.
   - Clients that can't log in at the portal stop working: stash API clients (scripts and apps that call `/graphql`
     with stash's API key) get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets
     through where a `one_factor` rule applies (Authelia's default header authorization).

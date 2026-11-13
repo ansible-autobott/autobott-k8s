@@ -138,6 +138,16 @@
               - {api_version: v1, kind: Service, suffix: ""}
               - {api_version: v1, kind: PersistentVolumeClaim, suffix: "-config"}
 
+        # The apps have no login of their own: an Ingress that routes to one of them without Authelia (left from before
+        # web-base/vhosts, or made by hand) would let anyone in until vhosts runs at the end of the play, which creates
+        # it again behind Authelia. Every app's Service, the absent ones too.
+        - name: Close the Ingresses that reach the apps without Authelia
+          ansible.builtin.import_role:
+            name: k8s_sso_guard
+          vars:
+            k8s_sso_guard_namespace: "{{ k8s_servarr_config.namespace }}"
+            k8s_sso_guard_services: "{{ k8s_servarr_config.apps.keys() | list }}"
+
         # One template per resource kind, applied in the order of k8s_servarr_manifests. The apps have no login of
         # their own: the NetworkPolicies go first, so no pod starts unisolated. The claims also go before the
         # Deployments that mount them (wait: true waits for their pods). The routing (Ingress) is web-base/vhosts',

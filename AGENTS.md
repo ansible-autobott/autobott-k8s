@@ -73,9 +73,10 @@ release by the time the PR is merged.
 `autobott-k8s.yaml` has one play on `all`, `become: true`, without facts (a host with no role enabled is never
 contacted; `base/k8s_access` gathers the few it needs):
 1. **`base/k8s_access`** — how the roles reach the cluster's API: the settings and the two logins every role reads,
-   checks the access the host provides, creates the `autobott` account (`run_role_k8s`, off by default:
-   set it on every host autobott-k8s deploys to). The roles in `_helpers/` are not in the play, the roles import them: `_helpers/k8s_namespaces`
-   (every app role) and `_helpers/k8s_webhooks` (cert-manager, db-operator)
+   checks the access the host provides, creates the `autobott` account (`run_role_k8s`, off by default: set it on
+   every host autobott-k8s deploys to). The roles in `_helpers/` are not in the play, the roles import them:
+   `_helpers/k8s_namespaces` (every app role), `_helpers/k8s_webhooks` (cert-manager, db-operator) and
+   `_helpers/k8s_sso_guard` (the apps whose login is Authelia's)
 2. **core** — cluster-wide software that other roles build on, in this order: `core/certmanager` (cert-manager),
    `core/db_operator` (db-operator, whose webhook gets its certificate from cert-manager), `core/postgres` (the shared
    PostgreSQL: the CloudNativePG operator and one cluster, and its entry in db-operator), before the apps that keep
@@ -119,7 +120,8 @@ roles/
                  # autobott account); first in the play
   _helpers/      # roles that are only imported, never in the play: k8s_namespaces (by every app role: its
                  # namespace, the account's token, its host directories), k8s_webhooks (by cert-manager and
-                 # db-operator); found by bare name, ansible.cfg puts roles/_helpers on the role path
+                 # db-operator), k8s_sso_guard (by the apps whose login is Authelia's: deletes the Ingresses that
+                 # reach them without it); found by bare name, ansible.cfg puts roles/_helpers on the role path
   core/          # cluster-wide software: certmanager (cert-manager), db_operator (db-operator: makes the apps'
                  # databases and logins), postgres (the shared PostgreSQL: the CloudNativePG operator and one cluster
                  # for every app)
@@ -179,10 +181,13 @@ Key rules:
   because it needs it in its own config (Zitadel's `host`, Authelia's `authelia_url`) is written again in the entry:
   nothing checks that they agree. The cluster domain `k8s.domain` is only the default of those (see "Domain" in
   `roles/base/k8s_access/About.md`)
-- An app with no login of its own, because the cluster's Authelia stands in front (the *arrs always; transmission,
-  xbvr and stash with `sso: true`), labels its Service `autobott-k8s/sso: required`. `web-base/vhosts` refuses an
-  entry that routes to such a Service without `authelia: true`. The app applies its NetworkPolicy before its
-  workload; the Ingress comes last, from vhosts (see "Single sign-on" in `roles/base/k8s_access/About.md`)
+- An app whose login is the cluster's Authelia labels its Service `autobott-k8s/sso: required`: the *arrs always,
+  transmission and xbvr with `sso: true` (their own login goes off), and stash with `sso: true` (it has no login
+  until one is set in its own UI, which then stays). `web-base/vhosts` refuses an entry that routes to such a Service
+  without `authelia: true`: it deletes the entry's Ingresses, then fails. The app applies its NetworkPolicy before
+  its workload and, before the workload, imports `_helpers/k8s_sso_guard`, which deletes the Ingresses of its
+  namespace that reach it without the Middleware; vhosts creates them again, behind Authelia, at the end of the play
+  (see "Single sign-on" in `roles/base/k8s_access/About.md`)
 - Host directories (app data, media): pass them to `_helpers/k8s_namespaces` as `k8s_namespaces_volumes`, which turns
   each into a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim
   (`volumeName: <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in
@@ -244,6 +249,7 @@ inventory vagrant generates.
 | `roles/web-base/vhosts` | Every Ingress and Authelia's Middleware, from `k8s_vhosts.entries`; its About.md has the entry fields and the checks |
 | `roles/_helpers/k8s_namespaces/tasks/volumes.yaml` | Imported by its `tasks/main.yaml`: host directories as local PVs reserved for the app's claims |
 | `roles/_helpers/k8s_webhooks/tasks/main.yaml` | Imported by `core/certmanager` and `core/db_operator`: spells out the default scope of the rules of webhook registrations before they are applied |
+| `roles/_helpers/k8s_sso_guard/tasks/main.yaml` | Imported by servarr, and transmission, stash and xbvr with `sso: true`: deletes the Ingresses of the app's namespace that reach it without Authelia's Middleware, before its login goes off |
 | `roles/core/postgres/files/` | CloudNativePG's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
 | `roles/core/certmanager/files/` | cert-manager's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
 | `roles/core/db_operator/files/` | The files db-operator's release generates (resource types, webhook registrations, operator rights), as published; excluded from lint (`roles/.ansible-lint`) |

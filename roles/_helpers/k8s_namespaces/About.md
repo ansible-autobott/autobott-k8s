@@ -3,7 +3,8 @@
 ## Overview
 
 Every app role imports this role before it deploys (`import_role: name: k8s_namespaces`, see the usage in the
-header of `tasks/main.yaml`; `ansible.cfg` puts `roles/_helpers` on the role path). It does the root side of deploying one app, with the admin login (`k8s_admin_access`):
+header of `tasks/main.yaml`; `ansible.cfg` puts `roles/_helpers` on the role path). It does the root side of
+deploying one app, with the admin login (`k8s_admin_access`):
 - creates the app's namespace, and only its own (see "What keeps the account from being root");
 - lets the `autobott` account work in it, and mints a short-lived token of that account;
 - turns the app's host directories into local PersistentVolumes reserved for its claims (`tasks/volumes.yaml`);
@@ -42,7 +43,9 @@ Ansible never deploys apps with the admin kubeconfig:
   namespace and mints no token; the role applies its manifests with `k8s_admin_access` itself. Only the shared
   PostgreSQL uses it (see "Shared PostgreSQL" in `roles/base/k8s_access/About.md`).
 - **Only the token:** `web-base/vhosts` deploys into namespaces it doesn't create, so it imports this role with
-  `tasks_from: token` and gets only the 1h token of the account (`tasks/token.yaml`).
+  `tasks_from: token` and gets only the 1h token of the account (`tasks/token.yaml`). It only works in a namespace
+  where this role bound the account (it looks for the RoleBinding first), so never in one with
+  `k8s_namespaces_deployer: false` or in the namespaces refused by name.
 
 What keeps the account from being root on the node (namespace admin alone would be):
 

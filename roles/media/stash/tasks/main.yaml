@@ -76,6 +76,18 @@
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
+        # With sso stash counts as an app without a login of its own (it has none until one is set in its own UI): an
+        # Ingress left from a run without sso would route to it without Authelia until web-base/vhosts runs at the end
+        # of the play, which creates it again behind Authelia
+        - name: Close the Ingresses that reach stash without Authelia
+          when: k8s_stash_config.sso
+          ansible.builtin.import_role:
+            name: k8s_sso_guard
+          vars:
+            k8s_sso_guard_namespace: "{{ k8s_stash_config.namespace }}"
+            k8s_sso_guard_services:
+              - stash
+
         # One template per resource kind, applied in the order of k8s_stash_manifests: the claims before the
         # Deployment that mounts them (wait: true waits for its pod). The manifests don't set the namespace: the
         # task does. Same apply as roles/webservices/samplecontent.

@@ -56,9 +56,12 @@ local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directo
   - This is safe because only the ingress controller, the namespace's own pods and the `rpc_clients` namespaces
     reach transmission (the NetworkPolicies, the same with or without `sso`): from `rpc_clients` the RPC needs no
     login, as the *arrs need it. The role applies the NetworkPolicies first, so no pod runs without its login before it
-    is isolated. The Ingress comes later, from `web-base/vhosts`. Turning `sso` off (the Deployment brings the RPC
-    login back) and then taking `authelia: true` off the entry keeps that order, as long as you run the role first;
-    with the label gone, vhosts no longer insists on Authelia.
+    is isolated. Before the Deployment it deletes the Ingresses of the namespace that reach transmission without
+    Authelia's Middleware (left from a run without `sso`; role `_helpers/k8s_sso_guard`): an Ingress comes back only
+    from `web-base/vhosts`, at the end of the play, behind Authelia. Until then transmission has no address (run
+    vhosts too when you run this role alone). Turning `sso` off (the Deployment brings the RPC login back) and then
+    taking `authelia: true` off the entry keeps that order, as long as you run the role first; with the label gone,
+    vhosts no longer insists on Authelia.
   - Clients that can't log in at the portal stop working through the Ingress: transmission remote GUIs and mobile
     apps on the RPC get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets through
     where a `one_factor` rule applies (Authelia's default header authorization).

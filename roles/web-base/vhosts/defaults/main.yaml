@@ -27,16 +27,20 @@ k8s_vhosts_defaults:
   #                          priority); at most one such entry
   #   paths                  default [{path: /}]; each is a {path, service, port}: service defaults to the entry's
   #                          name, port to http (a port's name, or a number)
-  #   authelia               false (default); true: behind the cluster's Authelia (forwardAuth Middleware)
-  #   authelia_except_paths  only with authelia, default []: path prefixes that skip Authelia, e.g. [/api] for the
-  #                          tools that call an app's API with its API key, which is then all that protects them. An
-  #                          entry covers the paths below it (/api covers /api/v3/..., not /apix or /api itself).
+  #   authelia               false (default); true: behind the cluster's Authelia (forwardAuth Middleware). Not on
+  #                          Authelia's own entry: its portal can't sit behind itself
+  #   authelia_except_paths  only with authelia and hosts, default []: path prefixes that skip Authelia, e.g. [/api] for
+  #                          the tools that call an app's API with its API key, which is then all that protects them.
+  #                          An entry covers the paths below it (/api covers /api/v3/..., not /apix or /api itself).
   #                          Absolute, not / alone, no trailing /. They go over HTTPS only, to the Service of the
   #                          first path, in the Ingress <name>-bypass
   #   https_only             false (default); true: only Traefik's websecure entrypoint
   #   title                  the name the front page lists it with (default: name, capitalized)
   #   link                   true (default); false: the front page doesn't list it
   #   link_path              the path of its link on the front page (default /)
+  # enabled, authelia, https_only and link are true or false without quotes ("false" in quotes would read as true).
+  # name is at most 63 characters (it is also a label value), and with authelia_except_paths at most 56, so that
+  # <name>-bypass is too.
   entries: []
 
   # Where Authelia runs (role web-base/authelia) and the name of the Middleware that this role creates there
@@ -45,6 +49,20 @@ k8s_vhosts_defaults:
     service: authelia
     port: 9091
     middleware: forwardauth
+
+# The defaults of the fields of an entry (see entries above), filled in by this role and by the front page
+# (webservices/samplecontent), which lists the entries. title has none here: it defaults to the entry's name,
+# capitalized. hosts is required: none here fails the check of the entries.
+k8s_vhosts_entry_defaults:
+  enabled: true
+  hosts: null
+  paths:
+    - path: /
+  authelia: false
+  authelia_except_paths: []
+  https_only: false
+  link: true
+  link_path: /
 
 # The forwardAuth Middleware as a protected app's Ingress names it, in its annotation
 # traefik.ingress.kubernetes.io/router.middlewares (<namespace>-<name>@kubernetescrd): don't set it.

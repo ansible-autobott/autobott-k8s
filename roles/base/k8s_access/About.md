@@ -6,7 +6,7 @@ autobott-k8s deploys apps to a Kubernetes cluster that already runs on the host;
 only talks to the cluster's API (see "Only the API"). The cluster-wide software it adds is cert-manager and
 db-operator (`roles/core/`), and the CloudNativePG operator behind the shared PostgreSQL (`roles/core/postgres`).
 
-This role and the two in `roles/_helpers/` (only imported, never in the play) are the plumbing every other role
+This role and the ones in `roles/_helpers/` (only imported, never in the play) are the plumbing every other role
 builds on:
 
 | Role | What it does | How it runs |
@@ -14,6 +14,7 @@ builds on:
 | `base/k8s_access` (this one) | The cluster settings and the two logins every role reads; checks that the host provides the access autobott-k8s deploys with; creates the `autobott` account the apps are deployed with | First role of the play |
 | `_helpers/k8s_namespaces` | For one app: its namespace, the account's access to it and a short-lived token, its host directories; or deletes them (`roles/_helpers/k8s_namespaces/About.md`) | Imported by every app role, and by `core/postgres` |
 | `_helpers/k8s_webhooks` | Spells out the default scope of the rules of webhook registrations before they are applied (the header of its `tasks/main.yaml` says why) | Imported by `core/certmanager` and `core/db_operator` |
+| `_helpers/k8s_sso_guard` | Deletes the Ingresses of an app's namespace that reach it without Authelia's Middleware, before the app's own login goes off (see "Single sign-on") | Imported by `servarr/servarr`, and by `servarr/transmission`, `media/stash` and `media/xbvr` with `sso: true` |
 
 The other roles don't declare a dependency on this one: they read its defaults, which Ansible shares with every role
 of the play, so it has to stay in the play, first.
@@ -164,11 +165,12 @@ cluster setting for it any more (`k8s.sso` and `k8s_sso_middleware_ref` are gone
   tag `role_k8s_authelia`).
 - **No app without a login left open:** an app with no login of its own (the *arrs always; transmission, xbvr and
   stash with `sso: true`) labels its Service `autobott-k8s/sso: required`. `web-base/vhosts` refuses an entry that
-  routes to such a Service without `authelia: true`.
+  routes to such a Service without `authelia: true`: it deletes the entry's Ingresses, then fails the run.
 - **Isolated before it starts:** the app applies its NetworkPolicy before its workload, so its first pods (a new
-  namespace has no NetworkPolicy) never answer any pod of the cluster. The Ingress comes last, from `web-base/vhosts`,
-  after the workload: a pod without a login is not reachable through Traefik before the entry says it is behind
-  Authelia, and the check above refuses an entry that doesn't.
+  namespace has no NetworkPolicy) never answer any pod of the cluster. Before it applies the workload without its
+  login, the app role deletes the Ingresses of its namespace that route to it without the Middleware (left from a run
+  before its `sso` was on; role `_helpers/k8s_sso_guard`). Its Ingress comes back last, from `web-base/vhosts`, behind
+  Authelia: until then the app has no address, and the check above refuses an entry without `authelia: true`.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
   same port there, Traefik's HTTPS port), with Traefik's self-signed certificate. Where the cluster redirects HTTP

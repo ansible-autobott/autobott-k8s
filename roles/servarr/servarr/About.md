@@ -36,7 +36,10 @@ PersistentVolumes"). The apps sit behind the cluster's Authelia, without a login
     logged in goes to its portal. The apps answer over HTTPS, at the host of their entry (on the vagrant VM
     `https://<app>.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`).
   - The role labels every app's Service `autobott-k8s/sso: required`: `web-base/vhosts` refuses an entry for it
-    without `authelia: true`, so an app with no login can't be left open by a missing line.
+    without `authelia: true`, so an app with no login can't be left open by a missing line. Before the Deployments,
+    the role also deletes the Ingresses of the namespace that reach an app without Authelia's Middleware (left from
+    before vhosts, or made by hand; role `_helpers/k8s_sso_guard`). vhosts creates those of its entries again, behind
+    Authelia, at the end of the play. A `<name>-bypass` of an entry behind Authelia stays.
   - The apps' own login is off: `<APP>__AUTH__METHOD=External` (an auth proxy in front of the app) and
     `<APP>__AUTH__REQUIRED=Enabled`, from the environment. Everything else is set in the app's UI and stored in its
     config directory.

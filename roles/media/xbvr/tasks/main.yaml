@@ -99,6 +99,18 @@
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
+        # With sso the UI login goes off when the Deployment is applied: an Ingress left from a run without sso would
+        # route to it without any login until web-base/vhosts runs at the end of the play, which creates it again
+        # behind Authelia
+        - name: Close the Ingresses that reach xbvr without Authelia
+          when: k8s_xbvr_config.sso
+          ansible.builtin.import_role:
+            name: k8s_sso_guard
+          vars:
+            k8s_sso_guard_namespace: "{{ k8s_xbvr_config.namespace }}"
+            k8s_sso_guard_services:
+              - xbvr
+
         # One template per resource kind, applied in the order of k8s_xbvr_manifests: the Secret and the claims
         # before the Deployment that uses them (wait: true waits for its pod). The manifests don't set the
         # namespace: the task does. Same apply as roles/webservices/samplecontent; the Secret is applied with

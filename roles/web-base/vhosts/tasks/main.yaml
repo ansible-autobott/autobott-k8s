@@ -53,6 +53,42 @@
           loop_control:
             label: "{{ item.item }}"
 
+        # The label alone lets in the namespaces of the account itself, the shared PostgreSQL, cert-manager and
+        # db-operator: autobott-k8s created them too. The account is bound to admin only in the namespaces of the app
+        # roles (role _helpers/k8s_namespaces, never in those), and the Ingresses are applied as the account: without
+        # the binding the run would fail there, after the prune.
+        - name: Find the autobott account's binding in the namespaces of the entries
+          kubernetes.core.k8s_info:
+            api_version: rbac.authorization.k8s.io/v1
+            kind: RoleBinding
+            namespace: "{{ item.item }}"
+            name: "{{ k8s_config.deployer.service_account }}"
+          loop: "{{ k8s_vhosts_namespaces.results | selectattr('resources') | list }}"
+          loop_control:
+            label: "{{ item.item }}"
+          register: k8s_vhosts_bindings
+
+        - name: Fail if the autobott account doesn't work in a namespace
+          ansible.builtin.assert:
+            that:
+              - >-
+                item.resources | length > 0
+                and (item.resources | first).roleRef.kind == 'ClusterRole'
+                and (item.resources | first).roleRef.name == 'admin'
+                and (item.resources | first).subjects | default([]) | selectattr('kind', 'equalto', 'ServiceAccount')
+                    | selectattr('name', 'equalto', k8s_config.deployer.service_account)
+                    | selectattr('namespace', 'equalto', k8s_config.deployer.namespace) | list | length > 0
+            fail_msg: >-
+              The namespace {{ item.item.item }} is not an app's namespace: the autobott account isn't bound to admin
+              there (RoleBinding {{ k8s_config.deployer.service_account }}, which the app roles' namespaces get), and
+              vhosts applies the Ingresses as that account. The account's own namespace, the shared PostgreSQL's,
+              cert-manager's and db-operator's never get it. Give the entry its app's namespace, or deploy the app's
+              role first.
+            quiet: true
+          loop: "{{ k8s_vhosts_bindings.results }}"
+          loop_control:
+            label: "{{ item.item.item }}"
+
         - name: Keep the entries that are enabled and whose namespace exists
           ansible.builtin.set_fact:
             k8s_vhosts_active: >-
@@ -71,6 +107,52 @@
             label: "{{ item.0.namespace }}/{{ item.1.service }}"
           register: k8s_vhosts_services
 
+        # An app that has no login of its own labels its Service autobott-k8s/sso=required (the *arrs always;
+        # transmission, stash and xbvr while their sso is on). The bypass Ingress of an entry behind Authelia is fine: it
+        # skips the login on purpose.
+        - name: Find the entries that leave an app without a login of its own outside Authelia
+          ansible.builtin.set_fact:
+            k8s_vhosts_open: >-
+              {%- set ns = namespace(paths=[], ingresses=[]) -%}
+              {%- for r in k8s_vhosts_services.results if r.resources and not r.item.0.authelia -%}
+              {%-   set labels = (r.resources | first).metadata.labels | default({}) -%}
+              {%-   if labels['autobott-k8s/sso'] | default('') == 'required' -%}
+              {%-     set ns.paths = ns.paths + [r.item.0.namespace ~ '/' ~ r.item.0.name ~ ' (' ~ r.item.1.path
+                                                 ~ ' to the Service ' ~ r.item.1.service ~ ')'] -%}
+              {%-     for name in [r.item.0.name, r.item.0.name ~ '-bypass'] -%}
+              {%-       set ingress = {'namespace': r.item.0.namespace, 'name': name} -%}
+              {%-       if ingress not in ns.ingresses -%}
+              {%-         set ns.ingresses = ns.ingresses + [ingress] -%}
+              {%-       endif -%}
+              {%-     endfor -%}
+              {%-   endif -%}
+              {%- endfor -%}
+              {{ {'paths': ns.paths, 'ingresses': ns.ingresses} }}
+
+        # The one change before the checks are done: the app may already run without its login, and the Ingress of an
+        # earlier run (without the Middleware) would keep routing to it. Deleted, the app has no address until the
+        # entry is fixed: closed, not open.
+        - name: Close the Ingresses of those entries
+          kubernetes.core.k8s:
+            api_version: networking.k8s.io/v1
+            kind: Ingress
+            namespace: "{{ item.namespace }}"
+            name: "{{ item.name }}"
+            state: absent
+          loop: "{{ k8s_vhosts_open.ingresses }}"
+          loop_control:
+            label: "{{ item.namespace }}/{{ item.name }}"
+
+        - name: Fail if an app without a login of its own is left outside Authelia
+          when: k8s_vhosts_open.paths | length > 0
+          ansible.builtin.fail:
+            msg: >-
+              These vhosts entries route to a Service with no login of its own (label autobott-k8s/sso=required), but
+              are not behind Authelia: {{ k8s_vhosts_open.paths | join(', ') }}. vhosts
+              {{ 'would delete (check mode)' if ansible_check_mode else 'deleted' }} their Ingresses, and their
+              <name>-bypass, so the apps are closed until you set authelia: true on the entries, or turn the apps' own
+              login back on, and run vhosts again.
+
         - name: Fail if the Service of a path doesn't exist
           ansible.builtin.assert:
             that:
@@ -84,26 +166,8 @@
           loop_control:
             label: "{{ item.item.0.namespace }}/{{ item.item.1.service }}"
 
-        # An app that has no login of its own labels its Service autobott-k8s/sso=required (the *arrs always;
-        # transmission, stash and xbvr while their sso is on). The bypass Ingress of an entry behind Authelia is fine: it
-        # skips the login on purpose.
-        - name: Fail if an app without a login of its own is left outside Authelia
-          ansible.builtin.assert:
-            that:
-              - >-
-                item.item.0.authelia | bool
-                or ((item.resources | first).metadata.labels | default({}))['autobott-k8s/sso'] | default('') != 'required'
-            fail_msg: >-
-              The vhosts entry {{ item.item.0.name }} routes {{ item.item.1.path }} to the Service
-              {{ item.item.0.namespace }}/{{ item.item.1.service }}, which has no login of its own (label
-              autobott-k8s/sso=required), but the entry is not behind Authelia: set authelia: true on the entry, or turn
-              the app's own login back on.
-            quiet: true
-          loop: "{{ k8s_vhosts_services.results }}"
-          loop_control:
-            label: "{{ item.item.0.namespace }}/{{ item.item.1.service }}"
-
-        # Every check runs before the first change of the cluster (the prune below): a run that fails leaves it as it was
+        # Every other check runs before the first change of the cluster (the prune below): a run that fails them leaves
+        # it as it was
         - name: Find the Service of Authelia
           when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
           kubernetes.core.k8s_info:
