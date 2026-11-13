@@ -26,8 +26,9 @@ k8s_samplecontent_defaults:
   # nginx-unprivileged image tag
   nginx_version: 1.30.5-alpine
 
-  # List the apps of the other roles that are on (run_role_k8s_<role>) and present, each with a link to its Ingress
-  # host. The role reads them from the inventory, not from the cluster: see About.md ("Services").
+  # List the apps of the vhosts entries (web-base/vhosts; run_role_k8s_vhosts) that are enabled, have a host and
+  # link: true, each with a link to its first host. Read from the inventory, not from the cluster: see About.md
+  # ("Services").
   show_services: true
 
   # Port of those links, which all use HTTPS (the apps behind Authelia only work over HTTPS): the port browsers reach

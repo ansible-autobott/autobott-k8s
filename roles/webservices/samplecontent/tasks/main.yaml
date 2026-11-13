@@ -16,55 +16,31 @@
       ansible.builtin.set_fact:
         k8s_samplecontent_config: "{{ k8s_samplecontent_defaults | combine(k8s_samplecontent, recursive=true) }}"
 
-    # From the inventory, not from the cluster: each role's settings merged the way the role merges them
-    # (k8s_<role>_defaults + k8s_<role>), so the list doesn't depend on the order of the roles in the play, or on which
-    # of them run. Authelia, the *arrs, then the roles of one app each, each part in the order of the playbook. A new
-    # app role adds its app here. See About.md ("Services").
-    - name: List the apps of the other roles that are on
+    # From the inventory, not from the cluster: the entries of the vhosts list (web-base/vhosts), merged the way that role
+    # merges them, so the list doesn't depend on the order of the roles in the play, or on which of them run. An entry
+    # with its defaults (the ones vhosts fills in: enabled, title, link, link_path, authelia) that is enabled, has
+    # link: true and a host is one link, to its first host. The catch-all (hosts: []) has no host to link to. Without
+    # run_role_k8s_vhosts the list is empty. See About.md ("Services").
+    - name: List the apps of the vhosts entries
       when: k8s_samplecontent_config.show_services | bool
       vars:
         # the port of the links, left out on HTTPS's own
         k8s_samplecontent_port: >-
           {{ '' if k8s_samplecontent_config.https_port | int == 443 else ':' ~ k8s_samplecontent_config.https_port }}
+        k8s_samplecontent_vhosts: "{{ k8s_vhosts_defaults | combine(k8s_vhosts, recursive=true) }}"
       ansible.builtin.set_fact:
         k8s_samplecontent_services: >-
           {%- set ns = namespace(services=[]) -%}
-          {#- Authelia: its portal, the authelia_url of each cookie -#}
-          {%- set authelia = k8s_authelia_defaults | combine(k8s_authelia, recursive=true) -%}
-          {%- if run_role_k8s_authelia | bool and authelia.state == 'present' -%}
-          {%-   for url in authelia.cookies | map(attribute='authelia_url') | unique -%}
-          {%-     set ns.services = ns.services + [{'name': 'Authelia', 'url': url, 'sso': false}] -%}
+          {%- if run_role_k8s_vhosts | bool -%}
+          {%-   for entry in k8s_samplecontent_vhosts.entries -%}
+          {%-     set name = entry.name | default('') -%}
+          {%-     if entry.enabled | default(true) | bool and entry.link | default(true) | bool and entry.hosts | default([]) -%}
+          {%-       set ns.services = ns.services + [{'name': entry.title | default(name | capitalize),
+                      'url': 'https://' ~ entry.hosts[0] ~ k8s_samplecontent_port ~ entry.link_path | default('/'),
+                      'sso': entry.authelia | default(false) | bool}] -%}
+          {%-     endif -%}
           {%-   endfor -%}
           {%- endif -%}
-          {#- servarr: each *arr that is present, always behind Authelia -#}
-          {%- set servarr = k8s_servarr_defaults | combine(k8s_servarr, recursive=true) -%}
-          {%- if run_role_k8s_servarr | bool and servarr.state == 'present' -%}
-          {%-   for app, settings in servarr.apps.items() if settings.state == 'present' -%}
-          {%-     set ns.services = ns.services + [{'name': app | capitalize,
-                    'url': 'https://' ~ settings.host ~ k8s_samplecontent_port ~ '/', 'sso': true}] -%}
-          {%-   endfor -%}
-          {%- endif -%}
-          {#- The roles of one app each: its host in ingress.host, behind Authelia with the sso switch of the role -#}
-          {%- for app in [
-                {'name': 'Zitadel', 'on': run_role_k8s_zitadel, 'path': '/ui/console/',
-                 'config': k8s_zitadel_defaults | combine(k8s_zitadel, recursive=true)},
-                {'name': 'Transmission', 'on': run_role_k8s_transmission, 'path': '/transmission/web/',
-                 'config': k8s_transmission_defaults | combine(k8s_transmission, recursive=true)},
-                {'name': 'Jellyfin', 'on': run_role_k8s_jellyfin,
-                 'config': k8s_jellyfin_defaults | combine(k8s_jellyfin, recursive=true)},
-                {'name': 'Kavita', 'on': run_role_k8s_kavita,
-                 'config': k8s_kavita_defaults | combine(k8s_kavita, recursive=true)},
-                {'name': 'Stash', 'on': run_role_k8s_stash,
-                 'config': k8s_stash_defaults | combine(k8s_stash, recursive=true)},
-                {'name': 'XBVR', 'on': run_role_k8s_xbvr,
-                 'config': k8s_xbvr_defaults | combine(k8s_xbvr, recursive=true)},
-                {'name': 'RomM', 'on': run_role_k8s_romm,
-                 'config': k8s_romm_defaults | combine(k8s_romm, recursive=true)}
-              ] if app.on | bool and app.config.state == 'present' -%}
-          {%-   set ns.services = ns.services + [{'name': app.name,
-                  'url': 'https://' ~ app.config.ingress.host ~ k8s_samplecontent_port ~ app.path | default('/'),
-                  'sso': app.config.sso | default(false) | bool}] -%}
-          {%- endfor -%}
           {{ ns.services }}
 
     - name: Bootstrap the app namespace and mint a deployer token
