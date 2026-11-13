@@ -183,3 +183,93 @@ k8s_romm:
   # test VM only; on a real host both go in the inventory secrets
   db_pass: vagrantonly
   app_secret: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+#============================================================================================================
+# Vhosts
+#============================================================================================================
+# The address of every app above, see roles/web-base/vhosts: one Ingress per entry, and the forwardAuth Middleware
+# of Authelia for the entries with authelia: true.
+run_role_k8s_vhosts: true
+k8s_vhosts:
+  entries:
+    - name: samplecontent
+      namespace: samplecontent
+      hosts:
+        - k3s.localhost
+      link: false
+    - name: authelia
+      namespace: authelia
+      hosts:
+        - auth.k3s.localhost
+      https_only: true
+      title: Authelia
+    - name: zitadel
+      namespace: zitadel
+      hosts:
+        - zitadel.k3s.localhost
+      https_only: true
+      paths:
+        - path: /ui/v2/login
+          service: login
+        - path: /
+          service: zitadel
+      link_path: /ui/console/
+    # sonarr's /api skips Authelia, so the API key is all it asks for (without it: 401). The rest of sonarr, and
+    # every path of the other *arrs, stays behind Authelia.
+    - name: sonarr
+      namespace: servarr
+      hosts:
+        - sonarr.k3s.localhost
+      authelia: true
+      authelia_except_paths:
+        - /api
+    - name: radarr
+      namespace: servarr
+      hosts:
+        - radarr.k3s.localhost
+      authelia: true
+    - name: lidarr
+      namespace: servarr
+      hosts:
+        - lidarr.k3s.localhost
+      authelia: true
+    - name: whisparr
+      namespace: servarr
+      hosts:
+        - whisparr.k3s.localhost
+      authelia: true
+    - name: prowlarr
+      namespace: servarr
+      hosts:
+        - prowlarr.k3s.localhost
+      authelia: true
+    - name: transmission
+      namespace: transmission
+      hosts:
+        - transmission.k3s.localhost
+      authelia: true
+      link_path: /transmission/web/
+    - name: jellyfin
+      namespace: jellyfin
+      hosts:
+        - jellyfin.k3s.localhost
+    - name: kavita
+      namespace: kavita
+      hosts:
+        - kavita.k3s.localhost
+    - name: stash
+      namespace: stash
+      hosts:
+        - stash.k3s.localhost
+      authelia: true
+    - name: xbvr
+      namespace: xbvr
+      hosts:
+        - xbvr.k3s.localhost
+      authelia: true
+      title: XBVR
+    - name: romm
+      namespace: romm
+      hosts:
+        - romm.k3s.localhost
+      title: RomM

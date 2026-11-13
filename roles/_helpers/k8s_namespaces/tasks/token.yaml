@@ -1,0 +1,17 @@
+---
+# Imported by tasks/main.yaml, and by roles that deploy into namespaces they don't bootstrap themselves (web-base/vhosts):
+#   ansible.builtin.import_role:
+#     name: k8s_namespaces
+#     tasks_from: token
+# Each role mints its own token, so a long playbook run never hits an expired one. Also in check mode: the role's dry
+# run needs the token, and minting one changes nothing in the cluster.
+- name: Mint a short-lived token of the autobott account
+  when: k8s_namespaces_deployer | bool
+  ansible.builtin.command: >-
+    {{ k8s_config.kubectl }} --kubeconfig {{ k8s_config.admin_kubeconfig }}
+    create token {{ k8s_config.deployer.service_account }}
+    -n {{ k8s_config.deployer.namespace }} --duration={{ k8s_config.deployer.token_duration }}
+  register: k8s_deployer_token
+  changed_when: false
+  check_mode: false
+  no_log: true

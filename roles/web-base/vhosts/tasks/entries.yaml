@@ -1,0 +1,91 @@
+---
+# The entries of the inventory, ready and checked, before anything touches the cluster. Imported by tasks/main.yaml.
+# Sets k8s_vhosts_config and k8s_vhosts_entries (every entry with its defaults filled in).
+
+# Also set by base/k8s_access, but app roles can run alone (-t role_k8s_<app>)
+- name: Set merged k8s configuration
+  ansible.builtin.set_fact:
+    k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
+
+- name: Set merged vhosts configuration
+  ansible.builtin.set_fact:
+    k8s_vhosts_config: "{{ k8s_vhosts_defaults | combine(k8s_vhosts, recursive=true) }}"
+
+# A missing name or hosts stays empty here, and fails the checks below with a message that says what is wrong
+- name: Fill in the defaults of each entry
+  ansible.builtin.set_fact:
+    k8s_vhosts_entries: >-
+      {%- set ns = namespace(entries=[]) -%}
+      {%- for entry in k8s_vhosts_config.entries -%}
+      {%-   set name = entry.name | default('') -%}
+      {%-   set paths = [] -%}
+      {%-   for p in entry.paths | default([{'path': '/'}]) -%}
+      {%-     set _ = paths.append({'path': p.path | default(''), 'service': p.service | default(name),
+                                    'port': p.port | default('http')}) -%}
+      {%-   endfor -%}
+      {%-   set defaults = {'enabled': true, 'hosts': none, 'authelia': false, 'authelia_except_paths': [],
+                            'https_only': false, 'title': name | capitalize, 'link': true, 'link_path': '/'} -%}
+      {%-   set _ = ns.entries.append(defaults | combine(entry, {'paths': paths})) -%}
+      {%- endfor -%}
+      {{ ns.entries }}
+
+- name: Fail if an entry is malformed
+  ansible.builtin.assert:
+    that:
+      - item.name is string
+      - item.name is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
+      - item.namespace is string
+      - item.namespace is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
+      - item.hosts is sequence
+      - item.hosts is not string
+      - item.hosts | reject('match', '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?\Z') | list | length == 0
+      - item.paths | length > 0
+      - item.paths | selectattr('path', 'match', '^/') | list | length == item.paths | length
+      - item.authelia_except_paths is sequence
+      - item.authelia_except_paths is not string
+      - item.authelia_except_paths | length == 0 or item.authelia | bool
+      - item.authelia_except_paths | reject('match', '^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]\Z') | list | length == 0
+    fail_msg: >-
+      The vhosts entry '{{ item.name | default('') }}' (namespace '{{ item.namespace | default('') }}') is malformed:
+      name and namespace are DNS labels (lowercase letters, digits and -); hosts is a list ([] for the catch-all) of
+      host names (lowercase letters, digits, - and .); every path starts with /; authelia_except_paths needs
+      authelia: true and holds absolute paths without a trailing / and not / alone, made of letters, digits and
+      ._~/- (got hosts {{ item.hosts }}, authelia_except_paths {{ item.authelia_except_paths }}).
+    quiet: true
+  loop: "{{ k8s_vhosts_entries }}"
+  loop_control:
+    label: "{{ item.namespace | default('') }}/{{ item.name | default('') }}"
+
+# The names of the Ingresses of every entry, the bypass ones too: one namespace holds one Ingress per name
+- name: Set the Ingress names of the entries
+  ansible.builtin.set_fact:
+    k8s_vhosts_ingress_names: >-
+      {%- set ns = namespace(names=[]) -%}
+      {%- for entry in k8s_vhosts_entries -%}
+      {%-   set ns.names = ns.names + [entry.namespace ~ '/' ~ entry.name] -%}
+      {%-   if entry.authelia_except_paths -%}
+      {%-     set ns.names = ns.names + [entry.namespace ~ '/' ~ entry.name ~ '-bypass'] -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ ns.names }}
+
+- name: Fail if two Ingresses would have the same name in a namespace
+  ansible.builtin.assert:
+    that:
+      - k8s_vhosts_ingress_names | length == k8s_vhosts_ingress_names | unique | length
+    fail_msg: >-
+      Two vhosts entries give an Ingress the same namespace/name (the bypass Ingress of an entry is called
+      <name>-bypass): {% for n in k8s_vhosts_ingress_names | unique if k8s_vhosts_ingress_names.count(n) > 1 %}{{ n }}
+      {% endfor %}
+    quiet: true
+
+- name: Fail if more than one entry is the catch-all
+  vars:
+    k8s_vhosts_catch_all: "{{ k8s_vhosts_entries | selectattr('enabled') | rejectattr('hosts') | map(attribute='name') | list }}"
+  ansible.builtin.assert:
+    that:
+      - k8s_vhosts_catch_all | length <= 1
+    fail_msg: >-
+      At most one enabled vhosts entry can have hosts: [] (the catch-all, any host): got
+      {{ k8s_vhosts_catch_all | join(', ') }}.
+    quiet: true

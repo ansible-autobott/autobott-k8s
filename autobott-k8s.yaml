@@ -51,3 +51,8 @@
     - media/stash
     - media/xbvr
     - media/romm
+
+    # ===============  Web Vhosts  =============== #
+    # the addresses of the apps and Authelia's Middleware, from one list in the inventory: last, after the roles that
+    # install the apps (an entry whose app is off is skipped)
+    - web-base/vhosts

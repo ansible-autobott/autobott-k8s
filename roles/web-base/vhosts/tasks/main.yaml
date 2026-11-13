@@ -1,0 +1,186 @@
+---
+# ============================================================================================================
+# Vhosts Role
+# ============================================================================================================
+# Binds the addresses of the cluster: the entries of k8s_vhosts become the Ingress of every app (each in the app's
+# namespace) and, for the entries behind Authelia, the forwardAuth Middleware in Authelia's namespace. Runs last in the
+# play, after the roles that install the apps and Authelia. Root looks at the cluster, deletes the Ingresses that no
+# entry renders any more and applies the Middleware (the autobott account can't create Traefik Middlewares); the
+# Ingresses are applied as the deploy user with the autobott account's token, which is admin in every app namespace
+# and refused everywhere else. Ingresses and the Middleware are owned by label (autobott-k8s/vhost) and field manager
+# (autobott-k8s). See roles/web-base/vhosts/defaults/main.yaml for the entries.
+
+- name: Main vhosts deployment
+  tags:
+    - role_k8s_vhosts
+  when: run_role_k8s_vhosts | bool
+  block:
+    - name: The entries, with their defaults, checked
+      ansible.builtin.import_tasks: entries.yaml
+
+    # Root's work: looking at the cluster, deleting, and the Middleware
+    - name: Look at the cluster as root
+      module_defaults:
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+      block:
+        - name: Find the namespaces of the entries
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Namespace
+            name: "{{ item }}"
+          loop: "{{ k8s_vhosts_entries | selectattr('enabled') | map(attribute='namespace') | unique | list }}"
+          register: k8s_vhosts_namespaces
+
+        # An app that is off has no namespace: its entry waits until it is on
+        - name: Skip the entries whose namespace doesn't exist
+          ansible.builtin.debug:
+            msg: "skipped: namespace {{ item.item }} doesn't exist (its app is off)"
+          loop: "{{ k8s_vhosts_namespaces.results | rejectattr('resources') | list }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+        # The autobott account is admin in the namespace: only one that autobott-k8s created
+        - name: Fail if a namespace exists and autobott-k8s didn't create it
+          ansible.builtin.assert:
+            that:
+              - (item.resources | first).metadata.labels['app.kubernetes.io/managed-by'] | default('') == 'autobott-k8s'
+            fail_msg: >-
+              The namespace {{ item.item }} already exists, and autobott-k8s didn't create it (it has no label
+              app.kubernetes.io/managed-by=autobott-k8s): vhosts doesn't bind addresses there. Give the app another
+              namespace, or take the entry out.
+            quiet: true
+          loop: "{{ k8s_vhosts_namespaces.results | selectattr('resources') | list }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+        - name: Keep the entries that are enabled and whose namespace exists
+          ansible.builtin.set_fact:
+            k8s_vhosts_active: >-
+              {{ k8s_vhosts_entries | selectattr('enabled')
+                 | selectattr('namespace', 'in', k8s_vhosts_namespaces.results | selectattr('resources')
+                              | map(attribute='item') | list) | list }}
+
+        - name: Find the Service of each path
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Service
+            namespace: "{{ item.0.namespace }}"
+            name: "{{ item.1.service }}"
+          loop: "{{ k8s_vhosts_active | subelements('paths') }}"
+          loop_control:
+            label: "{{ item.0.namespace }}/{{ item.1.service }}"
+          register: k8s_vhosts_services
+
+        - name: Fail if the Service of a path doesn't exist
+          ansible.builtin.assert:
+            that:
+              - item.resources | length > 0
+            fail_msg: >-
+              The vhosts entry {{ item.item.0.name }} routes {{ item.item.1.path }} to the Service
+              {{ item.item.1.service }}, which doesn't exist in the namespace {{ item.item.0.namespace }}: deploy its
+              app first, or name its Service in the entry's paths (service:).
+            quiet: true
+          loop: "{{ k8s_vhosts_services.results }}"
+          loop_control:
+            label: "{{ item.item.0.namespace }}/{{ item.item.1.service }}"
+
+        # The Ingresses of what is left of the entries, as documents
+        - name: Render the Ingresses
+          ansible.builtin.set_fact:
+            k8s_vhosts_ingresses: >-
+              {{ query('ansible.builtin.template', 'ingress.yaml.j2')
+                 | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
+
+        - name: Find the Ingresses that vhosts owns
+          kubernetes.core.k8s_info:
+            api_version: networking.k8s.io/v1
+            kind: Ingress
+            label_selectors:
+              - autobott-k8s/vhost
+          register: k8s_vhosts_owned
+
+        - name: Find the owned Ingresses that no entry renders any more
+          ansible.builtin.set_fact:
+            k8s_vhosts_stale: >-
+              {%- set ns = namespace(rendered=[], stale=[]) -%}
+              {%- for i in k8s_vhosts_ingresses -%}
+              {%-   set ns.rendered = ns.rendered + [i.metadata.namespace ~ '/' ~ i.metadata.name] -%}
+              {%- endfor -%}
+              {%- for i in k8s_vhosts_owned.resources if (i.metadata.namespace ~ '/' ~ i.metadata.name) not in ns.rendered -%}
+              {%-   set ns.stale = ns.stale + [{'namespace': i.metadata.namespace, 'name': i.metadata.name}] -%}
+              {%- endfor -%}
+              {{ ns.stale }}
+
+        # Before anything is applied: a removed bypass (a path that skipped Authelia) closes even when a later step
+        # fails
+        - name: Delete the Ingresses that no entry renders any more
+          kubernetes.core.k8s:
+            api_version: networking.k8s.io/v1
+            kind: Ingress
+            namespace: "{{ item.namespace }}"
+            name: "{{ item.name }}"
+            state: absent
+          loop: "{{ k8s_vhosts_stale }}"
+          loop_control:
+            label: "{{ item.namespace }}/{{ item.name }}"
+
+        - name: Find the Service of Authelia
+          when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Service
+            namespace: "{{ k8s_vhosts_config.authelia.namespace }}"
+            name: "{{ k8s_vhosts_config.authelia.service }}"
+          register: k8s_vhosts_authelia
+
+        # Traefik doesn't build a route whose Middleware is missing: its requests would go to whatever else answers
+        # the host
+        - name: Fail if Authelia isn't deployed
+          when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
+          ansible.builtin.assert:
+            that:
+              - k8s_vhosts_authelia.resources | length > 0
+            fail_msg: >-
+              {{ k8s_vhosts_active | selectattr('authelia') | map(attribute='name') | join(', ') }} sit behind
+              Authelia, but its Service {{ k8s_vhosts_config.authelia.service }} doesn't exist in the namespace
+              {{ k8s_vhosts_config.authelia.namespace }}: deploy Authelia first (web-base/authelia, run_role_k8s_authelia:
+              true, tag role_k8s_authelia), or set k8s_vhosts.authelia to where it runs.
+            quiet: true
+
+        - name: Apply the forwardAuth Middleware as root
+          when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_vhosts_config.authelia.namespace }}"
+            definition: "{{ lookup('ansible.builtin.template', 'middleware.yaml.j2') | from_yaml }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+
+    - name: Mint a token of the autobott account
+      when: k8s_vhosts_ingresses | length > 0
+      ansible.builtin.import_role:
+        name: k8s_namespaces
+        tasks_from: token
+      vars:
+        k8s_namespaces_deployer: true
+
+    - name: Apply the Ingresses as the deploy user
+      when: k8s_vhosts_ingresses | length > 0
+      become: true
+      become_user: "{{ k8s_config.deploy_user }}"
+      module_defaults:
+        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+      # One resource per loop item, so the output shows which Ingresses changed and --diff shows their diffs.
+      # Server-side apply as autobott-k8s: fields removed from a template are removed from the cluster too, and changes
+      # made by hand (e.g. kubectl edit) are taken back.
+      kubernetes.core.k8s:
+        definition: "{{ item }}"
+        apply: true
+        server_side_apply:
+          field_manager: autobott-k8s
+          force_conflicts: true
+        wait: true
+      loop: "{{ k8s_vhosts_ingresses }}"
+      loop_control:
+        label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
