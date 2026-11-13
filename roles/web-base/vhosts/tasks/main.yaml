@@ -84,6 +84,30 @@
           loop_control:
             label: "{{ item.item.0.namespace }}/{{ item.item.1.service }}"
 
+        # Every check runs before the first change of the cluster (the prune below): a run that fails leaves it as it was
+        - name: Find the Service of Authelia
+          when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Service
+            namespace: "{{ k8s_vhosts_config.authelia.namespace }}"
+            name: "{{ k8s_vhosts_config.authelia.service }}"
+          register: k8s_vhosts_authelia
+
+        # Traefik doesn't build a route whose Middleware is missing: its requests would go to whatever else answers
+        # the host
+        - name: Fail if Authelia isn't deployed
+          when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
+          ansible.builtin.assert:
+            that:
+              - k8s_vhosts_authelia.resources | length > 0
+            fail_msg: >-
+              {{ k8s_vhosts_active | selectattr('authelia') | map(attribute='name') | join(', ') }} sit behind
+              Authelia, but its Service {{ k8s_vhosts_config.authelia.service }} doesn't exist in the namespace
+              {{ k8s_vhosts_config.authelia.namespace }}: deploy Authelia first (web-base/authelia, run_role_k8s_authelia:
+              true, tag role_k8s_authelia), or set k8s_vhosts.authelia to where it runs.
+            quiet: true
+
         # The Ingresses of what is left of the entries, as documents
         - name: Render the Ingresses
           ansible.builtin.set_fact:
@@ -123,29 +147,6 @@
           loop: "{{ k8s_vhosts_stale }}"
           loop_control:
             label: "{{ item.namespace }}/{{ item.name }}"
-
-        - name: Find the Service of Authelia
-          when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
-          kubernetes.core.k8s_info:
-            api_version: v1
-            kind: Service
-            namespace: "{{ k8s_vhosts_config.authelia.namespace }}"
-            name: "{{ k8s_vhosts_config.authelia.service }}"
-          register: k8s_vhosts_authelia
-
-        # Traefik doesn't build a route whose Middleware is missing: its requests would go to whatever else answers
-        # the host
-        - name: Fail if Authelia isn't deployed
-          when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
-          ansible.builtin.assert:
-            that:
-              - k8s_vhosts_authelia.resources | length > 0
-            fail_msg: >-
-              {{ k8s_vhosts_active | selectattr('authelia') | map(attribute='name') | join(', ') }} sit behind
-              Authelia, but its Service {{ k8s_vhosts_config.authelia.service }} doesn't exist in the namespace
-              {{ k8s_vhosts_config.authelia.namespace }}: deploy Authelia first (web-base/authelia, run_role_k8s_authelia:
-              true, tag role_k8s_authelia), or set k8s_vhosts.authelia to where it runs.
-            quiet: true
 
         - name: Apply the forwardAuth Middleware as root
           when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
