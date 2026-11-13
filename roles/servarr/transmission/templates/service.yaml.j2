@@ -5,6 +5,11 @@ apiVersion: v1
 kind: Service
 metadata:
   name: transmission
+  # With sso it has no login of its own: vhosts refuses to route to it outside Authelia
+{% if config.sso | bool %}
+  labels:
+    autobott-k8s/sso: required
+{% endif %}
 spec:
   selector:
     app.kubernetes.io/name: transmission

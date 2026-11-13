@@ -84,6 +84,25 @@
           loop_control:
             label: "{{ item.item.0.namespace }}/{{ item.item.1.service }}"
 
+        # An app that has no login of its own labels its Service autobott-k8s/sso=required (the *arrs always;
+        # transmission, stash and xbvr while their sso is on). The bypass Ingress of an entry behind Authelia is fine: it
+        # skips the login on purpose.
+        - name: Fail if an app without a login of its own is left outside Authelia
+          ansible.builtin.assert:
+            that:
+              - >-
+                item.item.0.authelia | bool
+                or ((item.resources | first).metadata.labels | default({}))['autobott-k8s/sso'] | default('') != 'required'
+            fail_msg: >-
+              The vhosts entry {{ item.item.0.name }} routes {{ item.item.1.path }} to the Service
+              {{ item.item.0.namespace }}/{{ item.item.1.service }}, which has no login of its own (label
+              autobott-k8s/sso=required), but the entry is not behind Authelia: set authelia: true on the entry, or turn
+              the app's own login back on.
+            quiet: true
+          loop: "{{ k8s_vhosts_services.results }}"
+          loop_control:
+            label: "{{ item.item.0.namespace }}/{{ item.item.1.service }}"
+
         # Every check runs before the first change of the cluster (the prune below): a run that fails leaves it as it was
         - name: Find the Service of Authelia
           when: k8s_vhosts_active | selectattr('authelia') | list | length > 0
