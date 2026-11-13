@@ -46,12 +46,6 @@ k8s_defaults:
     service_account: autobott
     token_duration: 1h
 
-  # Domain of the apps: the default of Authelia's cookie and of Zitadel's host (the apps' own addresses are the entries
-  # of k8s_vhosts, role web-base/vhosts). It needs a dot:
-  # Authelia refuses a cookie domain without one. Any *.localhost name reaches the vagrant VM without DNS, hence the
-  # default. On a real host set your own, e.g. k8s: {domain: example.com}.
-  domain: k3s.localhost
-
   # Ingress controller: the IngressClass of the app Ingresses, and the controller pods that the app
   # NetworkPolicies let in
   ingress:
@@ -79,7 +73,7 @@ k8s_defaults:
   timezone: ""
 
 # The merged settings (k8s_defaults + k8s) that every role reads. The tasks of this role also set it as a fact, but
-# an app role run alone (-t role_k8s_<app>) reads it for its default host before any of them ran.
+# an app role run alone (-t role_k8s_<app>) reads it in its defaults (e.g. https_port) before any of them ran.
 k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
 
 # How the roles reach the API: the module_defaults of the kubernetes.core modules, derived from the settings above

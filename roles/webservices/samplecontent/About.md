@@ -10,13 +10,13 @@ also the smallest app role of the repo, the starting point for new ones: copy it
 ## Decisions
 
 - **No Ingress here:** its address is its own entry in `k8s_vhosts.entries` (`roles/web-base/vhosts`), with
-  `namespace: samplecontent`, `link: false` (it doesn't list itself) and, as a rule, the cluster domain as its host:
+  `namespace: samplecontent`, `link: false` (it doesn't list itself) and, as a rule, the bare domain of the apps as its host:
   on the vagrant VM `http://k3s.localhost:8083/`, which redirects to `https://k3s.localhost:8446/`. With `hosts: []`
   it is the catch-all instead: no host and the lowest priority, so it answers every request no other Ingress
   matches.
 - **No login:** the front page is not behind Authelia unless its entry says `authelia: true`, and with
   `show_services` the list of apps is public too. On a public host where the names of the apps should stay private,
-  set `show_services: false`. Authelia's default rule (`*.<domain>`) doesn't cover the domain itself anyway.
+  set `show_services: false`. An Authelia rule on `*.<domain>` doesn't cover the bare domain anyway.
 - **NetworkPolicy:** only the ingress controller reaches the page.
 - **A new page rolls the pod:** the Deployment carries a checksum of the page, so a changed list shows at once.
 

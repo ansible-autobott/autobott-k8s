@@ -34,8 +34,9 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
   `bcrypt` in `requirements.txt`) otherwise: both give the same hash on every run, but not the same as each other, so
   the first run from a controller of the other kind restarts Authelia once.
 - **Cookies and rules, in the bare-OS shape:**
-  - `cookies` (`name`, `domain`, `authelia_url`): one session cookie per domain. The default is one cookie on the
-    cluster domain (`k8s.domain`), with the portal at `https://auth.<domain>`. The portal's Ingress is the `authelia`
+  - `cookies` (`name`, `domain`, `authelia_url`): one session cookie per domain. The default is one cookie on
+    `k3s.localhost`, with the portal at `https://auth.k3s.localhost`, which fits the vagrant VM: set your own on a real
+    host. The portal's Ingress is the `authelia`
     entry of the vhosts list: write the host of the `authelia_url` there too (nothing checks that they agree). A host
     whose browsers reach HTTPS on another port gives it in `authelia_url` (the vagrant VM:
     `https://auth.k3s.localhost:8446`).
@@ -86,8 +87,8 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
 | `data_dir` | `/var/lib/autobott-k8s/authelia` | `/data`: the SQLite database and `notification.txt` (claim `data`) |
 | `secrets.session`, `secrets.storage_encryption_key` | `""` | required, inventory secrets; storage key 20+ characters |
 | `users` | `[]` | required: `{username, password, email, displayname?, groups?, disabled?, salt?}` |
-| `cookies` | `authelia_session` on `<k8s.domain>`, `https://auth.<k8s.domain>` | `{name, domain, authelia_url}` |
-| `rules` | `*.<k8s.domain>`: `one_factor` | `{domain, policy, groups?, resources?}`; no match: denied |
+| `cookies` | `authelia_session` on `k3s.localhost`, `https://auth.k3s.localhost` | `{name, domain, authelia_url}` |
+| `rules` | `*.k3s.localhost`: `one_factor` | `{domain, policy, groups?, resources?}`; no match: denied |
 | `timeout` | `{inactivity: 10m, expiration: 1h, remember_me: 1M}` | session lifetimes |
 | `totp_issuer` | `Authelia` | issuer shown in the TOTP apps |
 | `smtp` | `address: ""`: no mail, `notification.txt` | `{address, timeout, username, password, sender, identifier}` |

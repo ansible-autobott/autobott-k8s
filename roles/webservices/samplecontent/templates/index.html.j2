@@ -46,11 +46,11 @@
 {% endif %}
     <h2>This page</h2>
     <p>You reached it through the cluster ingress:</p>
-    <p class="flow">Ingress ({{ k8s_config.ingress.class }}) &rarr; Service <code>index</code> &rarr; nginx pod</p>
+    <p class="flow">Ingress ({{ k8s_config.ingress.class }}) &rarr; Service <code>samplecontent</code> &rarr; nginx pod</p>
     <p>Ansible deployed it into the <code>{{ k8s_samplecontent_config.namespace }}</code> namespace as the
       unprivileged <code>{{ k8s_config.deploy_user }}</code> user, with a short-lived token of the account
       <code>{{ k8s_config.deployer.service_account }}</code>, which is admin only in the namespaces of the apps.</p>
-    <p>The nginx pod serves this page from the ConfigMap <code>index</code>. Copy the role
+    <p>The nginx pod serves this page from the ConfigMap <code>samplecontent</code>. Copy the role
       <code>webservices/samplecontent</code> to deploy your own app, or set <code>k8s_samplecontent.state: absent</code> to remove
       this page.</p>
     <footer>autobott-k8s {{ autobott_k8s_version }}</footer>

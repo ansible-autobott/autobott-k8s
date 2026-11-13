@@ -124,24 +124,25 @@ on the node, and how that was checked: `roles/_helpers/k8s_namespaces/About.md`.
 - **The Ingresses are not in the app roles:** they are in `web-base/vhosts`, whose manifests set `metadata.namespace`
   themselves, because one task applies Ingresses of many namespaces.
 
-## Domain
+## Addresses
 
-`k8s.domain` (default `k3s.localhost`) is the domain the apps are meant to answer under. The roles don't route
-anything by it: the host of each app is the `hosts` of its entry in `k8s_vhosts.entries` (`roles/web-base/vhosts`),
-which you write out. The domain is the default of two settings: Authelia's session cookie (and its portal,
-`auth.<domain>`) and Zitadel's public host (`zitadel.<domain>`), the two that apps need in their own config.
+There is no cluster domain setting. The address of each app is the `hosts` of its entry in `k8s_vhosts.entries`
+(`roles/web-base/vhosts`), which you write out. The two apps that also need an address in their own configuration have
+their own setting for it: Authelia's `cookies` (the cookie domain and the portal's `authelia_url`) and Zitadel's
+`host`. Write the same hosts in their vhost entries.
 
-- **One domain for a real host:** `k8s: {domain: example.com}` in the host's inventory, and the same host names in the
-  vhost entries. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
-- **One domain for all the apps:** a single cookie on the domain can then cover them all, which is what Authelia's
-  single sign-on needs. A cookie domain needs a dot (Authelia refuses one without), so the domain needs one too.
-- **The default fits the vagrant VM:** browsers and curl resolve every `*.localhost` name to the local machine, so
+- **A real host:** set the hosts of the vhost entries, Authelia's `cookies` and `rules`, and Zitadel's `host` in the
+  host's inventory. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
+- **One cookie domain for the protected apps:** Authelia's single sign-on covers the apps under a cookie's domain, so
+  put them under one (or give Authelia one cookie per domain). A cookie domain needs a dot: Authelia refuses one
+  without.
+- **The defaults fit the vagrant VM:** browsers and curl resolve every `*.localhost` name to the local machine, so
   `http://<app>.k3s.localhost:8083/` reaches the VM (vagrant forwards 8083 to the same port there, Traefik's HTTP
   port) without DNS. Plain `localhost` would have no dot, hence `k3s.localhost`.
-- **`k8s_config` is also a default of this role:** the app roles' defaults read `k8s_config.domain`, and their config
-  merge runs before `_helpers/k8s_namespaces` sets `k8s_config` as a fact. As a role default (the same merge of
-  `k8s_defaults` and `k8s`) it resolves in an app role that runs alone (`-t role_k8s_<app>`), when no task of this
-  role has run.
+- **`k8s_config` is also a default of this role:** some app roles' defaults read it (e.g. `k8s_config.ingress.https_port`),
+  and their config merge runs before `_helpers/k8s_namespaces` sets `k8s_config` as a fact. As a role default (the same
+  merge of `k8s_defaults` and `k8s`) it resolves in an app role that runs alone (`-t role_k8s_<app>`), when no task of
+  this role has run.
 
 ## Single sign-on
 
@@ -157,7 +158,7 @@ cluster setting for it any more (`k8s.sso` and `k8s_sso_middleware_ref` are gone
   kubeconfig. The account can create Ingresses, which is all a protected app needs.
 - **Traefik asks Authelia about every request** of a route behind the Middleware and passes it on only when Authelia
   approves; a browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's
-  domain, by default `k8s.domain`.
+  domain.
 - **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
   requests go to whatever else answers the host (a catch-all such as the front page without a host, or Traefik's
   404): the app is unreachable, and nothing says why. So `web-base/vhosts` checks that Authelia's Service exists
@@ -172,7 +173,7 @@ cluster setting for it any more (`k8s.sso` and `k8s_sso_middleware_ref` are gone
   before its `sso` was on; role `_helpers/k8s_sso_guard`). Its Ingress comes back last, from `web-base/vhosts`, behind
   Authelia: until then the app has no address, and the check above refuses an entry without `authelia: true`.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
-  `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
+  `https://<host>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
   same port there, Traefik's HTTPS port), with Traefik's self-signed certificate. Where the cluster redirects HTTP
   to HTTPS (autobott's `k3s.https_redirect`, on for the vagrant VM), plain HTTP gets there too; without the redirect
   Authelia refuses it (`400`).

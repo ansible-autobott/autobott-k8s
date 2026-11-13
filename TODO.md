@@ -84,8 +84,6 @@ and `todo list --json` cover the common actions — run `todo --help`.
 
 ## Cluster checks and conventions
 
-- [ ] Validate k8s.domain
-  Nothing checks it: an invalid domain fails closed (a bad Ingress host, or Authelia's cookie assert), but with an indirect message.
 - [ ] Merge k8s_config in one place
   The role default k8s_config (roles/base/k8s_access/defaults/main.yaml) makes the "Set merged k8s configuration" set_facts in roles/base/k8s_access/tasks/main.yaml and roles/_helpers/k8s_namespaces/tasks/main.yaml redundant.
 - [ ] Use \Z in the other $-anchored asserts

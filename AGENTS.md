@@ -179,7 +179,7 @@ Key rules:
   is an entry in `k8s_vhosts.entries` in the inventory (`roles/web-base/vhosts/About.md`): `name`, `namespace`,
   `hosts`, and `paths`, `authelia`, `https_only` where needed. No entry, no address. The host setting an app keeps only
   because it needs it in its own config (Zitadel's `host`, Authelia's `authelia_url`) is written again in the entry:
-  nothing checks that they agree. The cluster domain `k8s.domain` is only the default of those (see "Domain" in
+  nothing checks that they agree. There is no cluster domain setting (see "Addresses" in
   `roles/base/k8s_access/About.md`)
 - An app whose login is the cluster's Authelia labels its Service `autobott-k8s/sso: required`: the *arrs always,
   transmission and xbvr with `sso: true` (their own login goes off), and stash with `sso: true` (it has no login

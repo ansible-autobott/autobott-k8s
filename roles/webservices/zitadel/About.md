@@ -133,7 +133,7 @@ Checked on the vagrant VM on 2026-11-06:
 | `first_instance.admin` | `username: zitadel-admin` | `{username, password, first_name, last_name, email}`; `password` required, inventory secrets |
 | `first_instance.registration` | `false` | self-registration on the login page |
 | `https_port` | `k8s.ingress.https_port` (`443`) | port of Zitadel's URLs |
-| `host` | `zitadel.<k8s.domain>` | Zitadel's public host (`ExternalDomain`); write the same host in its vhost entry |
+| `host` | `zitadel.k3s.localhost` | Zitadel's public host (`ExternalDomain`); write the same host in its vhost entry |
 | `resources`, `login_resources` | 50m / 256Mi, 1Gi limit; 10m / 128Mi, 512Mi limit | `resources` also for the init container |
 
 | File | Purpose |
