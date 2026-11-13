@@ -56,11 +56,6 @@ k8s_romm_defaults:
     screenscraper_pw: ""
     retroachievements_api_key: ""
 
-  ingress:
-    # Host RomM answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
-    # http://romm.k3s.localhost:8083/
-    host: "romm.{{ k8s_config.domain }}"
-
   resources:
     requests:
       cpu: 50m

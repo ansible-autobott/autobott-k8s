@@ -12,9 +12,6 @@ k8s_namespaces_pod_security: baseline
 k8s_namespaces_state: present
 # Host directories the app mounts, as local PersistentVolumes: see the header of tasks/main.yaml
 k8s_namespaces_volumes: []
-# true when the app's Ingresses sit behind the cluster's Authelia (k8s_sso_middleware_ref): root then refuses to
-# deploy the app while the Middleware doesn't exist
-k8s_namespaces_sso: false
 # false for a namespace the autobott account must never work in (the shared PostgreSQL's): root doesn't bind the
 # account to it and mints no token, so the role applies its manifests as root
 k8s_namespaces_deployer: true

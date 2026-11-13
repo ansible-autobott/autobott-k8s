@@ -68,8 +68,6 @@
         k8s_namespaces_pod_security: restricted
         k8s_namespaces_state: "{{ k8s_stash_config.state }}"
         k8s_namespaces_volumes: "{{ k8s_stash_volumes }}"
-        # with sso the Ingress references Authelia's Middleware: root checks that it exists
-        k8s_namespaces_sso: "{{ k8s_stash_config.sso | bool }}"
 
     - name: Deploy as the deploy user
       when: k8s_stash_config.state == 'present'
@@ -82,10 +80,7 @@
         # Deployment that mounts them (wait: true waits for its pod). The manifests don't set the namespace: the
         # task does. Same apply as roles/webservices/samplecontent.
         # The NetworkPolicies go first: stash has no login until one is set in its own UI, and no pod may start
-        # unisolated. The Ingress and the Deployment follow sso. With it, the Ingress goes first: a pod without a
-        # login never runs behind an Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first,
-        # only to follow the convention of the roles with sso (base/k8s_access): stash's Deployment is the same
-        # either way, and a login set in its own UI stays.
+        # unisolated. The routing (Ingress) is web-base/vhosts', not applied here.
         - name: Apply the stash manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_stash_config.namespace }}"
@@ -108,5 +103,4 @@
               - netpol.yaml.j2
               - pvc.yaml.j2
               - service.yaml.j2
-              - "{{ 'ingress.yaml.j2' if k8s_stash_config.sso | bool else 'deployment.yaml.j2' }}"
-              - "{{ 'deployment.yaml.j2' if k8s_stash_config.sso | bool else 'ingress.yaml.j2' }}"
+              - deployment.yaml.j2

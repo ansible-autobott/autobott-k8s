@@ -8,7 +8,7 @@ spec:
   accessModes:
     - ReadWriteOnce
   storageClassName: ""
-  volumeName: {{ k8s_config.sso.namespace }}-data
+  volumeName: {{ k8s_authelia_config.namespace }}-data
   resources:
     requests:
       storage: 1Gi

@@ -76,8 +76,6 @@
         k8s_namespaces_name: "{{ k8s_transmission_config.namespace }}"
         k8s_namespaces_pod_security: restricted
         k8s_namespaces_state: "{{ k8s_transmission_config.state }}"
-        # with sso the Ingress references Authelia's Middleware: root checks that it exists
-        k8s_namespaces_sso: "{{ k8s_transmission_config.sso | bool }}"
         k8s_namespaces_volumes:
           - name: config
             path: "{{ k8s_transmission_config.config_dir }}"
@@ -101,10 +99,8 @@
         # ConfigMap and the claims before the Deployment and the CronJob that use them (wait: true waits for the
         # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/samplecontent;
         # the Secrets are applied with no_log.
-        # The NetworkPolicies go first: with sso the RPC has no login, and no pod may start unisolated. The Ingress and
-        # the Deployment follow sso. With it, the Ingress goes first: a pod without a login never runs behind an
-        # Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first: turning sso off brings the
-        # RPC login back before the Middleware goes.
+        # The NetworkPolicies go first: with sso the RPC has no login, and no pod may start unisolated. The routing
+        # (Ingress) is web-base/vhosts', not applied here.
         - name: Apply the transmission manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_transmission_config.namespace }}"
@@ -129,6 +125,5 @@
               - configmap.yaml.j2
               - pvc.yaml.j2
               - service.yaml.j2
-              - "{{ 'ingress.yaml.j2' if k8s_transmission_config.sso | bool else 'deployment.yaml.j2' }}"
-              - "{{ 'deployment.yaml.j2' if k8s_transmission_config.sso | bool else 'ingress.yaml.j2' }}"
+              - deployment.yaml.j2
               - cronjob.yaml.j2

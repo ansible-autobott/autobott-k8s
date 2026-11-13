@@ -95,15 +95,12 @@ k8s_servarr:
       path: /srv/downloads
       create: true
   apps:
-    # The test of the bypass setting: sonarr's /api skips Authelia, so the API key is all it asks for (without it: 401).
-    # The rest of sonarr, and every path of the other apps, stays behind Authelia.
+    # sonarr's /api skips Authelia (authelia_except_paths of its vhost entry below), so the API key is all it asks for
     sonarr:
       state: present
       volumes:
         - media
         - downloads
-      bypass:
-        - /api
     radarr:
       state: present
       volumes:

@@ -2,8 +2,8 @@
 # ============================================================================================================
 # Sample Content Role
 # ============================================================================================================
-# The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service and an Ingress,
-# with links to the apps of the other roles (show_services). Root bootstraps the namespace and mints a deployer token
+# The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service (its Ingress is
+# web-base/vhosts'), with links to the apps of the other roles (show_services). Root bootstraps the namespace and mints a deployer token
 # (role _helpers/k8s_namespaces); the manifests are then applied as the unprivileged deploy user with that token.
 # See roles/_helpers/k8s_namespaces/About.md and About.md.
 
@@ -85,5 +85,4 @@
               - configmap.yaml.j2
               - deployment.yaml.j2
               - service.yaml.j2
-              - ingress.yaml.j2
               - netpol.yaml.j2

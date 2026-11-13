@@ -1,6 +1,6 @@
 {% set config = k8s_zitadel_config %}
 {# Zitadel's URL as browsers reach it, the port left out on HTTPS's own: what Zitadel itself builds from its config #}
-{% set external_url = 'https://' ~ config.ingress.host
+{% set external_url = 'https://' ~ config.host
                       ~ ('' if config.https_port | int == 443 else ':' ~ config.https_port | int) %}
 {#
   Zitadel's connection to its database: the variable it reads -> the key of db-operator's Secret zitadel-database that
@@ -178,7 +178,7 @@ spec:
               value: "{{ external_url }}"
             # Its calls go through the Service, not the ingress: they name the instance's host, as browsers do
             - name: CUSTOM_REQUEST_HEADERS
-              value: "Host:{{ config.ingress.host }},X-Forwarded-Proto:https"
+              value: "Host:{{ config.host }},X-Forwarded-Proto:https"
             # Signs the login UI's session cookie
             - name: ZITADEL_SESSION_COOKIE_SECRET
               valueFrom:

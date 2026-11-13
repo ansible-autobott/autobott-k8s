@@ -92,5 +92,4 @@
               - pvc.yaml.j2
               - deployment.yaml.j2
               - service.yaml.j2
-              - ingress.yaml.j2
               - netpol.yaml.j2

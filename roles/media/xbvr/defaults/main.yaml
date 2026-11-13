@@ -34,9 +34,9 @@ k8s_xbvr_defaults:
   # stores absolute paths into it. Root creates it, owned by uid:gid, mode 0750.
   data_dir: /var/lib/autobott-k8s/xbvr
 
-  # true: behind the cluster's Authelia (role web-base/authelia, run_role_k8s_authelia), which logs the user in for
-  # every protected app: xbvr is then used at https://<ingress.host>/. It replaces the UI login below, which the role
-  # refuses together with sso. See About.md.
+  # true: xbvr's login is Authelia's, so the Service is labelled autobott-k8s/sso: required, which web-base/vhosts
+  # checks before it routes the app (its entry must then be behind Authelia). It replaces the UI login below, which
+  # the role refuses together with sso. The route itself is the app's entry in k8s_vhosts. See About.md.
   sso: false
 
   # Basic auth of the web UI: set both to turn it on, the password in the inventory secrets
@@ -48,11 +48,6 @@ k8s_xbvr_defaults:
   # Libraries, mounted at their host path: [{name, path, read_only: false, create: false}]. They must exist, unless
   # create: true (root then creates the directory, owned by uid:gid, mode 2770).
   volumes: []
-
-  ingress:
-    # Host xbvr answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
-    # http://xbvr.k3s.localhost:8083/, with sso over HTTPS: https://xbvr.k3s.localhost:8446/
-    host: "xbvr.{{ k8s_config.domain }}"
 
   resources:
     requests:

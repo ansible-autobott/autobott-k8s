@@ -66,11 +66,11 @@ k8s_zitadel_defaults:
   # must be the port browsers use. Default: the cluster setting k8s.ingress.https_port (443 unless set).
   https_port: "{{ k8s_config.ingress.https_port }}"
 
-  ingress:
-    # Host Zitadel answers on, over HTTPS only, in the cluster domain (k8s.domain). Its URLs, the OIDC issuer
-    # included, are https://<host>[:<https_port>]. *.localhost works without DNS on the vagrant VM:
-    # https://zitadel.k3s.localhost:8446/
-    host: "zitadel.{{ k8s_config.domain }}"
+  # Host Zitadel's URLs are built on (ExternalDomain, the forwarded Host), over HTTPS only, in the cluster domain
+  # (k8s.domain). Its URLs, the OIDC issuer included, are https://<host>[:<https_port>]. It must be the host of
+  # Zitadel's entry in k8s_vhosts (role web-base/vhosts, which creates the Ingress). *.localhost works without DNS on
+  # the vagrant VM: https://zitadel.k3s.localhost:8446/
+  host: "zitadel.{{ k8s_config.domain }}"
 
   resources:
     requests:

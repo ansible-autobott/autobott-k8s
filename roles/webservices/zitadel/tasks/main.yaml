@@ -64,13 +64,13 @@
     - name: Fail if the host or the HTTPS port is not valid
       ansible.builtin.assert:
         that:
-          - k8s_zitadel_config.ingress.host | string is match(k8s_zitadel_host_pattern)
+          - k8s_zitadel_config.host | string is match(k8s_zitadel_host_pattern)
           - k8s_zitadel_config.https_port | string is match('^[0-9]{1,5}\\Z')
           - k8s_zitadel_config.https_port | int is ge(1)
           - k8s_zitadel_config.https_port | int is le(65535)
         fail_msg: >-
-          k8s_zitadel.ingress.host must be a host name (lowercase, without scheme or port) and k8s_zitadel.https_port
-          a port number, got '{{ k8s_zitadel_config.ingress.host }}' and '{{ k8s_zitadel_config.https_port }}'.
+          k8s_zitadel.host must be a host name (lowercase, without scheme or port) and k8s_zitadel.https_port
+          a port number, got '{{ k8s_zitadel_config.host }}' and '{{ k8s_zitadel_config.https_port }}'.
         quiet: true
       vars:
         # lowercase DNS labels joined by dots, as an Ingress host
@@ -214,8 +214,8 @@
                   {{ k8s_zitadel_config.namespace }} zitadel -o yaml).
 
         # The Secrets, the ConfigMap and the Services before the Deployments that use them; Zitadel (it sets up its
-        # schemas as it starts), then the login UI (wait: true waits for each pod); the Ingress last, once they answer.
-        # The Secrets are applied with no_log.
+        # schemas as it starts), then the login UI (wait: true waits for each pod). The Secrets are applied with
+        # no_log. The routing (Ingress) is web-base/vhosts', not applied here.
         - name: Apply the rest of the zitadel manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_zitadel_config.namespace }}"
@@ -239,4 +239,3 @@
               - configmap.yaml.j2
               - service.yaml.j2
               - deployment.yaml.j2
-              - ingress.yaml.j2

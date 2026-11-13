@@ -63,13 +63,6 @@ k8s_defaults:
     # HTTPS port differs, e.g. 8446 on autobott's k3s vagrant VM.
     https_port: 443
 
-  # Single sign-on: the cluster's Authelia (role web-base/authelia) runs in this namespace, with the Traefik
-  # forwardAuth Middleware that the Ingresses of the protected apps reference (k8s_sso_middleware_ref). See About.md
-  # ("Single sign-on").
-  sso:
-    namespace: authelia
-    middleware: forwardauth
-
   # Shared PostgreSQL: the CloudNativePG cluster of the role core/postgres, named cluster, in this namespace. The
   # autobott account is refused this namespace; the apps reach the server through db-operator. See About.md ("Shared
   # PostgreSQL").
@@ -102,11 +95,6 @@ k8s_deploy_access:
   host: "{{ k8s_config.api_host }}"
   ca_cert: "{{ k8s_config.ca_cert }}"
   api_key: "{{ k8s_deployer_token.stdout }}"
-
-# The forwardAuth Middleware as a protected app's Ingress names it, in its annotation
-# traefik.ingress.kubernetes.io/router.middlewares. Derived from k8s.sso, so the Authelia role and the app roles agree
-# on it: don't set it.
-k8s_sso_middleware_ref: "{{ k8s_config.sso.namespace }}-{{ k8s_config.sso.middleware }}@kubernetescrd"
 
 # Namespace of the CloudNativePG operator, fixed by its release manifest (role core/postgres): don't set it. Its
 # ServiceAccount reaches every namespace's Secrets and pods, so _helpers/k8s_namespaces refuses it to any app.

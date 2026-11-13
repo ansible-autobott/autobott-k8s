@@ -5,7 +5,7 @@
 # Traefik ends TLS and talks h2c to Zitadel. Browsers reach Zitadel at https://<ExternalDomain>[:<ExternalPort>]:
 # every URL Zitadel builds, the OIDC issuer included, uses it.
 Port: 8080
-ExternalDomain: {{ config.ingress.host | to_json }}
+ExternalDomain: {{ config.host | to_json }}
 ExternalPort: {{ config.https_port | int }}
 ExternalSecure: true
 TLS:

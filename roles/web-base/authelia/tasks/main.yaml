@@ -2,10 +2,10 @@
 # ============================================================================================================
 # Authelia Role
 # ============================================================================================================
-# The cluster's Authelia, in the namespace k8s.sso.namespace. Root bootstraps the namespace, reserves the data
-# directory as a PersistentVolume, mints a deployer token (role _helpers/k8s_namespaces) and creates the
-# forwardAuth Middleware of the protected apps; the manifests are then applied as the unprivileged deploy user with
-# that token. See About.md.
+# The cluster's Authelia, in the namespace k8s_authelia.namespace. Root bootstraps the namespace, reserves the data
+# directory as a PersistentVolume and mints a deployer token (role _helpers/k8s_namespaces); the manifests are then
+# applied as the unprivileged deploy user with that token. The Ingress and the forwardAuth Middleware of the protected
+# apps are web-base/vhosts'. See About.md.
 
 - name: Main authelia deployment
   tags:
@@ -131,7 +131,7 @@
       ansible.builtin.import_role:
         name: k8s_namespaces
       vars:
-        k8s_namespaces_name: "{{ k8s_config.sso.namespace }}"
+        k8s_namespaces_name: "{{ k8s_authelia_config.namespace }}"
         k8s_namespaces_pod_security: restricted
         k8s_namespaces_state: "{{ k8s_authelia_config.state }}"
         k8s_namespaces_volumes:
@@ -140,25 +140,6 @@
             owner: "{{ k8s_authelia_config.uid }}"
             group: "{{ k8s_authelia_config.gid }}"
             mode: "0750"
-
-    # The autobott account can't create Traefik Middlewares (k3s's Traefik doesn't add them to the admin ClusterRole):
-    # root applies it, like the namespace. state: absent deletes it with the namespace.
-    - name: Apply the forwardAuth Middleware as root
-      when: k8s_authelia_config.state == 'present'
-      module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
-      kubernetes.core.k8s:
-        namespace: "{{ k8s_config.sso.namespace }}"
-        definition: "{{ item }}"
-        apply: true
-        server_side_apply:
-          field_manager: autobott-k8s
-          force_conflicts: true
-      loop: >-
-        {{ query('ansible.builtin.template', 'middleware.yaml.j2')
-           | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
-      loop_control:
-        label: "{{ item.kind }}/{{ item.metadata.name }}"
 
     - name: Deploy as the deploy user
       when: k8s_authelia_config.state == 'present'
@@ -173,7 +154,7 @@
         # no_log.
         - name: Apply the authelia manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_config.sso.namespace }}"
+            namespace: "{{ k8s_authelia_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:
@@ -195,5 +176,4 @@
               - pvc.yaml.j2
               - deployment.yaml.j2
               - service.yaml.j2
-              - ingress.yaml.j2
               - netpol.yaml.j2

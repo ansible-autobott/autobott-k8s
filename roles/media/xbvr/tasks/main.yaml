@@ -91,8 +91,6 @@
         k8s_namespaces_pod_security: restricted
         k8s_namespaces_state: "{{ k8s_xbvr_config.state }}"
         k8s_namespaces_volumes: "{{ k8s_xbvr_volumes }}"
-        # with sso the Ingress references Authelia's Middleware: root checks that it exists
-        k8s_namespaces_sso: "{{ k8s_xbvr_config.sso | bool }}"
 
     - name: Deploy as the deploy user
       when: k8s_xbvr_config.state == 'present'
@@ -105,10 +103,8 @@
         # before the Deployment that uses them (wait: true waits for its pod). The manifests don't set the
         # namespace: the task does. Same apply as roles/webservices/samplecontent; the Secret is applied with
         # no_log.
-        # The NetworkPolicies go first: with sso xbvr has no login, and no pod may start unisolated. The Ingress and
-        # the Deployment follow sso. With it, the Ingress goes first: a pod without a login never runs behind an
-        # Ingress that lacks Authelia's Middleware. Without it, the Deployment goes first: turning sso off brings the
-        # UI login back (when ui is set) before the Middleware goes.
+        # The NetworkPolicies go first: with sso xbvr has no login, and no pod may start unisolated. The routing
+        # (Ingress) is web-base/vhosts', not applied here.
         - name: Apply the xbvr manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_xbvr_config.namespace }}"
@@ -132,5 +128,4 @@
               - secret.yaml.j2
               - pvc.yaml.j2
               - service.yaml.j2
-              - "{{ 'ingress.yaml.j2' if k8s_xbvr_config.sso | bool else 'deployment.yaml.j2' }}"
-              - "{{ 'deployment.yaml.j2' if k8s_xbvr_config.sso | bool else 'ingress.yaml.j2' }}"
+              - deployment.yaml.j2

@@ -28,9 +28,6 @@
 #                                Without owner, a shared directory: it must already exist, and root never changes it.
 #                                A state directory belongs to one volume of one namespace: the run fails otherwise.
 #                                With absent, the namespace's PVs are deleted; host directories are never touched.
-#   k8s_namespaces_sso           true when the app's Ingresses sit behind the cluster's Authelia (default false).
-#                                With present, root then looks up the forwardAuth Middleware (k8s.sso) before it
-#                                creates the namespace, and fails the run when it doesn't exist.
 #   k8s_namespaces_deployer      false for a namespace the autobott account must never work in (default true): root
 #                                doesn't bind the account to it and mints no token, and the role applies its
 #                                manifests as root. The shared PostgreSQL's namespace is always refused to the account.
@@ -71,7 +68,6 @@
 #           k8s_whoami_manifests:     # one template per resource kind, in apply order
 #             - deployment.yaml.j2
 #             - service.yaml.j2
-#             - ingress.yaml.j2
 #             - netpol.yaml.j2
 
 # Also set by base/k8s_access, but app roles can run alone (-t role_k8s_<app>)
@@ -162,28 +158,6 @@
   module_defaults:
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   block:
-    # Traefik doesn't build a route whose Middleware is missing: its requests would go to whatever else answers the
-    # host. Root's job, like the rest of the bootstrap: the autobott account can't read Middlewares.
-    - name: Find the forwardAuth Middleware of the cluster's Authelia
-      when: k8s_namespaces_sso | bool
-      kubernetes.core.k8s_info:
-        api_version: traefik.io/v1alpha1
-        kind: Middleware
-        namespace: "{{ k8s_config.sso.namespace }}"
-        name: "{{ k8s_config.sso.middleware }}"
-      register: k8s_namespaces_sso_middleware
-
-    - name: Fail if the apps sit behind an Authelia that isn't deployed
-      when: k8s_namespaces_sso | bool
-      ansible.builtin.assert:
-        that:
-          - k8s_namespaces_sso_middleware.resources | length > 0
-        fail_msg: >-
-          The apps of {{ k8s_namespaces_name }} sit behind the cluster's Authelia, but its Middleware
-          {{ k8s_config.sso.namespace }}/{{ k8s_config.sso.middleware }} doesn't exist: deploy Authelia first
-          (run_role_k8s_authelia: true, tag role_k8s_authelia).
-        quiet: true
-
     - name: Create the namespace {{ k8s_namespaces_name }}
       kubernetes.core.k8s:
         definition:
