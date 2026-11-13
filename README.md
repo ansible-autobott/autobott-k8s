@@ -18,8 +18,11 @@ clusters.
 * deployments as an unprivileged user with a short-lived token that is admin in the app namespaces only:
   never with the cluster admin key
 * dry runs with the diff of every changed resource (`--check --diff`)
+* the addresses of the apps in one list in the inventory (the `web-base/vhosts` role): one Ingress per entry, like
+  AutoBott's Caddy vhosts. The app roles only install the apps
 * single sign-on: one Authelia per cluster in front of the protected apps, through a Traefik forwardAuth
-  Middleware. One login opens them all
+  Middleware that an entry of that list asks for. One login opens them all; an app without a login of its own is not
+  routed outside it
 * cert-manager and db-operator, for the roles that build on them
 * a shared PostgreSQL, run by the CloudNativePG operator: one server for every app that keeps its data in
   PostgreSQL, each app with a login and a database of its own, made by db-operator from the app's `Database` object

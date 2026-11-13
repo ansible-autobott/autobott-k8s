@@ -118,19 +118,20 @@ on the node, and how that was checked: `roles/_helpers/k8s_namespaces/About.md`.
 - Server-side apply with the field manager `autobott-k8s` and `force_conflicts`: fields removed from a template are
   removed from the cluster, and changes made by hand are taken back.
 - **No pruning:** a resource removed from a template stays in the cluster. Delete it by hand, or remove the app
-  (`state: absent`) and deploy it again.
+  (`state: absent`) and deploy it again. The one exception is the Ingresses: `web-base/vhosts` owns them by label and
+  deletes the ones no entry renders any more.
+- **The Ingresses are not in the app roles:** they are in `web-base/vhosts`, whose manifests set `metadata.namespace`
+  themselves, because one task applies Ingresses of many namespaces.
 
 ## Domain
 
-`k8s.domain` (default `k3s.localhost`) is the domain the apps answer under: the default Ingress host of every app
-role is `<app>.<domain>` (`zitadel`, `sonarr`, `radarr`, `lidarr`, `whisparr`, `prowlarr`, `transmission`, `jellyfin`,
-`kavita`, `stash`, `xbvr`, `romm`), and the front page's (samplecontent) is the domain itself. An app's own host
-setting (`ingress.host`, `apps.<app>.host` in the servarr role) still overrides it, and an empty `ingress.host` in the
-front page means "no host":
-the catch-all page.
+`k8s.domain` (default `k3s.localhost`) is the domain the apps are meant to answer under. The roles don't route
+anything by it: the host of each app is the `hosts` of its entry in `k8s_vhosts.entries` (`roles/web-base/vhosts`),
+which you write out. The domain is the default of two settings: Authelia's session cookie (and its portal,
+`auth.<domain>`) and Zitadel's public host (`zitadel.<domain>`), the two that apps need in their own config.
 
-- **One line for a real host:** `k8s: {domain: example.com}` in the host's inventory moves every app to
-  `<app>.example.com`. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
+- **One domain for a real host:** `k8s: {domain: example.com}` in the host's inventory, and the same host names in the
+  vhost entries. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
 - **One domain for all the apps:** a single cookie on the domain can then cover them all, which is what Authelia's
   single sign-on needs. A cookie domain needs a dot (Authelia refuses one without), so the domain needs one too.
 - **The default fits the vagrant VM:** browsers and curl resolve every `*.localhost` name to the local machine, so
@@ -143,36 +144,31 @@ the catch-all page.
 
 ## Single sign-on
 
-`k8s.sso` says where the cluster's single sign-on lives: the namespace of its Authelia (`namespace`, default
-`authelia`) and the name of the Traefik forwardAuth Middleware in it (`middleware`, default `forwardauth`). The
-`web-base/authelia` role deploys both (its About.md covers users, rules and cookies); app roles put their Ingresses
-behind the Middleware.
+The cluster's single sign-on is split in two. `web-base/authelia` installs Authelia (its About.md covers users, rules
+and cookies), in the namespace `k8s_authelia.namespace` (default `authelia`). `web-base/vhosts` puts the apps behind
+it: an entry with `authelia: true` in `k8s_vhosts.entries` gets the Traefik forwardAuth Middleware, which that role
+creates in Authelia's namespace (`roles/web-base/vhosts/About.md`). The app roles know nothing about it. There is no
+cluster setting for it any more (`k8s.sso` and `k8s_sso_middleware_ref` are gone): where Authelia runs is the
+`authelia` setting of `k8s_vhosts`.
 
 - **Root creates the Middleware:** the `autobott` account can't create Traefik Middlewares (Traefik's chart doesn't add
-  its resources to the `admin` ClusterRole: `rbac.aggregateTo: []`), so the Authelia role applies it with the admin
+  its resources to the `admin` ClusterRole: `rbac.aggregateTo: []`), so `web-base/vhosts` applies it with the admin
   kubeconfig. The account can create Ingresses, which is all a protected app needs.
-- **A protected app's Ingress** carries the annotation
-  `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`. `k8s_sso_middleware_ref` is a
-  default of this role, derived from `k8s.sso`: `authelia-forwardauth@kubernetescrd`, the name Traefik gives the
-  Middleware. Don't set it: one setting read by the Authelia role and by the app roles keeps them in agreement, also
-  when an app role runs alone.
-- **Traefik asks Authelia about every request** of such a route and passes it on only when Authelia approves; a
-  browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's domain, by
-  default `k8s.domain`.
+- **Traefik asks Authelia about every request** of a route behind the Middleware and passes it on only when Authelia
+  approves; a browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's
+  domain, by default `k8s.domain`.
 - **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
   requests go to whatever else answers the host (a catch-all such as the front page without a host, or Traefik's
-  404): the app is unreachable, and nothing says why. So a role whose Ingresses reference the Middleware passes
-  `k8s_namespaces_sso: true` to `_helpers/k8s_namespaces` (the servarr role does when an app is present; transmission, xbvr
-  and stash with `sso: true`). Before it creates the namespace, root looks the Middleware up (the account can't read Middlewares) and
-  fails the run when it's missing: deploy Authelia first (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`).
-- **Isolated before it starts:** an app behind Authelia (its own login off) applies its NetworkPolicy and its
-  Ingress before its workload. Otherwise its first pods (a new namespace has no NetworkPolicy) would answer any pod of
-  the cluster, and pods rolled out before their Ingress gets the Middleware would answer through Traefik, without
-  Authelia. An app with an `sso` switch (transmission, xbvr, stash) applies its NetworkPolicy first either way, and
-  orders its Ingress and Deployment by the switch's current value: with `sso: true`, the Ingress first, so turning
-  SSO on never runs a login-less pod behind an Ingress without the Middleware; with `sso: false`, the Deployment
-  first, so turning SSO off brings the app's own login back, where the role sets one (transmission's RPC login,
-  xbvr's `ui`), before the Middleware goes.
+  404): the app is unreachable, and nothing says why. So `web-base/vhosts` checks that Authelia's Service exists
+  before it changes anything, and fails the run when it doesn't: deploy Authelia first (`run_role_k8s_authelia: true`,
+  tag `role_k8s_authelia`).
+- **No app without a login left open:** an app with no login of its own (the *arrs always; transmission, xbvr and
+  stash with `sso: true`) labels its Service `autobott-k8s/sso: required`. `web-base/vhosts` refuses an entry that
+  routes to such a Service without `authelia: true`.
+- **Isolated before it starts:** the app applies its NetworkPolicy before its workload, so its first pods (a new
+  namespace has no NetworkPolicy) never answer any pod of the cluster. The Ingress comes last, from `web-base/vhosts`,
+  after the workload: a pod without a login is not reachable through Traefik before the entry says it is behind
+  Authelia, and the check above refuses an entry that doesn't.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<app>.<domain>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
   same port there, Traefik's HTTPS port), with Traefik's self-signed certificate. Where the cluster redirects HTTP

@@ -53,5 +53,4 @@ as local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host dire
 | `volumes` | `[]` | media: `{name, path, read_only: true, create: false}` |
 | `allowed_namespaces` | `[]` | namespaces allowed to port 8096 |
 | `published_url` | `""` | `JELLYFIN_PublishedServerUrl` |
-| `ingress.host` | `jellyfin.<k8s.domain>` | |
 | `resources` | 100m CPU / 512Mi requested, 4Gi limit | |

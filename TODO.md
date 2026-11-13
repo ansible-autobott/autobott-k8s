@@ -74,9 +74,7 @@ and `todo list --json` cover the common actions — run `todo --help`.
 # Parked one-liners
 
 - [ ] Write \\Z instead of \Z in two Jinja regex literals
-  roles/servarr/servarr/tasks/main.yaml:82 (bypass entries) and roles/web-base/authelia/tasks/main.yaml:75 (salts). Works today; a stricter future Python or Jinja would make both checks refuse valid input (fails closed).
-- [ ] AGENTS.md: stop listing stash among the apps whose own login goes off with sso
-  AGENTS.md:133-138. Stash's Deployment is the same with sso on or off, and a login set in stash's own UI stays.
+  roles/web-base/vhosts/tasks/entries.yaml (the name, host and path checks of an entry) and roles/web-base/authelia/tasks/main.yaml:75 (salts). Works today; a stricter future Python or Jinja would make the checks refuse valid input (fails closed).
 
 # Servarr
 
@@ -91,23 +89,17 @@ and `todo list --json` cover the common actions — run `todo --help`.
 - [ ] Merge k8s_config in one place
   The role default k8s_config (roles/base/k8s_access/defaults/main.yaml) makes the "Set merged k8s configuration" set_facts in roles/base/k8s_access/tasks/main.yaml and roles/_helpers/k8s_namespaces/tasks/main.yaml redundant.
 - [ ] Use \Z in the other $-anchored asserts
-  $ also matches before a trailing newline: the umask checks of the servarr and media roles, transmission's cleanup name and days, romm's db_pass, the volume names (roles/_helpers/k8s_namespaces/tasks/volumes.yaml:32). The bypass regex also accepts // and /./ (harmless: the API server rejects them, or Traefik's path cleaning means they never match).
+  $ also matches before a trailing newline: the umask checks of the servarr and media roles, transmission's cleanup name and days, romm's db_pass, the volume names (roles/_helpers/k8s_namespaces/tasks/volumes.yaml:32). The authelia_except_paths regex of web-base/vhosts also accepts // and /./ (harmless: the API server rejects them, or Traefik's path cleaning means they never match).
 - [ ] Skip the required-setting asserts with state: absent
   Authelia's (secrets, users, cookies, rules), romm's db_pass and app_secret, zitadel's secrets and first admin's password, and transmission's RPC password are checked on removal too, so an app's settings must stay in the inventory to remove it.
 - [ ] Apply the NetworkPolicy first in the roles without SSO
-  jellyfin, kavita, romm and samplecontent apply it last, after their Ingress already exposes them. The usage example in the roles/_helpers/k8s_namespaces/tasks/main.yaml header has the same order, which a protected app must not copy.
+  jellyfin, kavita, romm and samplecontent apply it last, after their workload (their Ingress comes from web-base/vhosts, at the end of the run), so their first pods are not isolated for a moment. The usage example in the roles/_helpers/k8s_namespaces/tasks/main.yaml header has the same order, which an app without a login of its own must not copy.
 - [ ] Make the first --check on a fresh host work
   Pre-existing, every role: the dry runs are server-side and reject objects in a namespace that doesn't exist yet (Authelia's first enablement too), and shared directories that another role would create fail the check.
 - [ ] Restart the pods when a Secret changes
   Only authelia, samplecontent and zitadel have a checksum annotation. Transmission, romm and xbvr need a manual restart, and until then transmission's cleanup silently finds nothing to clean.
-- [ ] Evaluate sso once in the apply-order lines of transmission, xbvr and stash
-  Each tasks/main.yaml repeats the condition on two paired lines (transmission :136-137, xbvr :139-140, stash :115-116). Maintainability only.
-- [x] roles/_helpers/k8s_namespaces/About.md: mention the Middleware check under App deployment
-  Done with the split of the k8s role (2026-11-13): the "Behind single sign-on" bullet.
 - [ ] Keep app namespaces from publishing host ports
   From the k3s review in autobott (its TODO [5]): the ClusterRole admin lets the autobott account create NodePort and LoadBalancer Services, which ServiceLB and kube-proxy publish on the node before UFW sees the traffic. Fix in _helpers/k8s_namespaces: a ResourceQuota per app namespace with services.loadbalancers: "0" and services.nodeports: "0" (admin cannot edit quotas). The other half (spec.externalIPs, the DenyServiceExternalIPs admission plugin) belongs to the k3s role.
-- [ ] Move the Authelia check out of _helpers/k8s_namespaces
-  _helpers/k8s_namespaces does more than provide the app's namespace: the Middleware check would sit better in web-base/authelia, as a task file that the app roles import. Left for later on 2026-11-03: it changes every app role's imports. (The PostgreSQL part moved out with db-operator: the apps declare their own databases.)
 - [ ] Drop the one-time cleanups of the access split
   In the release after next: the block "Remove the account's former name" in roles/base/k8s_access/tasks/main.yaml (autobott-deployer and its bindings), and in autobott's k3s role the two tasks that remove kubeops and /etc/autobott-k8s.
 - [ ] Switch k3s from Calico back to flannel (autobott's k3s role)

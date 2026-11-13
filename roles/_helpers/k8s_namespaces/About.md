@@ -6,7 +6,6 @@ Every app role imports this role before it deploys (`import_role: name: k8s_name
 header of `tasks/main.yaml`; `ansible.cfg` puts `roles/_helpers` on the role path). It does the root side of deploying one app, with the admin login (`k8s_admin_access`):
 - creates the app's namespace, and only its own (see "What keeps the account from being root");
 - lets the `autobott` account work in it, and mints a short-lived token of that account;
-- for an app behind single sign-on, checks first that the cluster's Authelia Middleware exists;
 - turns the app's host directories into local PersistentVolumes reserved for its claims (`tasks/volumes.yaml`);
 - or, with `k8s_namespaces_state: absent`, deletes the namespace and those PersistentVolumes.
 
@@ -21,7 +20,6 @@ vars of the import:
 | `k8s_namespaces_pod_security` | `baseline` | or `restricted`; `privileged` is refused |
 | `k8s_namespaces_state` | `present` | `absent` deletes the namespace with everything in it |
 | `k8s_namespaces_volumes` | `[]` | host directories, see "Host directories" below |
-| `k8s_namespaces_sso` | `false` | `true` for an app behind the cluster's Authelia |
 | `k8s_namespaces_deployer` | `true` | `false` for a namespace the account must never work in |
 
 ## App deployment: the `autobott` account
@@ -43,8 +41,8 @@ Ansible never deploys apps with the admin kubeconfig:
 - **A namespace without the account:** with `k8s_namespaces_deployer: false` root doesn't bind the account to the
   namespace and mints no token; the role applies its manifests with `k8s_admin_access` itself. Only the shared
   PostgreSQL uses it (see "Shared PostgreSQL" in `roles/base/k8s_access/About.md`).
-- **Behind single sign-on:** with `k8s_namespaces_sso: true`, root looks the Authelia Middleware up before it creates
-  the namespace, and fails the run when it's missing (see "Single sign-on" in `roles/base/k8s_access/About.md`).
+- **Only the token:** `web-base/vhosts` deploys into namespaces it doesn't create, so it imports this role with
+  `tasks_from: token` and gets only the 1h token of the account (`tasks/token.yaml`).
 
 What keeps the account from being root on the node (namespace admin alone would be):
 
@@ -177,5 +175,6 @@ autobott-k8s makes on the host ("Only the API" in `roles/base/k8s_access/About.m
 | File | Purpose |
 |------|---------|
 | `defaults/main.yaml` | The inputs, set per app in the vars of the import |
-| `tasks/main.yaml` | The app's namespace (only its own), the account's access to it, a 1h token of the account, the Authelia Middleware check; or deletes the namespace |
+| `tasks/main.yaml` | The app's namespace (only its own), the account's access to it, a 1h token of the account; or deletes the namespace |
+| `tasks/token.yaml` | Imported by `tasks/main.yaml`, and alone by `web-base/vhosts`: the 1h token of the account |
 | `tasks/volumes.yaml` | Imported by `tasks/main.yaml`: the app's host directories as local PVs reserved for its claims |

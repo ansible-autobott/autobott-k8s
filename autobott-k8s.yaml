@@ -29,12 +29,12 @@
     - core/postgres
 
     # ===============  Web Base  =============== #
-    # single sign-on (Authelia and the forwardAuth Middleware): before the apps that sit behind it
+    # single sign-on (Authelia only; its Middleware is web-base/vhosts'): before the apps that sit behind it
     - web-base/authelia
 
     # ===============  Web  =============== #
-    # the cluster's front page, with links to the apps of the other roles: it reads their settings from the inventory,
-    # so its place in the play doesn't matter
+    # the cluster's front page, with links to the apps of the vhosts list: it reads that list from the inventory, so
+    # its place in the play doesn't matter
     - webservices/samplecontent
     # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
     - webservices/zitadel

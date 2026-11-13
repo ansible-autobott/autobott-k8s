@@ -4,30 +4,26 @@
 
 Deploys Authelia (`ghcr.io/authelia/authelia`), the cluster's single sign-on: one login for every app behind it, like
 Caddy's `forward_auth` and Authelia in front of the media apps on autobott's bare-OS hosts
-(`../autobott/roles/web-base/authelia`). It runs in the namespace `k8s.sso.namespace` (`authelia`), next to the Traefik
-forwardAuth Middleware that the protected apps' Ingresses reference. Its database stays in a host directory, reserved
-for the namespace as a local PersistentVolume (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local
-PersistentVolumes").
-Users and sessions are its own: nothing is shared with a bare-OS Authelia.
+(`../autobott/roles/web-base/authelia`). It only installs Authelia, in the namespace `k8s_authelia.namespace`
+(`authelia`): its Deployment, Service and NetworkPolicy. It has no Ingress and no Middleware: both come from
+`web-base/vhosts` (`roles/web-base/vhosts/About.md`), from the entries in the inventory. Its database stays in a host
+directory, reserved for the namespace as a local PersistentVolume (`roles/_helpers/k8s_namespaces/About.md`, "Host
+directories: local PersistentVolumes"). Users and sessions are its own: nothing is shared with a bare-OS Authelia.
 
 ## Decisions
 
 - **One Authelia per cluster:** every protected app of the cluster shares it, so one login and one session cookie
   cover all the apps under the cookie's domain. On with `run_role_k8s_authelia` (default `false`). In
   `autobott-k8s.yaml` it runs after `k8s` and before the apps.
-- **One forwardAuth Middleware, created by root:** the Middleware `forwardauth` sends every request of a protected
-  route to Authelia's Service (`http://authelia.<namespace>.svc.cluster.local:9091/api/authz/forward-auth`), and
-  Traefik passes the request on only when Authelia approves, with the `Remote-User`, `Remote-Groups`, `Remote-Email`
-  and `Remote-Name` headers of Authelia's answer. Authelia sends a browser that isn't logged in to its portal. Root
-  applies the Middleware with the admin kubeconfig: the autobott account can't create Traefik Middlewares (k3s's
-  Traefik chart doesn't add them to the `admin` ClusterRole). A protected app's Ingress references it with
-  `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`
-  (`authelia-forwardauth@kubernetescrd`). Differences between apps (one or two factors, groups) are Authelia rules,
-  not more Middlewares.
-- **The namespace is `k8s.sso.namespace`, not a setting of this role:** the apps' annotation names the Middleware
-  after its namespace (`<namespace>-<name>@kubernetescrd`), and the Middleware reaches Authelia's Service through it.
-  One cluster setting in `base/k8s_access`, which this role and the app roles both read, keeps them in agreement. To
-  move Authelia, remove it (`state: absent`), set `k8s.sso.namespace`, then deploy it and the protected apps again.
+- **The Middleware and the Ingresses are `web-base/vhosts`':** the forwardAuth Middleware (it sends every request of a
+  protected route to Authelia's Service, `http://authelia.<namespace>.svc.cluster.local:9091/api/authz/forward-auth`)
+  is created by that role, in this role's namespace, when an entry has `authelia: true`. So is the portal's Ingress:
+  the entry `authelia` of `k8s_vhosts.entries`, with `https_only: true` and no `authelia: true` (the portal can't sit
+  behind itself). Differences between apps (one or two factors, groups) are Authelia rules, not more Middlewares.
+- **The namespace is `k8s_authelia.namespace`, and vhosts must know it:** the Middleware lives in Authelia's
+  namespace, and the Ingresses name it after that (`<namespace>-<name>@kubernetescrd`). `k8s_vhosts.authelia.namespace`
+  says where Authelia runs; the two settings have the same default, and nothing carries one to the other. To move
+  Authelia, set both. A run of vhosts fails, before it changes anything, if Authelia's Service isn't where it looks.
 - **Users from the inventory:** `users`, with the fields of the bare-OS `authelia.users` (`username`, `password`,
   `email`, `displayname`, `groups`, `disabled`, `salt`); the passwords go in the inventory secrets. The role hashes
   them with bcrypt, as on bare-OS, but with a salt that stays the same between runs: the user's `salt` (22
@@ -39,9 +35,10 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
   the first run from a controller of the other kind restarts Authelia once.
 - **Cookies and rules, in the bare-OS shape:**
   - `cookies` (`name`, `domain`, `authelia_url`): one session cookie per domain. The default is one cookie on the
-    cluster domain (`k8s.domain`), with the portal at `https://auth.<domain>`. The portal's Ingress answers on the
-    hosts of the `authelia_url`s, without the Middleware: the portal can't sit behind itself. A host whose browsers
-    reach HTTPS on another port gives it in `authelia_url` (the vagrant VM: `https://auth.k3s.localhost:8446`).
+    cluster domain (`k8s.domain`), with the portal at `https://auth.<domain>`. The portal's Ingress is the `authelia`
+    entry of the vhosts list: write the host of the `authelia_url` there too (nothing checks that they agree). A host
+    whose browsers reach HTTPS on another port gives it in `authelia_url` (the vagrant VM:
+    `https://auth.k3s.localhost:8446`).
   - The role refuses what Authelia refuses: an empty `cookies` or `rules` list, a cookie domain without a dot (bare
     `localhost`, hence the `k3s.localhost` default domain), and an `authelia_url` that isn't https or not on the
     cookie's domain or a host under it. Authelia's pod would never get ready, and the run would wait for it.
@@ -51,8 +48,8 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
     domain with a password (`one_factor`).
 - **HTTPS:** Authelia's portal must be https, and its session cookie only travels over HTTPS. Traefik serves every
   Ingress on its `websecure` entry point with its self-signed default certificate: on the vagrant VM the portal is
-  `https://auth.k3s.localhost:8446/` (accept the certificate once). The portal's Ingress answers on `websecure` only
-  (`router.entrypoints`): it takes the password of every protected app, which plain HTTP would carry in clear text.
+  `https://auth.k3s.localhost:8446/` (accept the certificate once). The portal's entry has `https_only: true`
+  (`websecure` only): it takes the password of every protected app, which plain HTTP would carry in clear text.
 - **Authelia itself:**
   - Image pinned to the latest 4.39 release when the role was written (4.39.28; bare-OS pins 4.39.4).
   - SQLite in `data_dir` (`/data/db.sqlite3`): TOTP registrations survive restarts. Sessions live in memory: one
@@ -75,13 +72,15 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
     which Traefik makes itself.
 - **Removing it:** `state: absent` deletes the namespace, with Authelia and the Middleware in it, and its PV
   (`data_dir` stays). Requests to the protected apps then never reach the app: Traefik drops a route whose Middleware
-  is missing, and autobott's host-less catch-all answers.
+  is missing, and autobott's host-less catch-all answers. The next run of `web-base/vhosts` fails while entries still
+  say `authelia: true`: take them out, or deploy Authelia again.
 
 ## Configuration Reference
 
 | Setting (`k8s_authelia.*`) | Default | Purpose |
 |----------------------------|---------|---------|
 | `state` | `present` | `absent` deletes the namespace, the Middleware and the PV (`data_dir` stays) |
+| `namespace` | `authelia` | the namespace; set `k8s_vhosts.authelia.namespace` to the same value |
 | `version` | `4.39.28` | `ghcr.io/authelia/authelia` image tag |
 | `uid`, `gid` | `568`, `568` | user and group Authelia runs as, owner of `data_dir` |
 | `data_dir` | `/var/lib/autobott-k8s/authelia` | `/data`: the SQLite database and `notification.txt` (claim `data`) |
@@ -98,8 +97,9 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
 `smtp` keeps the bare-OS keys and defaults (`timeout: 5s`, `sender: "Authelia <admin@example.com>"`,
 `identifier: localhost`); its password goes in the inventory secrets.
 
-The namespace and the Middleware's name are cluster settings: `k8s.sso.namespace` (`authelia`) and
-`k8s.sso.middleware` (`forwardauth`), see `roles/base/k8s_access/About.md` ("Single sign-on").
+The namespace is `k8s_authelia.namespace` (`authelia`). The Middleware's name and where vhosts looks for Authelia are
+`k8s_vhosts.authelia` (`roles/web-base/vhosts/About.md`); see also `roles/base/k8s_access/About.md` ("Single
+sign-on").
 
 | File | Purpose |
 |------|---------|
@@ -108,6 +108,5 @@ The namespace and the Middleware's name are cluster settings: `k8s.sso.namespace
 | `templates/configmap.yaml.j2`, `templates/secret.yaml.j2` | the configuration; the secrets and the users file |
 | `templates/deployment.yaml.j2` | Authelia, restarted by a checksum when its configuration, users or secrets change |
 | `templates/pvc.yaml.j2` | the claim `data` on root's PV `<namespace>-data` |
-| `templates/service.yaml.j2`, `templates/ingress.yaml.j2` | `authelia:9091`; the portal's Ingress |
+| `templates/service.yaml.j2` | `authelia:9091` |
 | `templates/netpol.yaml.j2` | only the ingress controller gets in |
-| `templates/middleware.yaml.j2` | the forwardAuth Middleware, applied by root |

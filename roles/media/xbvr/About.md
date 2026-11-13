@@ -13,20 +13,20 @@ directory and the libraries stay in host directories, reserved for the namespace
   reaches. The pod reads them at start: new credentials apply after `kubectl -n xbvr rollout restart deploy/xbvr`.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` XBVR is protected like the *arrs, and
   its own login is off.
-  - The Ingress carries the annotation of the forwardAuth Middleware (`k8s_sso_middleware_ref`,
-    `roles/base/k8s_access/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
-    logged in goes to its portal. XBVR answers over HTTPS, at `https://<ingress.host>/` (on the vagrant VM
+  - The role has no Ingress: XBVR's entry in `k8s_vhosts.entries` (`roles/web-base/vhosts/About.md`) must have
+    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `web-base/vhosts`
+    refuses an entry without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
+    isn't logged in goes to its portal. XBVR answers over HTTPS, at the entry's host (on the vagrant VM
     `https://xbvr.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`). Authelia comes
-    first (`run_role_k8s_authelia: true`): root checks that its Middleware exists before it creates the namespace,
-    and fails the run otherwise (`k8s_namespaces_sso`).
+    first (`run_role_k8s_authelia: true`): `web-base/vhosts` fails the run when its Service doesn't exist.
   - SSO replaces the UI login: XBVR gets no `UI_USERNAME`/`UI_PASSWORD`, and the role refuses `ui` credentials
     together with `sso: true` (the run fails, saying to remove `k8s_xbvr.ui`). Moving a host from `ui` to `sso`: drop
     `ui` and set `sso: true`. The role still applies the Secret `xbvr`, without data, so the old login leaves the
     cluster (this repo doesn't prune: a Secret dropped from the templates would keep it).
   - This is safe because only the ingress controller reaches XBVR (the NetworkPolicy, the same with or without
-    `sso`). The role applies the NetworkPolicy first, and the Ingress before the Deployment, so no pod runs without
-    its login before it is isolated and behind Authelia. Turning `sso` off applies the Deployment, which brings the
-    UI login back (when `ui` is set), before the Ingress, which drops the Middleware.
+    `sso`). The role applies the NetworkPolicy first, so no pod runs without its login before it is isolated, and
+    the Ingress comes last, from `web-base/vhosts`. Turning `sso` off applies the Deployment, which brings the UI
+    login back (when `ui` is set); take `authelia: true` off the entry after that run.
   - Clients that can't log in at the portal stop working: the VR players on xbvr's `/deovr` and `/heresphere`
     endpoints (DeoVR, HereSphere) get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login
     gets through where a `one_factor` rule applies (Authelia's default header authorization).
@@ -68,5 +68,4 @@ directory and the libraries stay in host directories, reserved for the namespace
 | `sso` | `false` | behind the cluster's Authelia, over HTTPS; replaces `ui` |
 | `ui` | `{username: "", password: ""}` | basic auth of the web UI: both or neither, neither with `sso` |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
-| `ingress.host` | `xbvr.<k8s.domain>` | |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |

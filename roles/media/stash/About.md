@@ -12,19 +12,18 @@ PersistentVolumes").
 - **Login:** stash has no login until you set one. On the first visit, run the setup wizard and then set a username
   and password in Settings → Security: until then, and without `sso`, stash is open to everyone the ingress reaches.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` stash is protected like the *arrs.
-  - The Ingress carries the annotation of the forwardAuth Middleware (`k8s_sso_middleware_ref`,
-    `roles/base/k8s_access/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
-    logged in goes to its portal. Stash answers over HTTPS, at `https://<ingress.host>/` (on the vagrant VM
+  - The role has no Ingress: stash's entry in `k8s_vhosts.entries` (`roles/web-base/vhosts/About.md`) must have
+    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `web-base/vhosts`
+    refuses an entry without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
+    isn't logged in goes to its portal. Stash answers over HTTPS, at the entry's host (on the vagrant VM
     `https://stash.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`). Authelia comes
-    first (`run_role_k8s_authelia: true`): root checks that its Middleware exists before it creates the namespace,
-    and fails the run otherwise (`k8s_namespaces_sso`).
+    first (`run_role_k8s_authelia: true`): `web-base/vhosts` fails the run when its Service doesn't exist.
   - The switch changes nothing in stash itself: a login set in stash's own UI stays, and with `sso: true` it means
     logging in twice (Authelia, then stash). Leave stash without one (Settings → Security).
   - A stash without a login is safe behind Authelia because only the ingress controller reaches it (the
-    NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, and the Ingress before
-    the Deployment, so no pod runs without its login before it is isolated and behind Authelia. Turning `sso` off
-    applies the Deployment before the Ingress only to follow the convention of the roles with an `sso` switch
-    (`roles/base/k8s_access/About.md`): stash's Deployment is the same either way, and a login set in its own UI stays.
+    NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, so no pod runs before it
+    is isolated, and the Ingress comes last, from `web-base/vhosts`. Stash's Deployment is the same with or without
+    `sso`, and a login set in its own UI stays.
   - Clients that can't log in at the portal stop working: stash API clients (scripts and apps that call `/graphql`
     with stash's API key) get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets
     through where a `one_factor` rule applies (Authelia's default header authorization).
@@ -76,5 +75,4 @@ PersistentVolumes").
 | `config_file` | `config.yml` | config file in `data_dir` |
 | `sso` | `false` | behind the cluster's Authelia, over HTTPS; a login set in stash's own UI stays |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
-| `ingress.host` | `stash.<k8s.domain>` | |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |

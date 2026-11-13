@@ -14,13 +14,16 @@ with a login of its own, which db-operator (`roles/core/db_operator`) makes from
   - `zitadel`: the API, the console (`/ui/console/`) and the OIDC and SAML endpoints;
   - `login`: Zitadel's login UI (v2, Next.js) under `/ui/v2/login`, the login of new Zitadel 4 instances. Zitadel
     releases it with the API under the same tag, so both run `version`.
-- **HTTPS only, one host:** one Ingress on `ingress.host`, on Traefik's `websecure` entry point only, like Authelia's
-  portal. `/ui/v2/login` goes to the login UI, the rest to Zitadel. Traefik talks h2c to Zitadel (an annotation on its
+- **HTTPS only, one host:** the role has no Ingress. Its entry in `k8s_vhosts.entries` (`roles/web-base/vhosts`)
+  has `https_only: true` (Traefik's `websecure` entry point only), like Authelia's portal, and two paths:
+  `/ui/v2/login` to the Service `login`, `/` to `zitadel`. Traefik talks h2c to Zitadel (an annotation on its
   Service), so gRPC clients work through the ingress too. On the vagrant VM: `https://zitadel.k3s.localhost:8446/`.
-- **Its URLs:** Zitadel builds every URL from `ingress.host` and `https_port` (its `ExternalDomain`, `ExternalPort`
-  and `ExternalSecure: true`). The OIDC issuer is `https://<host>[:<https_port>]`, without the port on 443.
-  `https_port` must be the port browsers use: by default the cluster setting `k8s.ingress.https_port` (8446 on the VM). A new host or
-  port takes effect on Zitadel's next start, which moves the instance to it.
+- **Its URLs:** Zitadel builds every URL from `host` and `https_port` (its `ExternalDomain`, `ExternalPort` and
+  `ExternalSecure: true`). The OIDC issuer is `https://<host>[:<https_port>]`, without the port on 443. `host` must
+  be the host of the vhost entry: it is a setting here because Zitadel needs it in its own config, and nothing checks
+  that the two agree. `https_port` must be the port browsers use: by default the cluster setting
+  `k8s.ingress.https_port` (8446 on the VM). A new host or port takes effect on Zitadel's next start, which moves the
+  instance to it.
 - **`init zitadel`, then `start-from-setup`, on every start:** an init container creates or checks Zitadel's schemas
   and tables in its database; then Zitadel migrates them to its version, creates the first instance on an empty
   database, and serves. Both run with Zitadel's own login: the steps of `zitadel init` that need a PostgreSQL admin
@@ -130,7 +133,7 @@ Checked on the vagrant VM on 2026-11-06:
 | `first_instance.admin` | `username: zitadel-admin` | `{username, password, first_name, last_name, email}`; `password` required, inventory secrets |
 | `first_instance.registration` | `false` | self-registration on the login page |
 | `https_port` | `k8s.ingress.https_port` (`443`) | port of Zitadel's URLs |
-| `ingress.host` | `zitadel.<k8s.domain>` | |
+| `host` | `zitadel.<k8s.domain>` | Zitadel's public host (`ExternalDomain`); write the same host in its vhost entry |
 | `resources`, `login_resources` | 50m / 256Mi, 1Gi limit; 10m / 128Mi, 512Mi limit | `resources` also for the init container |
 
 | File | Purpose |
@@ -140,5 +143,5 @@ Checked on the vagrant VM on 2026-11-06:
 | `templates/secret.yaml.j2` | `zitadel` (masterkey, first instance), `login` (key, cookie secret) |
 | `templates/database.yaml.j2` | the `Database` object that db-operator makes Zitadel's database and login from, and the Secret `zitadel-database` |
 | `templates/deployment.yaml.j2` | `zitadel` (with its init container; both read the database login from that Secret) and `login` |
-| `templates/service.yaml.j2`, `templates/ingress.yaml.j2` | `zitadel:8080` (h2c), `login:3000`; the Ingress |
+| `templates/service.yaml.j2` | `zitadel:8080` (h2c), `login:3000` |
 | `templates/netpol.yaml.j2` | the NetworkPolicies |

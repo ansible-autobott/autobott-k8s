@@ -80,9 +80,12 @@ contacted; `base/k8s_access` gathers the few it needs):
    `core/db_operator` (db-operator, whose webhook gets its certificate from cert-manager), `core/postgres` (the shared
    PostgreSQL: the CloudNativePG operator and one cluster, and its entry in db-operator), before the apps that keep
    their data in it
-3. **web base** — `web-base/authelia`: the cluster's single sign-on (Authelia and the forwardAuth Middleware that
-   protected apps reference), before the apps that sit behind it
-4. **app roles** — each deploys one app into its own namespace (`webservices/`, `servarr/`, `media/`)
+3. **web base** — `web-base/authelia`: the cluster's single sign-on (only Authelia: its Deployment, Service and
+   NetworkPolicy), before the apps that sit behind it
+4. **app roles** — each deploys one app into its own namespace (`webservices/`, `servarr/`, `media/`), without an
+   Ingress
+5. **`web-base/vhosts`** — last: one list in the inventory (`k8s_vhosts.entries`) becomes every Ingress of the apps
+   and Authelia's forwardAuth Middleware. An entry whose app is off is skipped
 
 ### Deploy model
 
@@ -91,12 +94,15 @@ Ansible connects over SSH like autobott and talks to the API from the host (it i
   - creates the app's namespace;
   - binds the `autobott` account (`autobott-system/autobott`) to it;
   - turns the app's host directories into local PersistentVolumes reserved for it;
-  - mints a 1h token, kept in memory;
-  - for an app behind single sign-on, first checks that the cluster's Authelia Middleware exists. The account can't
-    create Traefik Middlewares, so root also applies that one (`web-base/authelia`).
+  - mints a 1h token, kept in memory.
 - **the app role** then applies its manifests as the unprivileged `kubeans` user with that token
   (`k8s_deploy_access`). An app that keeps its data in the shared PostgreSQL declares its database in them (a
   db-operator `Database` object): root makes no login for it.
+- **`web-base/vhosts`** does both for the Ingresses. Root checks everything first, deletes the Ingresses that no entry
+  renders any more and applies the Middleware (the account can't create Traefik Middlewares). Then the Ingresses are
+  applied as `kubeans` with a token of the `autobott` account, which is admin in every app namespace and refused
+  everywhere else. Its manifests set `metadata.namespace` themselves, unlike the app roles': one task applies Ingresses
+  of many namespaces.
 
 One exception: the `autobott` account never works in the shared PostgreSQL's namespace (admin there could read every
 app's data), so `core/postgres` applies everything as root (`k8s_namespaces_deployer: false`).
@@ -117,8 +123,9 @@ roles/
   core/          # cluster-wide software: certmanager (cert-manager), db_operator (db-operator: makes the apps'
                  # databases and logins), postgres (the shared PostgreSQL: the CloudNativePG operator and one cluster
                  # for every app)
-  web-base/      # what the web apps build on, as in autobott: authelia (single sign-on, with the forwardAuth
-                 # Middleware of the protected apps)
+  web-base/      # what the web apps build on, as in autobott: authelia (single sign-on: only Authelia), vhosts (the
+                 # addresses: every Ingress and Authelia's forwardAuth Middleware, from one list in the inventory;
+                 # last in the play)
   webservices/   # samplecontent (the cluster's front page, with links to the apps; the template for new app
                  # roles),
                  # zitadel (identity provider with its own login, OIDC and SAML for other apps)
@@ -149,7 +156,7 @@ Key rules:
   (`k8s_config`, `k8s_admin_access`, `k8s_deploy_access`, ...) and what the `_helpers/` roles it imports define. Never
   another role's settings, and never autobott's (`k3s.*`, `linux_basic.*`, `run_role_k3s`): a value both need goes in
   the cluster settings (`k8s.*`) and the inventory sets it. The one exception, listed in the script with its reason:
-  `webservices/samplecontent` reads the app roles' settings for its list of apps
+  `webservices/samplecontent` reads the vhosts settings for its list of apps
 - Every app role has `run_role_k8s_<name>: false` in defaults (opt-in per host)
 - Tasks always use `block:` with `tags: [role_k8s_<name>]` and `when: run_role_k8s_<name> | bool`
 - Use fully-qualified module names (`ansible.builtin.*`, `kubernetes.core.*`)
@@ -163,18 +170,19 @@ Key rules:
   Never mix kinds in one file; several resources of one kind go in its file as `---` documents. The deploy task
   lists the files in apply order (`k8s_<rolename>_manifests`): a ConfigMap, Secret or PVC before the workload that
   uses it
-- Manifests: no `namespace:` (the task sets it); ClusterIP Services behind an Ingress (class
-  `k8s_config.ingress.class`); a NetworkPolicy that only lets the ingress controller in; non-root pods with a
-  read-only root filesystem and no ServiceAccount token
-- An app's default Ingress host is `<app>.{{ k8s_config.domain }}`, in the cluster domain `k8s.domain` (see "Domain"
-  in `roles/base/k8s_access/About.md`); the app's own host setting overrides it. The front page (samplecontent) answers on
-  the domain itself
-- An app behind the cluster's Authelia turns its own login off, annotates its Ingress with
-  `traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}`, passes `k8s_namespaces_sso: true`
-  in the `_helpers/k8s_namespaces` import, and applies its NetworkPolicy and Ingress before its workload (see "Single
-  sign-on" in `roles/base/k8s_access/About.md`). An app with an `sso` switch (transmission, xbvr, stash) does this only while the switch is
-  on; it applies its NetworkPolicy first either way, and orders Ingress and Deployment by the switch's current value:
-  Ingress first with `sso: true`, Deployment first with `sso: false`
+- Manifests: no `namespace:` (the task sets it; `web-base/vhosts` is the exception); ClusterIP Services; a
+  NetworkPolicy that only lets the ingress controller in; non-root pods with a read-only root filesystem and no
+  ServiceAccount token
+- **An app role has no Ingress**, no host setting for routing and no reference to Authelia's Middleware. Its address
+  is an entry in `k8s_vhosts.entries` in the inventory (`roles/web-base/vhosts/About.md`): `name`, `namespace`,
+  `hosts`, and `paths`, `authelia`, `https_only` where needed. No entry, no address. The host setting an app keeps only
+  because it needs it in its own config (Zitadel's `host`, Authelia's `authelia_url`) is written again in the entry:
+  nothing checks that they agree. The cluster domain `k8s.domain` is only the default of those (see "Domain" in
+  `roles/base/k8s_access/About.md`)
+- An app with no login of its own, because the cluster's Authelia stands in front (the *arrs always; transmission,
+  xbvr and stash with `sso: true`), labels its Service `autobott-k8s/sso: required`. `web-base/vhosts` refuses an
+  entry that routes to such a Service without `authelia: true`. The app applies its NetworkPolicy before its
+  workload; the Ingress comes last, from vhosts (see "Single sign-on" in `roles/base/k8s_access/About.md`)
 - Host directories (app data, media): pass them to `_helpers/k8s_namespaces` as `k8s_namespaces_volumes`, which turns
   each into a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim
   (`volumeName: <namespace>-<claim>`). Never `hostPath`. See "Host directories: local PersistentVolumes" in
@@ -208,7 +216,7 @@ inventory vagrant generates.
 ## Adding a New Role
 
 1. Copy `roles/webservices/samplecontent` to `roles/<category>/<rolename>/`, without its service list (`show_services`,
-   `https_port` and the task that lists the apps)
+   `https_port` and the task that lists the apps) and without its Ingress (there is none: see step 7)
 2. In defaults: `run_role_k8s_<rolename>: false`, `k8s_<rolename>: {}` and `k8s_<rolename>_defaults` (with
    `state` and `namespace`)
 3. In tasks: keep the shape — merge the config, import `_helpers/k8s_namespaces`, then the deploy block as the deploy
@@ -219,10 +227,11 @@ inventory vagrant generates.
    `database.instance` setting, the check that db-operator's type exists and the two waits with their `rescue` (the object
    ready, its Secret there) from `roles/webservices/zitadel`
 6. Add the role to `autobott-k8s.yaml`
-7. List its app on the front page: add it to the task "List the apps of the other roles that are on" in
-   `roles/webservices/samplecontent/tasks/main.yaml` (the front page reads the roles' settings, see its About.md)
-8. Enable it in `inventory/host_vars/ansible-autobott2-linux-debian-13-k3s/k8s.yaml` and test:
-   `make vagrant-run TAG=role_k8s_<rolename>,role_k8s_samplecontent`
+7. Give it an address: a `k8s_vhosts.entries` entry in the inventory (`name`, `namespace`, `hosts`, and `authelia: true`
+   if the app has no login of its own, with the label `autobott-k8s/sso: required` on its Service). The front page
+   lists the entry by itself (`link: false` keeps it off); there is nothing to add to samplecontent
+8. Enable it, and add its entry, in `inventory/host_vars/ansible-autobott2-linux-debian-13-k3s/k8s.yaml` and test:
+   `make vagrant-run TAG=role_k8s_<rolename>,role_k8s_vhosts,role_k8s_samplecontent`
 9. Lint: `make lint`
 
 ## Key Files
@@ -231,7 +240,8 @@ inventory vagrant generates.
 |------|---------|
 | `autobott-k8s.yaml` | Main playbook — add new roles here |
 | `roles/base/k8s_access/defaults/main.yaml` | Cluster settings and the logins (`k8s_admin_access`, `k8s_deploy_access`); contains `autobott_k8s_version` — bump before release |
-| `roles/_helpers/k8s_namespaces/tasks/main.yaml` | Imported by app roles: namespace, the `autobott` account's access and token, Middleware check |
+| `roles/_helpers/k8s_namespaces/tasks/main.yaml` | Imported by app roles: namespace, the `autobott` account's access and token |
+| `roles/web-base/vhosts` | Every Ingress and Authelia's Middleware, from `k8s_vhosts.entries`; its About.md has the entry fields and the checks |
 | `roles/_helpers/k8s_namespaces/tasks/volumes.yaml` | Imported by its `tasks/main.yaml`: host directories as local PVs reserved for the app's claims |
 | `roles/_helpers/k8s_webhooks/tasks/main.yaml` | Imported by `core/certmanager` and `core/db_operator`: spells out the default scope of the rules of webhook registrations before they are applied |
 | `roles/core/postgres/files/` | CloudNativePG's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |

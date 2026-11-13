@@ -46,5 +46,4 @@ reached through the `latest` link), which it deletes when the version changes.
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `config_dir` | `/var/lib/autobott-k8s/kavita` | `/kavita/config` |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
-| `ingress.host` | `kavita.<k8s.domain>` | |
 | `resources` | 10m CPU / 128Mi requested, 1Gi limit | |
