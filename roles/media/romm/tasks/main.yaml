@@ -1,0 +1,103 @@
+---
+# ============================================================================================================
+# RomM Role
+# ============================================================================================================
+# RomM with its MariaDB, in its own namespace. Root bootstraps the namespace, mints a deployer token and reserves
+# the host directories as PersistentVolumes (role _helpers/k8s_namespaces); the manifests are then applied as the
+# unprivileged deploy user with that token. See About.md.
+
+- name: Main romm deployment
+  tags:
+    - role_k8s_romm
+  when: run_role_k8s_romm | bool
+  block:
+    # no_log: from -v on, the result would print the whole configuration, the passwords and keys included
+    - name: Set merged romm configuration
+      ansible.builtin.set_fact:
+        k8s_romm_config: "{{ k8s_romm_defaults | combine(k8s_romm, recursive=true) }}"
+      no_log: true
+
+    # Without quotes a umask is a YAML number: 0027 reads as 23, which sh applies as 0023
+    - name: Fail if the umask is not an octal string
+      ansible.builtin.assert:
+        that:
+          - k8s_romm_config.umask is string
+          - k8s_romm_config.umask is match('^0?[0-7]{3}$')
+        fail_msg: >-
+          k8s_romm.umask must be an octal number in quotes, e.g. "0002", got {{ k8s_romm_config.umask }}:
+          without quotes YAML reads 0027 as the number 23.
+        quiet: true
+
+    - name: Fail if the database password is not set
+      ansible.builtin.assert:
+        that:
+          - k8s_romm_config.db_pass is match('^[A-Za-z0-9]+$')
+        fail_msg: >-
+          Set the MariaDB password of RomM in the inventory secrets, letters and digits only: k8s_romm.db_pass
+        quiet: true
+
+    - name: Fail if the app secret is too short
+      ansible.builtin.assert:
+        that:
+          - k8s_romm_config.app_secret | length >= 32
+        fail_msg: >-
+          Set RomM's app secret in the inventory secrets, at least 32 characters (openssl rand -hex 32):
+          k8s_romm.app_secret
+        quiet: true
+
+    - name: Bootstrap the app namespace and mint a deployer token
+      ansible.builtin.import_role:
+        name: k8s_namespaces
+      vars:
+        k8s_namespaces_name: "{{ k8s_romm_config.namespace }}"
+        k8s_namespaces_pod_security: restricted
+        k8s_namespaces_state: "{{ k8s_romm_config.state }}"
+        k8s_namespaces_volumes:
+          - name: data
+            path: "{{ k8s_romm_config.data_dir }}"
+            owner: "{{ k8s_romm_config.uid }}"
+            group: "{{ k8s_romm_config.gid }}"
+            mode: "0750"
+            subdirs: [library, assets, resources, config, redis]
+          - name: db
+            path: "{{ k8s_romm_config.db_dir }}"
+            owner: "{{ k8s_romm_config.uid }}"
+            group: "{{ k8s_romm_config.gid }}"
+            mode: "0750"
+
+    - name: Deploy as the deploy user
+      when: k8s_romm_config.state == 'present'
+      become: true
+      become_user: "{{ k8s_config.deploy_user }}"
+      module_defaults:
+        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+      block:
+        # One template per resource kind, applied in the order of k8s_romm_manifests: the Secrets, the claims and the
+        # Services before the Deployments that use them (RomM reaches MariaDB through its Service as it starts),
+        # MariaDB before RomM (wait: true waits for their pods). The manifests don't set the namespace: the task
+        # does. Same apply as roles/webservices/samplecontent; the Secrets are applied with no_log.
+        - name: Apply the romm manifests
+          kubernetes.core.k8s:
+            namespace: "{{ k8s_romm_config.namespace }}"
+            definition: "{{ item }}"
+            apply: true
+            server_side_apply:
+              field_manager: autobott-k8s
+              force_conflicts: true
+            wait: true
+            # first image pulls are large
+            wait_timeout: 600
+          loop: >-
+            {{ query('ansible.builtin.template', *k8s_romm_manifests)
+               | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          no_log: "{{ item.kind == 'Secret' }}"
+          vars:
+            k8s_romm_manifests:
+              - secret.yaml.j2
+              - pvc.yaml.j2
+              - service.yaml.j2
+              - deployment.yaml.j2
+              - ingress.yaml.j2
+              - netpol.yaml.j2

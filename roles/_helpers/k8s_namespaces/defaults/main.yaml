@@ -1,0 +1,20 @@
+---
+# ============================================================================================================
+# K8s namespaces
+# ============================================================================================================
+# The inputs of this role, set per app in the vars of its import (see the header of tasks/main.yaml). The cluster
+# settings and the logins it uses (k8s_config, k8s_admin_access) are defaults of base/k8s_access. See About.md.
+
+# Pod Security level enforced on the app namespace: baseline or restricted. "privileged" is refused: it would let
+# the autobott account become root on the node.
+k8s_namespaces_pod_security: baseline
+# present, or absent to delete the app namespace and everything in it
+k8s_namespaces_state: present
+# Host directories the app mounts, as local PersistentVolumes: see the header of tasks/main.yaml
+k8s_namespaces_volumes: []
+# true when the app's Ingresses sit behind the cluster's Authelia (k8s_sso_middleware_ref): root then refuses to
+# deploy the app while the Middleware doesn't exist
+k8s_namespaces_sso: false
+# false for a namespace the autobott account must never work in (the shared PostgreSQL's): root doesn't bind the
+# account to it and mints no token, so the role applies its manifests as root
+k8s_namespaces_deployer: true

@@ -23,7 +23,7 @@ clusters.
 * cert-manager and db-operator, for the roles that build on them
 * a shared PostgreSQL, run by the CloudNativePG operator: one server for every app that keeps its data in
   PostgreSQL, each app with a login and a database of its own, made by db-operator from the app's `Database` object
-* an index page on the cluster's domain, with links to the apps that are on; also the starting point for new roles
+* a front page on the cluster's domain (the `samplecontent` role), with links to the apps that are on; also the starting point for new roles
 * Zitadel, an identity provider (OIDC, SAML) with its own login, its data in the shared PostgreSQL, for the apps that
   sign in with it
 * the media apps of AutoBott's servarr roles: the *arrs (sonarr, radarr, lidarr, whisparr, prowlarr) together in the
@@ -41,7 +41,7 @@ make prepare
 source venv/bin/activate
 
 # same inventory as AutoBott
-make run INV=../inventory/main.yaml HOST=myhost TAG=k8s_index
+make run INV=../inventory/main.yaml HOST=myhost TAG=role_k8s_samplecontent
 ```
 
 Try it on AutoBott's k3s vagrant VM (needs the autobott repo next to this one):
@@ -52,10 +52,11 @@ make vagrant-provision     # install k3s on it with AutoBott
 make vagrant-run           # deploy the apps enabled in inventory/host_vars/
 ```
 
-Then open http://k3s.localhost:8083/, the index with links to the apps. `make help` lists every command.
+Then open http://k3s.localhost:8083/, the front page with links to the apps. `make help` lists every command.
 
 ## Documentation
 
-Start with [roles/k8s/About.md](roles/k8s/About.md) (deploy model, what the cluster must provide) and
+Start with [roles/base/k8s_access/About.md](roles/base/k8s_access/About.md) (deploy model, what the cluster must
+provide) and
 [AGENTS.md](AGENTS.md) (conventions, adding a role). For AutoBott and its k3s role check the
 [documentation](https://ansible-autobott.github.io/docs/).

@@ -3,7 +3,7 @@
 # Authelia Role
 # ============================================================================================================
 # The cluster's Authelia, in the namespace k8s.sso.namespace. Root bootstraps the namespace, reserves the data
-# directory as a PersistentVolume, mints a deployer token (k8s role, tasks/namespace.yaml) and creates the
+# directory as a PersistentVolume, mints a deployer token (role _helpers/k8s_namespaces) and creates the
 # forwardAuth Middleware of the protected apps; the manifests are then applied as the unprivileged deploy user with
 # that token. See About.md.
 
@@ -129,13 +129,12 @@
 
     - name: Bootstrap the app namespace and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s
-        tasks_from: namespace.yaml
+        name: k8s_namespaces
       vars:
-        k8s_namespace: "{{ k8s_config.sso.namespace }}"
-        k8s_namespace_pod_security: restricted
-        k8s_namespace_state: "{{ k8s_authelia_config.state }}"
-        k8s_namespace_volumes:
+        k8s_namespaces_name: "{{ k8s_config.sso.namespace }}"
+        k8s_namespaces_pod_security: restricted
+        k8s_namespaces_state: "{{ k8s_authelia_config.state }}"
+        k8s_namespaces_volumes:
           - name: data
             path: "{{ k8s_authelia_config.data_dir }}"
             owner: "{{ k8s_authelia_config.uid }}"
@@ -170,7 +169,7 @@
       block:
         # One template per resource kind, applied in the order of k8s_authelia_manifests: the ConfigMap, the Secret
         # and the claim before the Deployment that uses them (wait: true waits for the pod). The manifests don't set
-        # the namespace: the task does. Same apply as roles/webservices/index; the Secret is applied with
+        # the namespace: the task does. Same apply as roles/webservices/samplecontent; the Secret is applied with
         # no_log.
         - name: Apply the authelia manifests
           kubernetes.core.k8s:

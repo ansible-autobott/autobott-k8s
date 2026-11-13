@@ -1,0 +1,59 @@
+---
+# ============================================================================================================
+# Stash Role Defaults
+# ============================================================================================================
+# Stash (media organizer) in its own namespace. Its data directory and the libraries stay in host directories:
+# root turns them into PersistentVolumes reserved for the namespace (_helpers/k8s_namespaces). See About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose stash role uses
+# run_role_stash and stash for its bare-OS install on the same hosts.
+
+# Role execution control
+run_role_k8s_stash: false
+
+# User configuration override (will be merged with k8s_stash_defaults)
+k8s_stash: {}
+
+# Default configuration structure
+k8s_stash_defaults:
+  # present, or absent to delete the namespace and everything in it (the host directories stay)
+  state: present
+
+  namespace: stash
+
+  # ghcr.io/home-operations/stash image tag
+  version: 0.31.1
+
+  # User and group stash runs as. To share the libraries with Samba and the other apps, set gid to the media group
+  # (autobott's smbmedia: 800).
+  uid: 568
+  gid: 568
+  umask: "0002"
+
+  # Stash's data directory: config file, database, metadata, generated files, cache, blobs, plugins. Mounted at the
+  # same path in the pod: the config file and the database store absolute paths into it. Root creates it, owned by
+  # uid:gid, mode 0750.
+  data_dir: /var/lib/autobott-k8s/stash
+  # Config file, in data_dir. Until it exists, stash starts its setup wizard.
+  config_file: config.yml
+
+  # true: behind the cluster's Authelia (role web-base/authelia, run_role_k8s_authelia), which logs the user in for
+  # every protected app: stash is then used at https://<ingress.host>/. A login set in stash's own UI stays (it would
+  # mean logging in twice): don't set one. See About.md.
+  sso: false
+
+  # Libraries, mounted at their host path: [{name, path, read_only: false, create: false}]. They must exist, unless
+  # create: true (root then creates the directory, owned by uid:gid, mode 2770).
+  volumes: []
+
+  ingress:
+    # Host stash answers on, in the cluster domain (k8s.domain). *.localhost works without DNS on the vagrant VM:
+    # http://stash.k3s.localhost:8083/, with sso over HTTPS: https://stash.k3s.localhost:8446/
+    host: "stash.{{ k8s_config.domain }}"
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 2Gi

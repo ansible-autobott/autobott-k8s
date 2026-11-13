@@ -5,7 +5,7 @@
 Deploys transmission in the `transmission` namespace, with the flood-for-transmission web UI and the daily cleanup of
 old torrents of autobott's bare-OS `roles/servarr/transmission`. The download directory is shared with the *arrs
 (servarr role) and Samba through Unix permissions: root reserves it, and the config directory, for the namespace as
-local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local PersistentVolumes").
+local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local PersistentVolumes").
 
 ## Decisions
 
@@ -40,11 +40,11 @@ local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local Persiste
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` transmission is protected like the
   *arrs, and its own login is off.
   - The Ingress carries the annotation of the forwardAuth Middleware (`k8s_sso_middleware_ref`,
-    `roles/k8s/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
+    `roles/base/k8s_access/About.md`, "Single sign-on"): Traefik asks Authelia about every request, and a browser that isn't
     logged in goes to its portal. The web UI answers over HTTPS, at `https://<ingress.host>/transmission/web/` (on
     the vagrant VM `https://transmission.k3s.localhost:8446/transmission/web/`); over plain HTTP Authelia refuses
     every request (`400`). Authelia comes first (`run_role_k8s_authelia: true`): root checks that its Middleware
-    exists before it creates the namespace, and fails the run otherwise (`k8s_namespace_sso`).
+    exists before it creates the namespace, and fails the run otherwise (`k8s_namespaces_sso`).
   - The RPC login is off (`RPC_AUTHENTICATION_REQUIRED` false): `rpc.username` has no effect, `rpc.password` is not
     required and not passed to the pod, and the Secret `transmission` has no `rpc-password` key (one from an earlier
     run without `sso` is removed). The *arrs add transmission as a download client without credentials,

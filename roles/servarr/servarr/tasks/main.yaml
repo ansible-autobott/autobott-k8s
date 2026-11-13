@@ -4,7 +4,7 @@
 # ============================================================================================================
 # sonarr, radarr, lidarr, whisparr and prowlarr in the servarr namespace, behind the cluster's Authelia. Root checks
 # that Authelia's Middleware exists, bootstraps the namespace, mints a deployer token and reserves the host directories
-# as PersistentVolumes (k8s role, tasks/namespace.yaml); the manifests are then applied as the unprivileged deploy
+# as PersistentVolumes (role _helpers/k8s_namespaces); the manifests are then applied as the unprivileged deploy
 # user with that token. See About.md.
 
 - name: Main servarr deployment
@@ -120,15 +120,14 @@
 
     - name: Bootstrap the app namespace and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s
-        tasks_from: namespace.yaml
+        name: k8s_namespaces
       vars:
-        k8s_namespace: "{{ k8s_servarr_config.namespace }}"
-        k8s_namespace_pod_security: restricted
-        k8s_namespace_state: "{{ k8s_servarr_config.state }}"
-        k8s_namespace_volumes: "{{ k8s_servarr_volumes }}"
+        k8s_namespaces_name: "{{ k8s_servarr_config.namespace }}"
+        k8s_namespaces_pod_security: restricted
+        k8s_namespaces_state: "{{ k8s_servarr_config.state }}"
+        k8s_namespaces_volumes: "{{ k8s_servarr_volumes }}"
         # every app's Ingress references Authelia's Middleware: root checks that it exists
-        k8s_namespace_sso: "{{ k8s_servarr_present | length > 0 }}"
+        k8s_namespaces_sso: "{{ k8s_servarr_present | length > 0 }}"
 
     - name: Deploy as the deploy user
       when: k8s_servarr_config.state == 'present'
@@ -178,7 +177,7 @@
         # their own: the NetworkPolicies go first, so no pod starts unisolated, and the Ingresses, with Authelia's
         # Middleware, before the Deployments. The claims also go before the Deployments that mount them (wait: true
         # waits for their pods). The manifests don't set the namespace: the task does. Same apply as
-        # roles/webservices/index.
+        # roles/webservices/samplecontent.
         - name: Apply the servarr manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_servarr_config.namespace }}"

@@ -5,8 +5,8 @@
 Deploys the *arr apps — sonarr, radarr, lidarr, whisparr and prowlarr — together in the `servarr` namespace. Same apps
 as autobott's bare-OS `roles/servarr/*`: their config stays in host directories, and they share the media and download
 directories with transmission, jellyfin and Samba through Unix permissions. Root reserves these directories for the
-namespace as local PersistentVolumes (`roles/k8s/About.md`, "Host directories: local PersistentVolumes"). The apps sit
-behind the cluster's Authelia, without a login of their own.
+namespace as local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local
+PersistentVolumes"). The apps sit behind the cluster's Authelia, without a login of their own.
 
 ## Decisions
 
@@ -30,7 +30,7 @@ behind the cluster's Authelia, without a login of their own.
 - **Behind the cluster's Authelia:** as on autobott's bare-OS hosts, one Authelia login opens every app, and the apps
   have no login of their own.
   - Every app's Ingress carries the annotation of the cluster's forwardAuth Middleware (`k8s_sso_middleware_ref`,
-    `roles/k8s/About.md`, "Single sign-on"): Traefik asks Authelia about every request (bypass paths aside, below),
+    `roles/base/k8s_access/About.md`, "Single sign-on"): Traefik asks Authelia about every request (bypass paths aside, below),
     and a browser that isn't logged in goes to its portal. The apps answer over HTTPS, at
     `https://<app>.<k8s.domain>/` (on the vagrant VM `https://<app>.k3s.localhost:8446/`); over plain HTTP Authelia
     refuses every request (`400`).
@@ -39,7 +39,7 @@ behind the cluster's Authelia, without a login of their own.
     config directory.
   - Authelia comes first (`run_role_k8s_authelia: true`, role `web-base/authelia`): Traefik drops a route whose
     Middleware doesn't exist, and its requests go to whatever else answers the host. So root, before it creates the
-    namespace, checks that the Middleware exists and fails the run otherwise (`k8s_namespace_sso`, set when an app is
+    namespace, checks that the Middleware exists and fails the run otherwise (`k8s_namespaces_sso`, set when an app is
     `present`).
   - `External` is safe because only Traefik reaches the apps from outside their namespace: the NetworkPolicies let
     in the ingress controller and the namespace's own pods, nothing else. The role applies them first, and the

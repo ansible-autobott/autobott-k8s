@@ -136,13 +136,12 @@
             quiet: true
 
         # The registrations have no scope on their rules, and the API server fills one in: spelled out in the copy we
-        # apply, or they show up as changed. The k8s role's task file says why.
+        # apply, or they show up as changed. _helpers/k8s_webhooks says why.
         - name: Spell out the default scope of the webhook rules
           ansible.builtin.import_role:
-            name: k8s
-            tasks_from: webhook_scope.yaml
+            name: k8s_webhooks
           vars:
-            k8s_webhook_docs: "{{ k8s_db_operator_registrations }}"
+            k8s_webhooks_docs: "{{ k8s_db_operator_registrations }}"
 
         # The namespace first, with Pod Security restricted. The new resource types (CRDs) wait until the API serves
         # them. db-operator's webhook, which is registered further down, checks none of these objects. The module gets
@@ -223,7 +222,7 @@
             server_side_apply:
               field_manager: autobott-k8s
               force_conflicts: true
-          loop: "{{ k8s_webhook_docs_scoped }}"
+          loop: "{{ k8s_webhooks_docs_scoped }}"
           loop_control:
             label: "{{ item.kind }}/{{ item.metadata.name }}"
 
@@ -244,7 +243,7 @@
                 | map(attribute='clientConfig.caBundle', default='') | reject | list | length == 0
           retries: 30
           delay: 5
-          loop: "{{ k8s_webhook_docs_scoped }}"
+          loop: "{{ k8s_webhooks_docs_scoped }}"
           loop_control:
             label: "{{ item.kind }}/{{ item.metadata.name }}"
 

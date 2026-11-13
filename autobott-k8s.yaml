@@ -4,17 +4,19 @@
 #============================================================================================================
 # Every role deploys to the Kubernetes cluster that already runs on the host (e.g. the autobott k3s role):
 # Ansible connects to the host over SSH, like autobott, and talks to the cluster API from there, because the
-# API is not reachable from outside. See roles/k8s/About.md.
+# API is not reachable from outside. See roles/base/k8s_access/About.md.
 #
-# No facts (the k8s role gathers the few it needs): a host with no role enabled is never contacted.
+# No facts (base/k8s_access gathers the few it needs): a host with no role enabled is never contacted.
 - hosts: all
   become: true
   gather_facts: false
   roles:
-    # ===============  Cluster  =============== #
-    # how the roles reach the cluster's API (checks the host's access, creates the autobott account); app roles import
-    # its tasks/namespace.yaml
-    - k8s
+    # ===============  Base  =============== #
+    # how the roles reach the cluster's API (the settings and logins every role reads, checks the host's access,
+    # creates the autobott account): first. The roles in _helpers are only imported, never listed here:
+    # _helpers/k8s_namespaces by every app role (its namespace, the account's key to it, its host directories),
+    # _helpers/k8s_webhooks by cert-manager and db-operator.
+    - base/k8s_access
 
     # ===============  Core  =============== #
     # cluster-wide software that other roles build on, installed by root; cert-manager makes the TLS certificates they
@@ -22,27 +24,30 @@
     # comes after it)
     - core/certmanager
     - core/db_operator
+    # shared PostgreSQL (the CloudNativePG operator and its cluster): after db-operator, which it registers with, and
+    # before the apps that keep their data in it
+    - core/postgres
 
-    # ===============  Database base  =============== #
-    # shared PostgreSQL (the CloudNativePG operator and its cluster): before the apps that keep their data in it
-    - db-base/postgres
-
-    # ===============  Web base  =============== #
+    # ===============  Web Base  =============== #
     # single sign-on (Authelia and the forwardAuth Middleware): before the apps that sit behind it
     - web-base/authelia
 
     # ===============  Web  =============== #
     # the cluster's front page, with links to the apps of the other roles: it reads their settings from the inventory,
     # so its place in the play doesn't matter
-    - webservices/index
+    - webservices/samplecontent
     # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
     - webservices/zitadel
 
     # ===============  Servarr  =============== #
+    # the apps that find and download media
     - servarr/servarr
     - servarr/transmission
-    - servarr/jellyfin
-    - servarr/kavita
-    - servarr/stash
-    - servarr/xbvr
-    - servarr/romm
+
+    # ===============  Media  =============== #
+    # the libraries people browse, read and watch
+    - media/jellyfin
+    - media/kavita
+    - media/stash
+    - media/xbvr
+    - media/romm

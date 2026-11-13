@@ -128,7 +128,7 @@ run-verbose: ## run playbook in verbose mode, env Vars: INV=inventory_path (requ
 # git-ignored env file so you don't retype them on every 'make run'. Copy
 # run-local.env.example -> run-local.env and edit it. Override the file: RUN_LOCAL_FILE=<path>.
 # Any of INV/HOST/TAG/EXTRA_ARGS/SOPS_AGE_KEY_FILE passed on the command line
-# (e.g. 'make run-local TAG=k8s_index') takes precedence over the env file.
+# (e.g. 'make run-local TAG=role_k8s_samplecontent') takes precedence over the env file.
 RUN_LOCAL_FILE ?= run-local.env
 
 run-local: ## run playbook with INV/HOST/TAG from a git-ignored env file (default: run-local.env)
@@ -281,7 +281,7 @@ check-branch:
 
 check-version:
 	@[ "${version}" ] || ( echo ">> version is not set, usage: make tag version=\"v1.2.3\" "; exit 1 )
-	@VERSION=$$(grep -E '^autobott_k8s_version:' ./roles/k8s/defaults/main.yaml | awk '{print $$2}') && \
+	@VERSION=$$(grep -E '^autobott_k8s_version:' ./roles/base/k8s_access/defaults/main.yaml | awk '{print $$2}') && \
 	if [ "$$VERSION" != "$(version)" ]; then \
 		echo "Error: autobott_k8s_version ($$VERSION) does not match the release version ($(version))"; \
 		exit 1; \
@@ -298,10 +298,10 @@ tag: check-branch check-git-clean check-version ## tag a release and push it; th
 	@git push origin $(version) || true
 
 ##@ Test
-lint: ## run strict ansible lint (same as CI)
+lint: ## run strict ansible lint and the role-boundary check (same as CI)
 	@. ./venv/bin/activate && \
-	cd roles && \
-	ansible-lint -s -v
+	(cd roles && ansible-lint -s -v) && \
+	python -I scripts/role_boundaries.py roles
 
 lint-fix: ## auto-fix ansible lint violations where possible
 	@. ./venv/bin/activate && \

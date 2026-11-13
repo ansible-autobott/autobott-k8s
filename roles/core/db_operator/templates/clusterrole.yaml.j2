@@ -9,7 +9,7 @@
    | combine({'metadata': {'name': 'db-operator'}}, recursive=true) | to_nice_yaml(indent=2) }}
 ---
 # What lets the autobott account declare databases: the label adds these rules to Kubernetes's admin ClusterRole, which
-# the account has in each app namespace (the k8s role's tasks/namespace.yaml). Databases and logins are namespaced; the
+# the account has in each app namespace (_helpers/k8s_namespaces binds it). Databases and logins are namespaced; the
 # servers they live on (DbInstance) are cluster-wide and stay root's, so they aren't here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

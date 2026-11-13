@@ -5,7 +5,7 @@
 Deploys Zitadel (`ghcr.io/zitadel/zitadel`), an identity provider: users and organizations, with OIDC and SAML for the
 apps that sign in with it. Its login UI (`ghcr.io/zitadel/zitadel-login`) runs next to it, in the `zitadel` namespace. A
 standalone app with its own login: it never sits behind Authelia, which stays the cluster's single sign-on in front of
-the protected apps. Its data stays in the cluster's shared PostgreSQL (`roles/db-base/postgres`), in a database and
+the protected apps. Its data stays in the cluster's shared PostgreSQL (`roles/core/postgres`), in a database and
 with a login of its own, which db-operator (`roles/core/db_operator`) makes from a `Database` object of this role.
 
 ## Decisions
@@ -19,7 +19,7 @@ with a login of its own, which db-operator (`roles/core/db_operator`) makes from
   Service), so gRPC clients work through the ingress too. On the vagrant VM: `https://zitadel.k3s.localhost:8446/`.
 - **Its URLs:** Zitadel builds every URL from `ingress.host` and `https_port` (its `ExternalDomain`, `ExternalPort`
   and `ExternalSecure: true`). The OIDC issuer is `https://<host>[:<https_port>]`, without the port on 443.
-  `https_port` must be the port browsers use: by default autobott's `k3s.https_port` (8446 on the VM). A new host or
+  `https_port` must be the port browsers use: by default the cluster setting `k8s.ingress.https_port` (8446 on the VM). A new host or
   port takes effect on Zitadel's next start, which moves the instance to it.
 - **`init zitadel`, then `start-from-setup`, on every start:** an init container creates or checks Zitadel's schemas
   and tables in its database; then Zitadel migrates them to its version, creates the first instance on an empty
@@ -27,9 +27,9 @@ with a login of its own, which db-operator (`roles/core/db_operator`) makes from
   (creating the user and the database, granting) are left out, because db-operator created both. A new `version`
   migrates on its first start, and `Recreate` keeps one version on the database at a time. The very first start takes
   a minute or two; the run waits up to 10 minutes for each pod.
-- **Database:** the shared PostgreSQL (`roles/db-base/postgres`), declared by this role itself. `templates/database.yaml.j2`
+- **Database:** the shared PostgreSQL (`roles/core/postgres`), declared by this role itself. `templates/database.yaml.j2`
   is a db-operator `Database` object (`kinda.rocks/v1beta1`) in the `zitadel` namespace, applied by the deploy user like
-  the rest. It names the shared PostgreSQL's server entry (`database.instance`, `postgres`: the one `db-base/postgres`
+  the rest. It names the shared PostgreSQL's server entry (`database.instance`, `postgres`: the one `core/postgres`
   registers) and the Secret `zitadel-database`. From it db-operator makes the database and a login for it on the server,
   both named `<namespace>-<name>`, so `zitadel-zitadel`, and writes the connection details into that Secret:
   `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` (a password db-operator makes itself: nobody sets it), and
@@ -98,7 +98,7 @@ with a login of its own, which db-operator (`roles/core/db_operator`) makes from
   PostgreSQL. Deployed again with the same masterkey, db-operator takes the database over again (the login gets a new
   password, in a new Secret) and Zitadel finds its instance. db-operator has to be running, with its server entry in
   place, while the namespace is deleted: it takes its finalizer off the Database object first, and without it the
-  namespace stays in `Terminating`. While the Database object exists, `db-base/postgres` refuses to be removed.
+  namespace stays in `Terminating`. While the Database object exists, `core/postgres` refuses to be removed.
 
 Checked on the vagrant VM on 2026-11-06:
 
@@ -107,7 +107,7 @@ Checked on the vagrant VM on 2026-11-06:
   `postgres-rw.postgres.svc`, `POSTGRES_PORT` `5432` (so the Go templates reached the cluster as they were, and
   db-operator filled them in) and `POSTGRES_PASSWORD`. `zitadel` and `login` are `1/1`; the discovery URL answers 200;
   the init container verified its schemas without an admin. `\l` shows `zitadel-zitadel` owned by `db-operator`.
-- **Removal guard:** with `Database/zitadel` present, a dry run of `state: absent` for `db-base/postgres` fails with
+- **Removal guard:** with `Database/zitadel` present, a dry run of `state: absent` for `core/postgres` fails with
   "Apps are still deployed on the shared PostgreSQL: their Database objects (zitadel/zitadel) ...".
 - **Removed and deployed again keeps the data:** before removal the eventstore held 618 events of the one instance
   `398418598340638992` (plus 363 system events). `state: absent` took 29 s, the namespace was deleted completely (no
@@ -125,11 +125,11 @@ Checked on the vagrant VM on 2026-11-06:
 | `namespace` | `zitadel` | also the first part of the name of its login and database on the shared PostgreSQL (`<namespace>-zitadel`) |
 | `version` | `v4.20.0` | image tag of Zitadel and of the login UI |
 | `secrets.masterkey` | `""` | required, inventory secrets; exactly 32 characters |
-| `database.instance` | `postgres` | the shared PostgreSQL's server entry in db-operator (`k8s_postgres.instance` of `db-base/postgres`) |
+| `database.instance` | `postgres` | the shared PostgreSQL's server entry in db-operator (`k8s_postgres.instance` of `core/postgres`) |
 | `first_instance.org_name` | `ZITADEL` | organization of the first admin |
 | `first_instance.admin` | `username: zitadel-admin` | `{username, password, first_name, last_name, email}`; `password` required, inventory secrets |
 | `first_instance.registration` | `false` | self-registration on the login page |
-| `https_port` | autobott's `k3s.https_port`, else `443` | port of Zitadel's URLs |
+| `https_port` | `k8s.ingress.https_port` (`443`) | port of Zitadel's URLs |
 | `ingress.host` | `zitadel.<k8s.domain>` | |
 | `resources`, `login_resources` | 50m / 256Mi, 1Gi limit; 10m / 128Mi, 512Mi limit | `resources` also for the init container |
 

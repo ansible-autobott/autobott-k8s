@@ -1,0 +1,77 @@
+{% set config = k8s_postgres_config %}
+{# CloudNativePG takes the postgresql.conf settings as strings #}
+{% set parameters = dict(config.parameters.keys() | zip(config.parameters.values() | map('string'))) %}
+---
+# One PostgreSQL for every app that keeps its data here, without a standby: on a single node a standby would only cost
+# memory. Each app gets a login and a database of its own from db-operator, through the Database object it declares.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ k8s_config.postgres.cluster }}
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:{{ config.version }}
+  postgresUID: {{ config.uid }}
+  postgresGID: {{ config.gid }}
+  # CloudNativePG's defaults without fsGroup: with it, the kubelet would chown and chmod data_dir at every start (group
+  # rwx and setgid on it, group rw on every file), against the uid:gid and 0700 that root keeps it in. PostgreSQL runs
+  # as data_dir's owner instead, like the other apps (_helpers/k8s_namespaces About.md, "No fsGroup").
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: {{ config.uid }}
+    runAsGroup: {{ config.gid }}
+    seccompProfile:
+      type: RuntimeDefault
+  # No login as postgres: the apps use their own logins, and CloudNativePG manages them over the local socket
+  enableSuperuserAccess: false
+  # With one instance a PodDisruptionBudget would only keep the node from being drained
+  enablePDB: false
+  # db-operator's login (it makes the apps' databases and logins), made and kept by CloudNativePG, with the password
+  # from the Secret next to the cluster (secret.yaml.j2). Declared here and not as a DatabaseRole object: db-operator
+  # grants the login of every database it makes to its own login, and a DatabaseRole removes (REVOKE) the memberships it
+  # doesn't list before it sets the password. That REVOKE fails, because db-operator's own grant depends on the one that
+  # PostgreSQL gave it, so once a database exists a DatabaseRole never applies a new password. A managed role changes
+  # the password first. Its membership step keeps failing the same way, for good: the Cluster lists the login under
+  # status.managedRolesStatus.cannotReconcile, and PostgreSQL's log gets a few error lines about it each time
+  # CloudNativePG reconciles the roles (a new password, a change of the Cluster). That is harmless (About.md,
+  # "db-operator").
+  managed:
+    roles:
+      - name: "{{ config.admin_login }}"
+        ensure: present
+        login: true
+        createdb: true
+        createrole: true
+        superuser: false
+        passwordSecret:
+          name: {{ config.admin_login }}-login
+  # CloudNativePG names the data claim after the instance (<cluster>-1): it binds the PersistentVolume that root
+  # reserved for it on data_dir. A local volume can't grow, and doesn't limit the space either.
+  storage:
+    resizeInUseVolumes: false
+    pvcTemplate:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: ""
+      volumeName: {{ k8s_config.postgres.namespace }}-{{ k8s_config.postgres.cluster }}-1
+      resources:
+        requests:
+          storage: 1Gi
+  resources: {{ config.resources | to_json }}
+  postgresql:
+    parameters: {{ parameters | to_json }}
+    # An app's login reaches only the database with its own name. These rules come after CloudNativePG's own (its local
+    # socket and replication logins), before its default, which they make unreachable. The first rule that matches wins,
+    # so db-operator's login comes first: it makes the database of every app, and the next rule would let it reach only
+    # a database with its own name.
+    # Neither rule requires TLS (host, not hostssl): db-operator 2.45.1 never copies the DbInstance's
+    # endpoint.sslConnection into its status.mainEndpoint, and its Database controller reads the SSL mode from there, so
+    # it always connects with sslmode=disable. That holds for its own login and for the app logins, which it uses to
+    # check each database: under hostssl that check failed on every pass and kept db-operator reprocessing the Database
+    # without pause. The apps still ask for TLS (sslmode=require), but the server no longer enforces it: passwords and
+    # db-operator's SQL cross the node's pod network in clear. Go back to hostssl on both lines once upstream fixes it
+    # (TODO.md), then check that rejections are 0 and the loop stays gone.
+    pg_hba:
+      - host all {{ config.admin_login }} all scram-sha-256
+      - host sameuser all all scram-sha-256
+      - host all all all reject

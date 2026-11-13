@@ -4,7 +4,7 @@
 # ============================================================================================================
 # Transmission (BitTorrent client) in its own namespace, with the flood web UI and a daily cleanup of old
 # torrents. It shares the download directory with the *arrs (servarr role) through Unix permissions: root turns
-# the host directories into PersistentVolumes reserved for the namespace (roles/k8s/About.md). See About.md.
+# the host directories into PersistentVolumes reserved for the namespace (_helpers/k8s_namespaces). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose transmission role uses
 # run_role_transmission and transmission for its bare-OS install on the same hosts.

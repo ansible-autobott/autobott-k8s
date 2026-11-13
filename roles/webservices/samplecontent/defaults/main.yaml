@@ -1,0 +1,43 @@
+---
+# ============================================================================================================
+# Sample Content Role Defaults
+# ============================================================================================================
+# The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service and an Ingress on
+# the cluster domain itself, in its own namespace. It shows the stack working and, with show_services, links to the
+# apps of the other roles. Without a login: it never sits behind Authelia. Also the starting point for new app roles.
+# See About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use
+# run_role_<name> and <name> for their bare-OS installs on the same hosts.
+
+# Role execution control
+run_role_k8s_samplecontent: false
+
+# User configuration override (will be merged with k8s_samplecontent_defaults)
+k8s_samplecontent: {}
+
+# Default configuration structure
+k8s_samplecontent_defaults:
+  # present, or absent to delete the namespace and everything in it
+  state: present
+
+  namespace: samplecontent
+
+  # nginx-unprivileged image tag
+  nginx_version: 1.30.5-alpine
+
+  # List the apps of the other roles that are on (run_role_k8s_<role>) and present, each with a link to its Ingress
+  # host. The role reads them from the inventory, not from the cluster: see About.md ("Services").
+  show_services: true
+
+  # Port of those links, which all use HTTPS (the apps behind Authelia only work over HTTPS): the port browsers reach
+  # the cluster's ingress on. Default: the cluster setting k8s.ingress.https_port (443 unless set).
+  https_port: "{{ k8s_config.ingress.https_port }}"
+
+  ingress:
+    # Host the page answers on: the cluster domain itself (k8s.domain), under which the apps answer. Browsers and curl
+    # resolve *.localhost to the local machine, so on the vagrant VM it works without DNS: http://k3s.localhost:8083/,
+    # which redirects to https://k3s.localhost:8446/ (vagrant forwards both ports to the same ports on the VM, where
+    # Traefik listens).
+    # Empty: no host and the lowest priority, so the page answers every request that no other Ingress matches.
+    host: "{{ k8s_config.domain }}"

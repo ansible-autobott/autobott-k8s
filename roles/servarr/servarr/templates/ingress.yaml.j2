@@ -6,7 +6,7 @@ kind: Ingress
 metadata:
   name: {{ app }}
   annotations:
-    # Behind the cluster's Authelia: Traefik asks it about every request (roles/k8s/About.md, "Single sign-on")
+    # Behind the cluster's Authelia: Traefik asks it about every request (base/k8s_access About.md, "Single sign-on")
     traefik.ingress.kubernetes.io/router.middlewares: {{ k8s_sso_middleware_ref }}
 spec:
   ingressClassName: {{ k8s_config.ingress.class }}

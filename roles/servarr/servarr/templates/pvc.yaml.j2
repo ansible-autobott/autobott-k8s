@@ -1,4 +1,4 @@
-{# Each claim binds the PersistentVolume root reserved for it: <namespace>-<claim> (roles/k8s/tasks/volumes.yaml) #}
+{# Each claim binds the PersistentVolume root reserved for it: <namespace>-<claim> (role k8s_namespaces) #}
 {% for claim in (k8s_servarr_config.volumes | map(attribute='name') | list)
                 + (k8s_servarr_present | map('regex_replace', '$', '-config') | list) %}
 ---

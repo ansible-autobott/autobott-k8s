@@ -24,8 +24,8 @@ certificates, no setting but `state`. Root applies all of it with the admin kube
   - `cert-manager` carries Pod Security `restricted` and `app.kubernetes.io/managed-by: autobott-k8s`. The three pods
     meet `restricted`: non-root, seccomp `RuntimeDefault`, no privilege escalation, all capabilities dropped, read-only
     root filesystem. They mount an API token, because cert-manager works against the API.
-  - `namespace.yaml` refuses the namespace to every app by name (`k8s_certmanager_namespace`, a default of the `k8s`
-    role, fixed by the manifest). The label alone would let an app role take it over, and cert-manager's ServiceAccount
+  - `_helpers/k8s_namespaces` refuses the namespace to every app by name (`k8s_certmanager_namespace`, a default of
+    `base/k8s_access`, fixed by the manifest). The label alone would let an app role take it over, and cert-manager's ServiceAccount
     reads and writes the Secrets of every namespace. The autobott account is not bound there.
 - **Leader election in `kube-system`:** the controller and the cainjector pick their leader with a Lease in
   `kube-system` (`--leader-election-namespace=kube-system`), so the manifest has two Roles and RoleBindings there. They
@@ -48,7 +48,7 @@ certificates, no setting but `state`. Root applies all of it with the admin kube
     next real run, and in every dry run until then. Only that bookkeeping differed, nothing in the registrations.
   - So the role adds `scope: "*"` to every rule that has none, as it installs the manifest (the file stays as
     published). A scope the manifest sets itself is kept. Applying then changes nothing, from the first run on. The
-    logic is the `k8s` role's `tasks/webhook_scope.yaml`, shared with `core/db_operator`, which does the same for its
+    logic is the role `_helpers/k8s_webhooks`, shared with `core/db_operator`, which does the same for its
     registrations; `state: absent` doesn't run it.
 - **What the autobott account gets:** cert-manager's `view` and `edit` roles carry the labels that add them to
   Kubernetes's `view`, `edit` and `admin` roles, and the manifest stays as published. So the autobott account, which is
@@ -70,10 +70,10 @@ certificates, no setting but `state`. Root applies all of it with the admin kube
   - put the new release's `cert-manager.yaml` in `files/` as `cert-manager-<version>.yaml`, unchanged;
   - point `k8s_certmanager_manifest` in `tasks/main.yaml` at it, and update the sha256 above;
   - read the release notes first: some upgrades have manual steps;
-  - check that it still installs into the namespace `cert-manager`: `k8s_certmanager_namespace` of the `k8s` role must
-    name the namespace of the manifest;
+  - check that it still installs into the namespace `cert-manager`: `k8s_certmanager_namespace` of `base/k8s_access`
+    must name the namespace of the manifest;
   - the next run applies it over the old one. Objects that the new release no longer has stay in the cluster (no
-    pruning, see `roles/k8s/About.md`): delete them by hand.
+    pruning, see `roles/base/k8s_access/About.md`): delete them by hand.
 - **Dry runs:** on a host where cert-manager isn't installed yet, `--check` fails at the install, because the namespace
   doesn't exist in a dry run (TODO.md, "Make the first --check on a fresh host work"). Once it is installed, a dry run
   changes nothing.
@@ -111,7 +111,7 @@ Checked on the vagrant VM on 2026-11-04:
 |-------------------------------|---------|---------|
 | `state` | `present` | `absent` deletes cert-manager with its resource types and its namespace; refused while a Certificate exists |
 
-The namespace (`cert-manager`) is the `k8s` role's `k8s_certmanager_namespace`: the manifest fixes it, don't set it. The
+The namespace (`cert-manager`) is `base/k8s_access`'s `k8s_certmanager_namespace`: the manifest fixes it, don't set it. The
 manifest's file name is the task variable `k8s_certmanager_manifest` in `tasks/main.yaml`, not a setting.
 
 | File | Purpose |

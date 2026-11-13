@@ -5,7 +5,7 @@
 # The cluster's Authelia: single sign-on for the apps behind it, one instance per cluster. It runs in the namespace
 # k8s.sso.namespace, next to the Traefik forwardAuth Middleware that the protected apps' Ingresses reference (root
 # creates it: the autobott account can't). Its database stays in a host directory that root turns into a
-# PersistentVolume reserved for the namespace (roles/k8s/About.md). See About.md.
+# PersistentVolume reserved for the namespace (_helpers/k8s_namespaces). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose authelia role uses
 # run_role_authelia and authelia for its bare-OS install on the same hosts.

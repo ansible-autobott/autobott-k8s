@@ -6,7 +6,8 @@ Deploys Authelia (`ghcr.io/authelia/authelia`), the cluster's single sign-on: on
 Caddy's `forward_auth` and Authelia in front of the media apps on autobott's bare-OS hosts
 (`../autobott/roles/web-base/authelia`). It runs in the namespace `k8s.sso.namespace` (`authelia`), next to the Traefik
 forwardAuth Middleware that the protected apps' Ingresses reference. Its database stays in a host directory, reserved
-for the namespace as a local PersistentVolume (`roles/k8s/About.md`, "Host directories: local PersistentVolumes").
+for the namespace as a local PersistentVolume (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local
+PersistentVolumes").
 Users and sessions are its own: nothing is shared with a bare-OS Authelia.
 
 ## Decisions
@@ -25,7 +26,7 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
   not more Middlewares.
 - **The namespace is `k8s.sso.namespace`, not a setting of this role:** the apps' annotation names the Middleware
   after its namespace (`<namespace>-<name>@kubernetescrd`), and the Middleware reaches Authelia's Service through it.
-  One cluster setting in the `k8s` role, which this role and the app roles both read, keeps them in agreement. To
+  One cluster setting in `base/k8s_access`, which this role and the app roles both read, keeps them in agreement. To
   move Authelia, remove it (`state: absent`), set `k8s.sso.namespace`, then deploy it and the protected apps again.
 - **Users from the inventory:** `users`, with the fields of the bare-OS `authelia.users` (`username`, `password`,
   `email`, `displayname`, `groups`, `disabled`, `salt`); the passwords go in the inventory secrets. The role hashes
@@ -98,7 +99,7 @@ Users and sessions are its own: nothing is shared with a bare-OS Authelia.
 `identifier: localhost`); its password goes in the inventory secrets.
 
 The namespace and the Middleware's name are cluster settings: `k8s.sso.namespace` (`authelia`) and
-`k8s.sso.middleware` (`forwardauth`), see `roles/k8s/About.md` ("Single sign-on").
+`k8s.sso.middleware` (`forwardauth`), see `roles/base/k8s_access/About.md` ("Single sign-on").
 
 | File | Purpose |
 |------|---------|

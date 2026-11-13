@@ -4,7 +4,13 @@
 #============================================================================================================
 # Apps deployed by autobott-k8s on the k3s cluster that autobott installs on this VM (its host_vars/k3s.yaml).
 # Every variable starts with k8s_, so it never switches on an autobott role for this host.
-# The k8s role is on because autobott's run_role_k3s is, and its defaults fit autobott's k3s as is.
+
+# base/k8s_access: deploy to this VM's cluster. Its defaults fit autobott's k3s, except the HTTPS port: Traefik's 8446
+# here (autobott's k3s.https_port), which vagrant forwards from your machine.
+run_role_k8s: true
+k8s:
+  ingress:
+    https_port: 8446
 
 #============================================================================================================
 # Core
@@ -15,12 +21,8 @@ run_role_k8s_certmanager: true
 # db-operator, which makes the databases and logins that apps declare on a PostgreSQL server, see
 # roles/core/db_operator. Needs cert-manager above, for its webhook's certificate.
 run_role_k8s_db_operator: true
-
-#============================================================================================================
-# Database base
-#============================================================================================================
 # One PostgreSQL for the apps that keep their data in it (Zitadel), run by the CloudNativePG operator, see
-# roles/db-base/postgres. Its data: /var/lib/autobott-k8s/postgres. It is registered with db-operator above, which logs
+# roles/core/postgres. Its data: /var/lib/autobott-k8s/postgres. It is registered with db-operator above, which logs
 # in with the password below.
 run_role_k8s_postgres: true
 k8s_postgres:
@@ -29,7 +31,7 @@ k8s_postgres:
     admin_password: vagrantonly-dbo2
 
 #============================================================================================================
-# Web base
+# Authelia
 #============================================================================================================
 # Authelia, single sign-on for the protected apps, see roles/web-base/authelia.
 # Portal: https://auth.k3s.localhost:8446/ (user admin, password vagrant-only). Accept Traefik's self-signed
@@ -53,13 +55,13 @@ k8s_authelia:
       authelia_url: "https://auth.k3s.localhost:8446"
 
 #============================================================================================================
-# Index
+# Sample content
 #============================================================================================================
-# The cluster's front page, with links to the apps below, see roles/webservices/index. On the domain itself, without
-# a login: http://k3s.localhost:8083/, which redirects to https://k3s.localhost:8446/ (vagrant forwards both ports to
-# the same ports on the VM, where Traefik listens). The links use Traefik's HTTPS port, 8446 here (autobott's
+# The cluster's front page, with links to the apps below, see roles/webservices/samplecontent. On the domain itself,
+# without a login: http://k3s.localhost:8083/, which redirects to https://k3s.localhost:8446/ (vagrant forwards both
+# ports to the same ports on the VM, where Traefik listens). The links use Traefik's HTTPS port, 8446 here (autobott's
 # k3s.https_port).
-run_role_k8s_index: true
+run_role_k8s_samplecontent: true
 
 #============================================================================================================
 # Zitadel
@@ -82,7 +84,7 @@ k8s_zitadel:
 #============================================================================================================
 # The *arr apps in the servarr namespace, see roles/servarr/servarr. Behind Authelia, without a login of their own:
 # https://<app>.k3s.localhost:8446/
-# The VM has no media disks: root creates /srv/media and /srv/downloads, which the other servarr roles reuse.
+# The VM has no media disks: root creates /srv/media and /srv/downloads, which the roles below reuse.
 run_role_k8s_servarr: true
 k8s_servarr:
   volumes:
@@ -135,7 +137,10 @@ k8s_transmission:
       target: /srv/downloads/tv-sonarr
       days: 16
 
-# Jellyfin in its own namespace, with the media of the servarr role read-only, see roles/servarr/jellyfin.
+#============================================================================================================
+# Media
+#============================================================================================================
+# Jellyfin in its own namespace, with the media of the servarr role read-only, see roles/media/jellyfin.
 # http://jellyfin.k3s.localhost:8083/
 run_role_k8s_jellyfin: true
 k8s_jellyfin:
@@ -146,7 +151,7 @@ k8s_jellyfin:
   allowed_namespaces:
     - servarr
 
-# Kavita in its own namespace, with the media of the servarr role as its library, see roles/servarr/kavita.
+# Kavita in its own namespace, with the media of the servarr role as its library, see roles/media/kavita.
 # http://kavita.k3s.localhost:8083/
 run_role_k8s_kavita: true
 k8s_kavita:
@@ -154,7 +159,7 @@ k8s_kavita:
     - name: books
       path: /srv/media
 
-# Stash in its own namespace, with the media of the servarr role as its library, see roles/servarr/stash. Behind
+# Stash in its own namespace, with the media of the servarr role as its library, see roles/media/stash. Behind
 # Authelia (sso): https://stash.k3s.localhost:8446/ (setup wizard on the first visit)
 run_role_k8s_stash: true
 k8s_stash:
@@ -163,7 +168,7 @@ k8s_stash:
       path: /srv/media
   sso: true
 
-# XBVR in its own namespace, with the media of the servarr role as its library, see roles/servarr/xbvr. Behind
+# XBVR in its own namespace, with the media of the servarr role as its library, see roles/media/xbvr. Behind
 # Authelia (sso), without a login of its own: https://xbvr.k3s.localhost:8446/
 run_role_k8s_xbvr: true
 k8s_xbvr:
@@ -172,7 +177,7 @@ k8s_xbvr:
       path: /srv/media
   sso: true
 
-# RomM with its MariaDB in its own namespace, see roles/servarr/romm. http://romm.k3s.localhost:8083/
+# RomM with its MariaDB in its own namespace, see roles/media/romm. http://romm.k3s.localhost:8083/
 run_role_k8s_romm: true
 k8s_romm:
   # test VM only; on a real host both go in the inventory secrets

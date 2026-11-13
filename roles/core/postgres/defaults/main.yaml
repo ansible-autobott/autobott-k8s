@@ -1,0 +1,61 @@
+---
+# ============================================================================================================
+# Shared PostgreSQL Role Defaults
+# ============================================================================================================
+# The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there, in the namespace and under
+# the name of k8s.postgres (cluster settings of base/k8s_access, which the app roles read too). The server is registered
+# with db-operator (role core/db_operator), which makes the apps' databases and logins on it for the Database objects
+# that they declare. PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
+# and <name> for their bare-OS installs on the same hosts.
+
+# Role execution control
+run_role_k8s_postgres: false
+
+# User configuration override (will be merged with k8s_postgres_defaults)
+k8s_postgres: {}
+
+# Default configuration structure
+k8s_postgres_defaults:
+  # present, or absent to delete the shared PostgreSQL with its namespace: refused while an app is still deployed on it
+  # (remove the apps in an earlier run). data_dir stays, with the data of the removed apps, and so does the operator;
+  # deploying the PostgreSQL again is then refused while data_dir holds that data (About.md).
+  state: present
+
+  # ghcr.io/cloudnative-pg/postgresql image tag: CloudNativePG's standard image, with the common extensions. The
+  # number before the dot is PostgreSQL's major version, which every app on it must support. A new major version
+  # upgrades the data in place (pg_upgrade), for every app at once.
+  version: 18.6-standard-trixie
+
+  # User and group PostgreSQL runs as: the postgres user of CloudNativePG's images. Owner of data_dir.
+  uid: 26
+  gid: 26
+  # PostgreSQL's data. Root creates it, owned by uid:gid, mode 0700.
+  data_dir: /var/lib/autobott-k8s/postgres
+
+  # postgresql.conf settings on top of CloudNativePG's, e.g. max_connections: 200. Some restart PostgreSQL, and with it
+  # every app's connections.
+  parameters: {}
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+  # Name of the server's entry in db-operator (a DbInstance object): what the apps name in the instance setting of their
+  # Database objects. A lowercase name of up to 50 letters, digits and '-'. See About.md ("db-operator").
+  instance: postgres
+
+  # The login db-operator works with on the server: it can create databases and logins, but it is no superuser (on
+  # PostgreSQL 18 it can only change the logins it made itself). Its password is in the Secret <admin_login>-login, next
+  # to the server. A lowercase name of up to 50 letters, digits and '-'.
+  admin_login: db-operator
+
+  # Required, in the inventory secrets
+  secrets:
+    # Password of db-operator's login (openssl rand -hex 24). A new one takes effect with the next run: CloudNativePG
+    # sets it on the server from the Secret, and db-operator reads it from the Secret again.
+    admin_password: ""

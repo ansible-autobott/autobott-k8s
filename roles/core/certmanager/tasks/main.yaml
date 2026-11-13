@@ -14,8 +14,8 @@
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   vars:
     # cert-manager's release manifest, kept as published in files/. It installs cert-manager in
-    # k8s_certmanager_namespace (a default of the k8s role, which refuses that namespace to the apps), and two
-    # leader-election Roles in kube-system. To upgrade: About.md.
+    # k8s_certmanager_namespace (a default of base/k8s_access; _helpers/k8s_namespaces refuses that namespace to the
+    # apps), and two leader-election Roles in kube-system. To upgrade: About.md.
     k8s_certmanager_manifest: cert-manager-1.21.3.yaml
   block:
     - name: Set merged cert-manager configuration
@@ -41,13 +41,12 @@
       when: k8s_certmanager_config.state == 'present'
       block:
         # The manifest has no scope on the rules of its webhook registrations, and the API server fills one in: spelled
-        # out in the copy we apply, or the registrations show up as changed. The k8s role's task file says why.
+        # out in the copy we apply, or the registrations show up as changed. _helpers/k8s_webhooks says why.
         - name: Spell out the default scope of the webhook rules
           ansible.builtin.import_role:
-            name: k8s
-            tasks_from: webhook_scope.yaml
+            name: k8s_webhooks
           vars:
-            k8s_webhook_docs: "{{ k8s_certmanager_docs }}"
+            k8s_webhooks_docs: "{{ k8s_certmanager_docs }}"
 
         # In the manifest's order, with one addition: the namespace goes first, with Pod Security restricted
         # (cert-manager's three pods meet it) and the label that marks it as autobott-k8s's own. The new resource
@@ -65,9 +64,9 @@
             wait_condition: "{{ k8s_certmanager_established if item.kind == 'CustomResourceDefinition' else omit }}"
             wait_timeout: 300
           loop: >-
-            {{ (k8s_webhook_docs_scoped | selectattr('kind', 'equalto', 'Namespace')
+            {{ (k8s_webhooks_docs_scoped | selectattr('kind', 'equalto', 'Namespace')
                 | map('combine', k8s_certmanager_namespace_patch, recursive=true) | list)
-               + (k8s_webhook_docs_scoped | rejectattr('kind', 'equalto', 'Namespace') | list) }}
+               + (k8s_webhooks_docs_scoped | rejectattr('kind', 'equalto', 'Namespace') | list) }}
           loop_control:
             label: "{{ item.kind }}/{{ item.metadata.name }}"
           vars:

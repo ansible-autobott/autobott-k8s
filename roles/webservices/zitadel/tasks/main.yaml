@@ -3,7 +3,7 @@
 # Zitadel Role
 # ============================================================================================================
 # Zitadel with its login UI, in its own namespace, and its data in the shared PostgreSQL. Root bootstraps the
-# namespace and mints a deployer token (k8s role, tasks/namespace.yaml); the manifests are then applied as the
+# namespace and mints a deployer token (role _helpers/k8s_namespaces); the manifests are then applied as the
 # unprivileged deploy user with that token. One of them is Zitadel's Database object: db-operator makes its login and
 # its database on the shared PostgreSQL from it. See About.md.
 
@@ -78,12 +78,11 @@
 
     - name: Bootstrap the app namespace and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s
-        tasks_from: namespace.yaml
+        name: k8s_namespaces
       vars:
-        k8s_namespace: "{{ k8s_zitadel_config.namespace }}"
-        k8s_namespace_pod_security: restricted
-        k8s_namespace_state: "{{ k8s_zitadel_config.state }}"
+        k8s_namespaces_name: "{{ k8s_zitadel_config.namespace }}"
+        k8s_namespaces_pod_security: restricted
+        k8s_namespaces_state: "{{ k8s_zitadel_config.state }}"
 
     - name: Deploy as the deploy user
       when: k8s_zitadel_config.state == 'present'
@@ -152,7 +151,7 @@
         # NetworkPolicies first, so no other pod of the cluster ever reaches the API, and Zitadel's Database object,
         # from which db-operator makes its database and its login on the shared PostgreSQL, and the Secret
         # zitadel-database that Zitadel's pod reads; the rest only after db-operator is done. The manifests don't set
-        # the namespace: the task does. Same apply as roles/webservices/index.
+        # the namespace: the task does. Same apply as roles/webservices/samplecontent.
         - name: Apply the zitadel network policies and database
           kubernetes.core.k8s:
             namespace: "{{ k8s_zitadel_config.namespace }}"
@@ -210,7 +209,7 @@
                 msg: >-
                   The wait for Zitadel's database (the Database object, then the Secret zitadel-database that db-operator
                   fills) timed out. Check the setting k8s_zitadel.database.instance (it must name the server entry that
-                  the role db-base/postgres registers with db-operator), db-operator's log (kubectl logs -n db-operator
+                  the role core/postgres registers with db-operator), db-operator's log (kubectl logs -n db-operator
                   deploy/db-operator) and the object's status (kubectl get databases.kinda.rocks -n
                   {{ k8s_zitadel_config.namespace }} zitadel -o yaml).
 

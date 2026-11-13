@@ -3,7 +3,7 @@
 # Transmission Role
 # ============================================================================================================
 # Transmission with the flood web UI and a cleanup CronJob, in its own namespace. Root bootstraps the namespace,
-# mints a deployer token and reserves the host directories as PersistentVolumes (k8s role, tasks/namespace.yaml);
+# mints a deployer token and reserves the host directories as PersistentVolumes (role _helpers/k8s_namespaces);
 # the manifests are then applied as the unprivileged deploy user with that token. See About.md.
 
 - name: Main transmission deployment
@@ -71,15 +71,14 @@
 
     - name: Bootstrap the app namespace and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s
-        tasks_from: namespace.yaml
+        name: k8s_namespaces
       vars:
-        k8s_namespace: "{{ k8s_transmission_config.namespace }}"
-        k8s_namespace_pod_security: restricted
-        k8s_namespace_state: "{{ k8s_transmission_config.state }}"
+        k8s_namespaces_name: "{{ k8s_transmission_config.namespace }}"
+        k8s_namespaces_pod_security: restricted
+        k8s_namespaces_state: "{{ k8s_transmission_config.state }}"
         # with sso the Ingress references Authelia's Middleware: root checks that it exists
-        k8s_namespace_sso: "{{ k8s_transmission_config.sso | bool }}"
-        k8s_namespace_volumes:
+        k8s_namespaces_sso: "{{ k8s_transmission_config.sso | bool }}"
+        k8s_namespaces_volumes:
           - name: config
             path: "{{ k8s_transmission_config.config_dir }}"
             owner: "{{ k8s_transmission_config.uid }}"
@@ -100,7 +99,7 @@
       block:
         # One template per resource kind, applied in the order of k8s_transmission_manifests: the Secrets, the
         # ConfigMap and the claims before the Deployment and the CronJob that use them (wait: true waits for the
-        # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/index;
+        # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/samplecontent;
         # the Secrets are applied with no_log.
         # The NetworkPolicies go first: with sso the RPC has no login, and no pod may start unisolated. The Ingress and
         # the Deployment follow sso. With it, the Ingress goes first: a pod without a login never runs behind an

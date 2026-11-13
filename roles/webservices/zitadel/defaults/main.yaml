@@ -4,7 +4,7 @@
 # ============================================================================================================
 # Zitadel (identity provider: users, organizations, OIDC and SAML) with its login UI, in its own namespace. A
 # standalone app with its own login, never behind Authelia: other apps sign in with it over OIDC or SAML. Its data
-# stays in the shared PostgreSQL (role db-base/postgres), in a database of its own that db-operator makes for the
+# stays in the shared PostgreSQL (role core/postgres), in a database of its own that db-operator makes for the
 # Database object of this role. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
@@ -37,7 +37,7 @@ k8s_zitadel_defaults:
     masterkey: ""
 
   database:
-    # The shared PostgreSQL's server entry in db-operator: the name db-base/postgres gives it (its instance setting).
+    # The shared PostgreSQL's server entry in db-operator: the name core/postgres gives it (its instance setting).
     # The Database object of this role names it. Zitadel's database and its login get db-operator's names for them,
     # <namespace>-zitadel.
     instance: postgres
@@ -63,8 +63,8 @@ k8s_zitadel_defaults:
     registration: false
 
   # HTTPS port browsers reach the cluster's ingress on: part of Zitadel's URLs (the OIDC issuer, the redirects), so it
-  # must be the port browsers use. Default: autobott's k3s.https_port, 443 unless set (8446 on the vagrant VM).
-  https_port: "{{ k3s.https_port | default(443) }}"
+  # must be the port browsers use. Default: the cluster setting k8s.ingress.https_port (443 unless set).
+  https_port: "{{ k8s_config.ingress.https_port }}"
 
   ingress:
     # Host Zitadel answers on, over HTTPS only, in the cluster domain (k8s.domain). Its URLs, the OIDC issuer

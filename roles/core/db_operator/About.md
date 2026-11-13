@@ -6,7 +6,7 @@ Installs db-operator (`ghcr.io/db-operator/db-operator`), the operator that crea
 server for the `Database` objects that apps declare. An app puts a `Database` object in its own namespace; db-operator
 makes the database and its login on the server and writes the connection details into a Secret in the app's namespace.
 This role installs db-operator and nothing more: which server it works on is a `DbInstance` object, registered by the
-role of that server (`db-base/postgres`), and the apps declare their own databases. Root applies all of it with the
+role of that server (`core/postgres`), and the apps declare their own databases. Root applies all of it with the
 admin kubeconfig (`k8s_admin_access`). Nothing goes on the host. db-operator's webhook needs a TLS certificate that the
 API server trusts, and cert-manager makes it (role `core/certmanager`, which runs before this one and has to be
 deployed: the role stops with a message when it isn't).
@@ -50,8 +50,8 @@ deployed: the role stops with a message when it isn't).
   - `db-operator` carries Pod Security `restricted` and `app.kubernetes.io/managed-by: autobott-k8s`. Both pods meet
     `restricted`: non-root, seccomp `RuntimeDefault`, no privilege escalation, all capabilities dropped. They also run
     with a read-only root filesystem (checked: the chart doesn't ask for it, and both start and run fine).
-  - `namespace.yaml` refuses the namespace to every app by name (`k8s_db_operator_namespace`, a default of the `k8s`
-    role, fixed by this role). The label alone would let an app role take it over, and db-operator's ServiceAccount
+  - `_helpers/k8s_namespaces` refuses the namespace to every app by name (`k8s_db_operator_namespace`, a default of
+    `base/k8s_access`, fixed by this role). The label alone would let an app role take it over, and db-operator's ServiceAccount
     reads and writes the Secrets of every namespace. The autobott account is not bound there.
   - Both pods keep their API token: the image builds its Kubernetes client from it as it starts, the webhook's pod too.
     The webhook's account has no rights, though (see "What the webhook may do").
@@ -80,7 +80,7 @@ deployed: the role stops with a message when it isn't).
     renewal: re-check it on a cert-manager upgrade.
 - **The rules' scope, spelled out:** the registrations have no `scope` on their rules, the API server fills in `"*"`,
   and without it spelled out the registrations show up as changed in a dry run once the cainjector has put the CA in
-  (checked). The role adds it to the copy it applies, through the `k8s` role's `tasks/webhook_scope.yaml` (shared with
+  (checked). The role adds it to the copy it applies, through the role `_helpers/k8s_webhooks` (shared with
   `core/certmanager`). The file stays as published.
 - **Failure policy `Fail`:** every webhook of both registrations has failure policy `Fail`. With the webhook down (the
   pod not running, or its certificate not trusted), creating or changing a `Database`, `DbUser` or `DbInstance` is
@@ -140,7 +140,7 @@ deployed: the role stops with a message when it isn't).
   - The operator runs with `DBO_CHECK_FOR_CHANGES=true` (2.45.1: `cmd/main.go`, `database_controller.go`, `dbuser_controller.go`):
     a `Database` or `DbUser` is only reconciled when it changed, or when its status is false. Without it the operator
     reconciles on every event and sets the app login's password again each time.
-  - That variable is what keeps the loop of the health check (see "Network and TLS" in `db-base/postgres`) from
+  - That variable is what keeps the loop of the health check (see "Network and TLS" in `core/postgres`) from
     spinning, together with the server taking app logins without TLS. With the check on and the rules as they are, the
     operator reconciled nothing in a minute on the settled VM.
   - `reconcile_interval` reaches the `DbInstance` and `DbUser` controllers as a duration. The `Database` controller
@@ -148,7 +148,7 @@ deployed: the role stops with a message when it isn't).
     about 147 years. So a `Database` is not re-checked on the interval, only on a change of it or its Secret, or when
     it is unhealthy.
 - **Network:** the operator's pod carries the label `autobott-k8s/postgres-client: "true"`, so that the shared
-  PostgreSQL's network rule can let it in by the label (`db-base/postgres`). The namespace has no network rules of its
+  PostgreSQL's network rule can let it in by the label (`core/postgres`). The namespace has no network rules of its
   own.
 - **Removing it:**
   - `state: absent` is refused while a `Database`, `DbUser` or `DbInstance` exists anywhere in the cluster, and names
@@ -177,7 +177,7 @@ deployed: the role stops with a message when it isn't).
   - check the conversion webhook: `curl -sk -X POST https://<the Service's IP>/convert` from the node. Anything but
     404 means the release serves it (see "No conversion webhook");
   - the next run applies it over the old one. Objects the new release no longer has stay in the cluster (no pruning,
-    see `roles/k8s/About.md`): delete them by hand.
+    see `roles/base/k8s_access/About.md`): delete them by hand.
 - **Dry runs:** on a host where db-operator isn't installed yet, `--check` fails at the install, because the namespace
   and the resource types don't exist in a dry run (TODO.md, "Make the first --check on a fresh host work"). Once it is
   installed, a dry run changes nothing, also right after a fresh install.
@@ -235,7 +235,7 @@ Checked on the vagrant VM on 2026-11-04:
 | `reconcile_interval` | `60s` | how often the operator checks every `DbInstance` and `DbUser` again, e.g. `60s`, `5m` or `1h30m`. It does not drive the re-checks of `Database` objects (see "Reconciling") |
 | `resources` | 10m / 64Mi, 256Mi limit | of each of the two Deployments |
 
-The namespace (`db-operator`) is the `k8s` role's `k8s_db_operator_namespace`: this role fixes it, don't set it. The
+The namespace (`db-operator`) is `base/k8s_access`'s `k8s_db_operator_namespace`: this role fixes it, don't set it. The
 release (`2.45.1`) is the task variable `k8s_db_operator_release` in `tasks/main.yaml`, not a setting.
 
 | File | Purpose |
