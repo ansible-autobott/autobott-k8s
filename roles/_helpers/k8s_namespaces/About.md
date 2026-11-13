@@ -64,7 +64,10 @@ What keeps the account from being root on the node (namespace admin alone would 
 6. Pods in app namespaces get no API token unless they ask for one: `automountServiceAccountToken: false` on the
    namespace's `default` ServiceAccount.
 7. Never in the shared PostgreSQL's namespace: admin there could exec into PostgreSQL and read every app's data.
-   This role refuses to bind the account to it, whichever role asks. Nor in CloudNativePG's operator namespace
+   That role passes `k8s_namespaces_deployer: false`: this role then marks the namespace (label
+   `autobott-k8s/deployer=refused`) and refuses a marked namespace to every role that wants the account. It also
+   refuses the mark on a namespace the account already works in (an app's). No setting names the namespace: the mark
+   travels with it. Nor in CloudNativePG's operator namespace
    (`cnpg-system`), refused by name: the operator's ServiceAccount reaches every namespace's Secrets and pods. The same
    goes for `cert-manager` and `db-operator`, also refused by name: the ServiceAccounts of both read and write the
    Secrets of every namespace.

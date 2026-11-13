@@ -19,12 +19,12 @@ spec:
     password:
       valueFrom:
         secret:
-          namespace: "{{ k8s_config.postgres.namespace }}"
+          namespace: "{{ k8s_postgres_config.namespace }}"
           name: {{ config.admin_login }}-login
           key: password
   endpoint:
     host:
-      value: "{{ k8s_config.postgres.cluster }}-rw.{{ k8s_config.postgres.namespace }}.svc"
+      value: "{{ k8s_postgres_config.cluster }}-rw.{{ k8s_postgres_config.namespace }}.svc"
     port:
       value: "5432"
     sslConnection:

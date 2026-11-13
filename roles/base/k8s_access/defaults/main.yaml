@@ -58,13 +58,6 @@ k8s_defaults:
     # HTTPS port differs, e.g. 8446 on autobott's k3s vagrant VM.
     https_port: 443
 
-  # Shared PostgreSQL: the CloudNativePG cluster of the role core/postgres, named cluster, in this namespace. The
-  # autobott account is refused this namespace; the apps reach the server through db-operator. See About.md ("Shared
-  # PostgreSQL").
-  postgres:
-    namespace: postgres
-    cluster: postgres
-
   # Node that holds the host directories of the app volumes (_helpers/k8s_namespaces): their pods run there. Empty: the
   # cluster's only node. Set it on a multi-node cluster.
   storage_node: ""

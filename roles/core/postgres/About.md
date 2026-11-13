@@ -4,9 +4,9 @@
 
 Installs the CloudNativePG operator (CNPG, `ghcr.io/cloudnative-pg/cloudnative-pg`) and runs one PostgreSQL for every
 app of the cluster that keeps its data in PostgreSQL. One server instead of one per app means one memory cache and one
-set of background processes for all of them. The server is a CNPG `Cluster` named `k8s.postgres.cluster`, in the
-namespace `k8s.postgres.namespace` (both `postgres` by default). These are settings of `base/k8s_access`, which the app
-roles read too. Each app gets a login and a database of its own from db-operator (`roles/core/db_operator`), made from
+set of background processes for all of them. The server is a CNPG `Cluster` named `k8s_postgres.cluster`, in the
+namespace `k8s_postgres.namespace` (both `postgres` by default), settings of this role: the apps never read them. Each
+app gets a login and a database of its own from db-operator (`roles/core/db_operator`), made from
 a `Database` object that the app declares in its own namespace (see "Shared PostgreSQL" in
 `roles/base/k8s_access/About.md`), and
 reaches only those. This role registers the server with db-operator and gives it a login of its own (see
@@ -33,11 +33,13 @@ reaches only those. This role registers the server with db-operator and gives it
 - **One instance, no standby:** on a single node a standby would only cost memory. `enablePDB: false`: with one
   instance a PodDisruptionBudget would only keep the node from being drained.
 - **Root deploys all of it; the autobott account never works in the namespace:**
-  - An admin of `k8s.postgres.namespace` could exec into PostgreSQL and read every app's data, and a token of the
+  - An admin of `k8s_postgres.namespace` could exec into PostgreSQL and read every app's data, and a token of the
     autobott account is admin in every namespace the account is bound to.
   - So the role bootstraps the namespace with `k8s_namespaces_deployer: false` and applies its manifests with the admin
-    kubeconfig (`k8s_admin_access`). `_helpers/k8s_namespaces` refuses to bind the account to that namespace for any
-    role.
+    kubeconfig (`k8s_admin_access`). `_helpers/k8s_namespaces` marks the namespace (label
+    `autobott-k8s/deployer=refused`) and refuses it to every role that wants the account. The other way round, it
+    refuses to set up the PostgreSQL in a namespace the account already works in (an app's), so whichever comes second
+    fails. A namespace from before the mark gets it on this role's next run.
   - `_helpers/k8s_namespaces` also refuses `cnpg-system` to every app by name (`k8s_postgres_operator_namespace`): the
     operator's ServiceAccount reaches every namespace's Secrets and pods. It does the same for `cert-manager` and
     `db-operator`.
@@ -238,8 +240,7 @@ Checked on the vagrant VM on 2026-11-05 (the failure of the `DatabaseRole` on 20
 | `admin_login` | `db-operator` | db-operator's login on the server (its password is in the Secret `<admin_login>-login`) |
 | `secrets.admin_password` | none, required | password of that login (inventory secrets, `openssl rand -hex 24`) |
 
-The namespace and the cluster's name are `base/k8s_access`'s `k8s.postgres.namespace` and `k8s.postgres.cluster` (both
-`postgres`); the apps connect to `<cluster>-rw.<namespace>.svc` (db-operator puts it in their Secret as `POSTGRES_HOST`).
+The namespace and the cluster's name are `namespace` and `cluster` (both `postgres`); the apps connect to `<cluster>-rw.<namespace>.svc` (db-operator puts it in their Secret as `POSTGRES_HOST`).
 
 | File | Purpose |
 |------|---------|

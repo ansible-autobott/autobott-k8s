@@ -182,10 +182,10 @@ cluster setting for it any more (`k8s.sso` and `k8s_sso_middleware_ref` are gone
 
 ## Shared PostgreSQL
 
-`k8s.postgres` says where the cluster's shared PostgreSQL lives: its namespace (`namespace`, default `postgres`) and
-the name of its CloudNativePG cluster (`cluster`, default `postgres`). The `core/postgres` role deploys both and
-registers the server with db-operator (`roles/core/db_operator`); its About.md covers the operator, the server, its
-limits and how apps reach it. An app that keeps its data in PostgreSQL gets a login and a database there, instead of
+The `core/postgres` role deploys the cluster's shared PostgreSQL, in its own namespace (`k8s_postgres.namespace` and
+`k8s_postgres.cluster`, settings of that role, not cluster settings: no other role reads them), and registers the
+server with db-operator (`roles/core/db_operator`); its About.md covers the operator, the server, its limits and how
+apps reach it. An app that keeps its data in PostgreSQL gets a login and a database there, instead of
 a server of its own, and `_helpers/k8s_namespaces` has no part in it any more: the app declares them itself.
 
 - **The app declares its database:** a db-operator `Database` object in its own namespace
@@ -214,8 +214,10 @@ a server of its own, and `_helpers/k8s_namespaces` has no part in it any more: t
   data. db-operator has to be running, and the server entry present, while the app is removed: it takes its finalizer
   off the object, and without it the namespace stays in `Terminating`.
 - **The `autobott` account never works in the shared PostgreSQL's namespace:** its role passes
-  `k8s_namespaces_deployer: false`, so root doesn't bind the account there and mints no token, and the role applies
-  its manifests as root. db-operator's own login on the server is the server's business (see `core/postgres`).
+  `k8s_namespaces_deployer: false`, so root doesn't bind the account there, mints no token and marks the namespace
+  (label `autobott-k8s/deployer=refused`), and the role applies its manifests as root. `_helpers/k8s_namespaces`
+  refuses a marked namespace to every role that wants the account, and refuses the mark on a namespace the account
+  already works in. db-operator's own login on the server is the server's business (see `core/postgres`).
 
 ## Limits
 

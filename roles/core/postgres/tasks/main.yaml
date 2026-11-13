@@ -24,15 +24,15 @@
         k8s_postgres_config: "{{ k8s_postgres_defaults | combine(k8s_postgres, recursive=true) }}"
       no_log: true
 
-    # The namespace and the cluster name come from k8s.postgres; CloudNativePG derives longer names from the cluster's
+    # The namespace and the cluster name are settings of this role; CloudNativePG derives longer names from the cluster's
     # (its Services, the data claim <cluster>-1). db-operator's login names a Secret (<admin_login>-login), and the
     # server entry is an object of its own.
     - name: Fail if a setting is not valid
       ansible.builtin.assert:
         that:
           - k8s_postgres_config.state in ['present', 'absent']
-          - k8s_config.postgres.namespace | string is match(k8s_postgres_name_pattern)
-          - k8s_config.postgres.cluster | string is match(k8s_postgres_name_pattern)
+          - k8s_postgres_config.namespace | string is match(k8s_postgres_name_pattern)
+          - k8s_postgres_config.cluster | string is match(k8s_postgres_name_pattern)
           - k8s_postgres_config.instance | string is match(k8s_postgres_name_pattern)
           - k8s_postgres_config.admin_login | string is match(k8s_postgres_name_pattern)
           - k8s_postgres_config.version | default('', true) | string | length > 0
@@ -41,8 +41,8 @@
           - k8s_postgres_config.data_dir | string is match('/')
           - k8s_postgres_config.parameters is mapping
         fail_msg: >-
-          Check the shared PostgreSQL's settings: k8s_postgres.state is present or absent; k8s.postgres.namespace,
-          k8s.postgres.cluster, k8s_postgres.instance and k8s_postgres.admin_login are lowercase names of up to 50
+          Check the shared PostgreSQL's settings: k8s_postgres.state is present or absent; k8s_postgres.namespace,
+          k8s_postgres.cluster, k8s_postgres.instance and k8s_postgres.admin_login are lowercase names of up to 50
           letters, digits and '-'; k8s_postgres.version is an image tag; uid and gid are numbers; data_dir is an
           absolute path; parameters is a mapping.
         quiet: true
@@ -158,8 +158,8 @@
           kubernetes.core.k8s_info:
             api_version: postgresql.cnpg.io/v1
             kind: Cluster
-            namespace: "{{ k8s_config.postgres.namespace }}"
-            name: "{{ k8s_config.postgres.cluster }}"
+            namespace: "{{ k8s_postgres_config.namespace }}"
+            name: "{{ k8s_postgres_config.cluster }}"
           register: k8s_postgres_cluster
 
         - name: Find PostgreSQL's data in data_dir
@@ -173,7 +173,7 @@
               - k8s_postgres_cluster.resources | length > 0 or not k8s_postgres_pgdata.stat.exists
             fail_msg: >-
               {{ k8s_postgres_config.data_dir }}/pgdata holds the data of an earlier shared PostgreSQL, but its cluster
-              {{ k8s_config.postgres.namespace }}/{{ k8s_config.postgres.cluster }} doesn't exist (a k3s reset, a
+              {{ k8s_postgres_config.namespace }}/{{ k8s_postgres_config.cluster }} doesn't exist (a k3s reset, a
               reinstalled host, or state: absent before): CloudNativePG would move that data aside and start an empty
               server. Bring the data back by hand (see About.md), or move it out of data_dir to start empty.
             quiet: true
@@ -234,14 +234,14 @@
       ansible.builtin.import_role:
         name: k8s_namespaces
       vars:
-        k8s_namespaces_name: "{{ k8s_config.postgres.namespace }}"
+        k8s_namespaces_name: "{{ k8s_postgres_config.namespace }}"
         k8s_namespaces_pod_security: restricted
         k8s_namespaces_state: "{{ k8s_postgres_config.state }}"
         k8s_namespaces_deployer: false
         k8s_namespaces_volumes:
           # The claim that CloudNativePG creates for the instance. 0700, the mode PostgreSQL's initdb gives its
           # directories.
-          - name: "{{ k8s_config.postgres.cluster }}-1"
+          - name: "{{ k8s_postgres_config.cluster }}-1"
             path: "{{ k8s_postgres_config.data_dir }}"
             owner: "{{ k8s_postgres_config.uid }}"
             group: "{{ k8s_postgres_config.gid }}"
@@ -260,7 +260,7 @@
         # password CloudNativePG has to have applied.
         - name: Keep the password of db-operator's login next to the shared PostgreSQL
           kubernetes.core.k8s:
-            namespace: "{{ k8s_config.postgres.namespace }}"
+            namespace: "{{ k8s_postgres_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:
@@ -275,7 +275,7 @@
 
         - name: Apply the shared PostgreSQL's manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_config.postgres.namespace }}"
+            namespace: "{{ k8s_postgres_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:
@@ -302,8 +302,8 @@
           kubernetes.core.k8s_info:
             api_version: postgresql.cnpg.io/v1
             kind: Cluster
-            namespace: "{{ k8s_config.postgres.namespace }}"
-            name: "{{ k8s_config.postgres.cluster }}"
+            namespace: "{{ k8s_postgres_config.namespace }}"
+            name: "{{ k8s_postgres_config.cluster }}"
             wait: true
             wait_condition:
               type: Ready
@@ -330,8 +330,8 @@
               kubernetes.core.k8s_info:
                 api_version: postgresql.cnpg.io/v1
                 kind: Cluster
-                namespace: "{{ k8s_config.postgres.namespace }}"
-                name: "{{ k8s_config.postgres.cluster }}"
+                namespace: "{{ k8s_postgres_config.namespace }}"
+                name: "{{ k8s_postgres_config.cluster }}"
               register: k8s_postgres_roles
               until: >-
                 k8s_postgres_roles.resources | length > 0
@@ -346,8 +346,8 @@
                 msg: >-
                   CloudNativePG did not apply the password of db-operator's login {{ k8s_postgres_config.admin_login }}
                   in time: look at status.managedRolesStatus of the Cluster
-                  (kubectl get cluster.postgresql.cnpg.io -n {{ k8s_config.postgres.namespace }}
-                  {{ k8s_config.postgres.cluster }} -o yaml), and at the CloudNativePG operator's log in
+                  (kubectl get cluster.postgresql.cnpg.io -n {{ k8s_postgres_config.namespace }}
+                  {{ k8s_postgres_config.cluster }} -o yaml), and at the CloudNativePG operator's log in
                   {{ k8s_postgres_operator_namespace }}. Last result: {{ ansible_failed_result.msg | default('none') }}
 
         - name: Register the shared PostgreSQL as a server of db-operator

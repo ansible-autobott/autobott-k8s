@@ -2,8 +2,8 @@
 # ============================================================================================================
 # Shared PostgreSQL Role Defaults
 # ============================================================================================================
-# The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there, in the namespace and under
-# the name of k8s.postgres (cluster settings of base/k8s_access, which the app roles read too). The server is registered
+# The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there, in its own namespace. The
+# apps never read these settings: they reach the server through db-operator. The server is registered
 # with db-operator (role core/db_operator), which makes the apps' databases and logins on it for the Database objects
 # that they declare. PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
 #
@@ -22,6 +22,12 @@ k8s_postgres_defaults:
   # (remove the apps in an earlier run). data_dir stays, with the data of the removed apps, and so does the operator;
   # deploying the PostgreSQL again is then refused while data_dir holds that data (About.md).
   state: present
+
+  # Namespace of the PostgreSQL, and its name (a CloudNativePG Cluster, which derives its Services and the data claim
+  # <cluster>-1 from it). Lowercase names of up to 50 letters, digits and '-'. The namespace is marked so that the
+  # autobott account never works in it (_helpers/k8s_namespaces): admin there could read every app's data.
+  namespace: postgres
+  cluster: postgres
 
   # ghcr.io/cloudnative-pg/postgresql image tag: CloudNativePG's standard image, with the common extensions. The
   # number before the dot is PostgreSQL's major version, which every app on it must support. A new major version
