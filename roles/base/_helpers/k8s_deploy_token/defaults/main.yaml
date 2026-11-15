@@ -1,0 +1,12 @@
+---
+# Inputs of the deploy token helper. The defaults match a k3s host enrolled by base/enroll; a caller passes its own
+# values in the vars of its import when they differ (e.g. from k8s_config).
+
+# kubectl on the host, and the admin kubeconfig it uses to mint the token
+k8s_deploy_token_kubectl: /usr/local/bin/kubectl
+k8s_deploy_token_kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+# The ServiceAccount whose token is minted (the autobott account), its namespace, and how long the token lives
+k8s_deploy_token_namespace: autobott-system
+k8s_deploy_token_service_account: autobott
+k8s_deploy_token_duration: 1h

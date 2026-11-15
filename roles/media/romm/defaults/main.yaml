@@ -3,8 +3,8 @@
 # RomM Role Defaults
 # ============================================================================================================
 # RomM (ROM manager and player) with its MariaDB, in its own namespace. Its data and the database stay in host
-# directories: root turns them into PersistentVolumes reserved for the namespace (_helpers/k8s_namespaces). See
-# About.md.
+# directories: root turns them into PersistentVolumes reserved for the namespace (base/k8s_provision, tasks_from:
+# app). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose romm role uses
 # run_role_romm and romm for its bare-OS install on the same hosts.
@@ -17,10 +17,7 @@ k8s_romm: {}
 
 # Default configuration structure
 k8s_romm_defaults:
-  # present, or absent to delete the namespace and everything in it (the host directories stay)
-  state: present
-
-  namespace: romm
+  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name romm)
 
   # docker.io/rommapp/romm and docker.io/library/mariadb (LTS) image tags
   version: 5.4.0

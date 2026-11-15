@@ -281,7 +281,7 @@ check-branch:
 
 check-version:
 	@[ "${version}" ] || ( echo ">> version is not set, usage: make tag version=\"v1.2.3\" "; exit 1 )
-	@VERSION=$$(grep -E '^autobott_k8s_version:' ./roles/base/k8s_access/defaults/main.yaml | awk '{print $$2}') && \
+	@VERSION=$$(grep -E '^autobott_k8s_version:' ./roles/base/enroll/defaults/main.yaml | awk '{print $$2}') && \
 	if [ "$$VERSION" != "$(version)" ]; then \
 		echo "Error: autobott_k8s_version ($$VERSION) does not match the release version ($(version))"; \
 		exit 1; \

@@ -75,7 +75,7 @@ spec:
             - -c
             - "umask {{ settings.umask | default(k8s_servarr_config.umask) }} && exec /usr/bin/catatonit -- /entrypoint.sh"
           env:
-            # Behind the cluster's Authelia (web-base/vhosts routes it only so): the app's own login is off
+            # Behind the cluster's Authelia (base/k8s_provision routes it only so): the app's own login is off
             - name: {{ app | upper }}__AUTH__METHOD
               value: External
             - name: {{ app | upper }}__AUTH__REQUIRED

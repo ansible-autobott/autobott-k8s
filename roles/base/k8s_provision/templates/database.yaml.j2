@@ -1,0 +1,22 @@
+{% set postgres = k8s_provision_config.postgres %}
+{% for login in k8s_provision_logins %}
+---
+# The database of the service {{ login.namespace }}/{{ login.name }} on the shared PostgreSQL, made by CloudNativePG
+# and owned by the service's login (databaserole.yaml.j2), which creates its own schemas and tables in it. Applied by
+# root, like the login. retain: deleting this object (the service gone or absent, or its database off) leaves the
+# database and its data in PostgreSQL; turned on again, the service takes it over.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: {{ login.login }}
+  namespace: {{ postgres.namespace }}
+  labels:
+    app.kubernetes.io/managed-by: autobott-k8s
+    autobott-k8s/vhost: {{ login.name }}
+spec:
+  cluster:
+    name: {{ postgres.cluster }}
+  name: {{ login.login }}
+  owner: {{ login.login }}
+  databaseReclaimPolicy: retain
+{% endfor %}

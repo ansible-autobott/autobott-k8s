@@ -3,9 +3,9 @@
 # Shared PostgreSQL Role Defaults
 # ============================================================================================================
 # The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there, in its own namespace. The
-# apps never read these settings: they reach the server through db-operator. The server is registered
-# with db-operator (role core/db_operator), which makes the apps' databases and logins on it for the Database objects
-# that they declare. PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
+# apps never read these settings: the logins and databases of the apps are made by base/k8s_provision (phase
+# prepare), for the services with database: true, and each app gets a Secret that says how to reach its own.
+# PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.
@@ -18,14 +18,16 @@ k8s_postgres: {}
 
 # Default configuration structure
 k8s_postgres_defaults:
-  # present, or absent to delete the shared PostgreSQL with its namespace: refused while an app is still deployed on it
-  # (remove the apps in an earlier run). data_dir stays, with the data of the removed apps, and so does the operator;
-  # deploying the PostgreSQL again is then refused while data_dir holds that data (About.md).
+  # present, or absent to delete the shared PostgreSQL with its namespace: refused while a service of k8s_provision
+  # still has a database on it (take database: true off in an earlier run). data_dir stays, with the data of the
+  # removed apps, and so does the operator; deploying the PostgreSQL again is then refused while data_dir holds that
+  # data (About.md).
   state: present
 
   # Namespace of the PostgreSQL, and its name (a CloudNativePG Cluster, which derives its Services and the data claim
   # <cluster>-1 from it). Lowercase names of up to 50 letters, digits and '-'. The namespace is marked so that the
-  # autobott account never works in it (_helpers/k8s_namespaces): admin there could read every app's data.
+  # autobott account never works in it (base/k8s_provision): admin there could read every app's data. Changed
+  # here, change k8s_provision.postgres too: nothing carries one setting to the other.
   namespace: postgres
   cluster: postgres
 
@@ -50,18 +52,3 @@ k8s_postgres_defaults:
       memory: 256Mi
     limits:
       memory: 1Gi
-
-  # Name of the server's entry in db-operator (a DbInstance object): what the apps name in the instance setting of their
-  # Database objects. A lowercase name of up to 50 letters, digits and '-'. See About.md ("db-operator").
-  instance: postgres
-
-  # The login db-operator works with on the server: it can create databases and logins, but it is no superuser (on
-  # PostgreSQL 18 it can only change the logins it made itself). Its password is in the Secret <admin_login>-login, next
-  # to the server. A lowercase name of up to 50 letters, digits and '-'.
-  admin_login: db-operator
-
-  # Required, in the inventory secrets
-  secrets:
-    # Password of db-operator's login (openssl rand -hex 24). A new one takes effect with the next run: CloudNativePG
-    # sets it on the server from the Secret, and db-operator reads it from the Secret again.
-    admin_password: ""

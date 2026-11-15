@@ -2,9 +2,9 @@
 # ============================================================================================================
 # XBVR Role
 # ============================================================================================================
-# XBVR in its own namespace. Root bootstraps the namespace, mints a deployer token and reserves the host
-# directories as PersistentVolumes (role _helpers/k8s_namespaces); the manifests are then applied as the
-# unprivileged deploy user with that token. See About.md.
+# XBVR in the namespace of its service (k8s_provision.services, name xbvr). Root mints a deployer token and reserves
+# the host directories as PersistentVolumes (base/k8s_provision, tasks_from: app); the manifests are then applied as
+# the unprivileged deploy user with that token. See About.md.
 
 - name: Main xbvr deployment
   tags:
@@ -83,32 +83,33 @@
           {%- endfor -%}
           {{ ns.volumes }}
 
-    - name: Bootstrap the app namespace and mint a deployer token
+    - name: Find the app's namespace, reserve its host directories and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_namespaces
+        name: k8s_provision
+        tasks_from: app
       vars:
-        k8s_namespaces_name: "{{ k8s_xbvr_config.namespace }}"
-        k8s_namespaces_pod_security: restricted
-        k8s_namespaces_state: "{{ k8s_xbvr_config.state }}"
-        k8s_namespaces_volumes: "{{ k8s_xbvr_volumes }}"
+        k8s_provision_app_services:
+          - xbvr
+        k8s_provision_volumes: "{{ k8s_xbvr_volumes }}"
 
     - name: Deploy as the deploy user
-      when: k8s_xbvr_config.state == 'present'
+      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # With sso the UI login goes off when the Deployment is applied: an Ingress left from a run without sso would
-        # route to it without any login until web-base/vhosts runs at the end of the play, which creates it again
-        # behind Authelia
+        # route to it without any login until base/k8s_provision's phase finalize runs at the end of the play, which
+        # creates it again behind Authelia
         - name: Close the Ingresses that reach xbvr without Authelia
           when: k8s_xbvr_config.sso
           ansible.builtin.import_role:
-            name: k8s_sso_guard
+            name: k8s_provision
+            tasks_from: sso_guard
           vars:
-            k8s_sso_guard_namespace: "{{ k8s_xbvr_config.namespace }}"
-            k8s_sso_guard_services:
+            k8s_provision_sso_guard_namespace: "{{ k8s_provision_app_namespace }}"
+            k8s_provision_sso_guard_services:
               - xbvr
 
         # One template per resource kind, applied in the order of k8s_xbvr_manifests: the Secret and the claims
@@ -116,10 +117,10 @@
         # namespace: the task does. Same apply as roles/webservices/samplecontent; the Secret is applied with
         # no_log.
         # The NetworkPolicies go first: with sso xbvr has no login, and no pod may start unisolated. The routing
-        # (Ingress) is web-base/vhosts', not applied here.
+        # (Ingress) is base/k8s_provision's, not applied here.
         - name: Apply the xbvr manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_xbvr_config.namespace }}"
+            namespace: "{{ k8s_provision_app_namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

@@ -5,7 +5,7 @@ kind: Service
 metadata:
   name: {{ app }}
   labels:
-    # no login of its own: vhosts refuses to route to it outside Authelia
+    # no login of its own: base/k8s_provision refuses to route to it outside Authelia
     autobott-k8s/sso: required
 spec:
   selector:

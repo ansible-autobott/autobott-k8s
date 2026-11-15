@@ -4,9 +4,9 @@
 # ============================================================================================================
 # The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there. All of it as root with the
 # admin kubeconfig (k8s_admin_access): the operator is cluster-wide, and the autobott account must never work in the
-# PostgreSQL's namespace (admin there could read every app's data). The apps get their login and database from
-# db-operator (core/db_operator, which has to be deployed first), for the Database objects they declare: this role
-# registers the PostgreSQL with it, with its login and the server entry that those objects name. See About.md.
+# PostgreSQL's namespace (admin there could read every app's data). The apps' logins and databases are made by
+# base/k8s_provision (phase prepare), for its services with database: true, as CloudNativePG objects next to the server.
+# See About.md.
 
 - name: Main postgres deployment
   tags:
@@ -14,136 +14,64 @@
   when: run_role_k8s_postgres | bool
   vars:
     # CloudNativePG's release manifest, kept as published in files/. It installs the operator in
-    # k8s_postgres_operator_namespace (a default of base/k8s_access; _helpers/k8s_namespaces refuses that namespace to
-    # the apps).
+    # k8s_postgres_operator_namespace (a default of base/enroll; base/k8s_provision refuses that namespace to the
+    # apps).
     k8s_postgres_operator_manifest: cnpg-1.30.1.yaml
   block:
-    # no_log: from -v on, the result would print the whole configuration, the admin password included
     - name: Set merged postgres configuration
       ansible.builtin.set_fact:
         k8s_postgres_config: "{{ k8s_postgres_defaults | combine(k8s_postgres, recursive=true) }}"
-      no_log: true
 
     # The namespace and the cluster name are settings of this role; CloudNativePG derives longer names from the cluster's
-    # (its Services, the data claim <cluster>-1). db-operator's login names a Secret (<admin_login>-login), and the
-    # server entry is an object of its own.
+    # (its Services, the data claim <cluster>-1).
     - name: Fail if a setting is not valid
       ansible.builtin.assert:
         that:
           - k8s_postgres_config.state in ['present', 'absent']
           - k8s_postgres_config.namespace | string is match(k8s_postgres_name_pattern)
           - k8s_postgres_config.cluster | string is match(k8s_postgres_name_pattern)
-          - k8s_postgres_config.instance | string is match(k8s_postgres_name_pattern)
-          - k8s_postgres_config.admin_login | string is match(k8s_postgres_name_pattern)
           - k8s_postgres_config.version | default('', true) | string | length > 0
           - k8s_postgres_config.uid | string is match('^[0-9]+\\Z')
           - k8s_postgres_config.gid | string is match('^[0-9]+\\Z')
           - k8s_postgres_config.data_dir | string is match('/')
           - k8s_postgres_config.parameters is mapping
         fail_msg: >-
-          Check the shared PostgreSQL's settings: k8s_postgres.state is present or absent; k8s_postgres.namespace,
-          k8s_postgres.cluster, k8s_postgres.instance and k8s_postgres.admin_login are lowercase names of up to 50
-          letters, digits and '-'; k8s_postgres.version is an image tag; uid and gid are numbers; data_dir is an
-          absolute path; parameters is a mapping.
+          Check the shared PostgreSQL's settings: k8s_postgres.state is present or absent; k8s_postgres.namespace and
+          k8s_postgres.cluster are lowercase names of up to 50 letters, digits and '-'; k8s_postgres.version is an image
+          tag; uid and gid are numbers; data_dir is an absolute path; parameters is a mapping.
         quiet: true
       vars:
-        k8s_postgres_name_pattern: '^[a-z0-9]([-a-z0-9]{0,48}[a-z0-9])?\Z'
+        k8s_postgres_name_pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z'
 
-    # Not checked on removal: taking the PostgreSQL away needs no password. The message never shows it.
-    - name: Fail if the admin password is not set
-      when: k8s_postgres_config.state == 'present'
-      ansible.builtin.assert:
-        that:
-          - k8s_postgres_config.secrets.admin_password | default('', true) | string | length > 0
-        fail_msg: >-
-          Set the password of db-operator's login on the shared PostgreSQL in the inventory secrets
-          (openssl rand -hex 24): k8s_postgres.secrets.admin_password
-        quiet: true
-
-    # db-operator puts the password unquoted into its connection string: a space, a single quote or a backslash would
-    # break it (or change it). The message never shows the password.
-    - name: Fail if the admin password can't go into db-operator's connection string
-      when: k8s_postgres_config.state == 'present'
-      ansible.builtin.assert:
-        that:
-          - k8s_postgres_config.secrets.admin_password | string is match('^[^\\s\'\\\\]+\\Z')
-        fail_msg: >-
-          The password of db-operator's login (k8s_postgres.secrets.admin_password) has a space, a single quote or a
-          backslash: db-operator puts it unquoted into its connection string. Use letters and digits only
-          (openssl rand -hex 24).
-        quiet: true
-
-    # The server entry is a DbInstance of db-operator, and there is no such type where db-operator isn't deployed. Asked
-    # for both ways: without the type, deploying stops before anything changes; removing deletes the entry only where
-    # the type exists (deleting an object of a missing type fails).
-    - name: Find db-operator's DbInstance type
-      module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
-      kubernetes.core.k8s_info:
-        api_version: apiextensions.k8s.io/v1
-        kind: CustomResourceDefinition
-        name: dbinstances.kinda.rocks
-      register: k8s_postgres_dbinstance_type
-
-    - name: Fail if db-operator isn't deployed
-      when: k8s_postgres_config.state == 'present'
-      ansible.builtin.assert:
-        that:
-          - k8s_postgres_dbinstance_type.resources | length > 0
-        fail_msg: >-
-          The shared PostgreSQL is registered with db-operator, which isn't deployed on this cluster: deploy
-          core/db_operator first (run_role_k8s_db_operator: true, tag role_k8s_db_operator).
-        quiet: true
-
-    # Removing the PostgreSQL deletes its namespace with everything in it: not while an app still has a database on it
-    # (a Database object of db-operator, in the app's namespace, that names the server entry). Removed apps keep their
-    # data in data_dir, which then keeps the PostgreSQL from being deployed again (the check below). A cluster without
-    # db-operator has no Database type, and finds nothing.
-    - name: Find the databases that are still declared on the shared PostgreSQL
+    # Removing the PostgreSQL deletes its namespace with everything in it: not while a service of base/k8s_provision
+    # still has a database on it (a CloudNativePG Database object with the label autobott-k8s/vhost, next to the
+    # server).
+    # The data of the databases stays in data_dir, which then keeps the PostgreSQL from being deployed again (the
+    # check below). A cluster without CloudNativePG has no Database type, and finds nothing.
+    - name: Find the databases that base/k8s_provision keeps on the shared PostgreSQL
       when: k8s_postgres_config.state == 'absent'
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       kubernetes.core.k8s_info:
-        api_version: kinda.rocks/v1beta1
+        api_version: postgresql.cnpg.io/v1
         kind: Database
+        namespace: "{{ k8s_postgres_config.namespace }}"
+        label_selectors:
+          - autobott-k8s/vhost
       register: k8s_postgres_databases
 
-    # This role runs before the apps: their removal in the same run would come too late
-    - name: Fail if apps are still deployed on the shared PostgreSQL
+    # This role runs before base/k8s_provision: taking the databases off in the same run would come too late
+    - name: Fail if apps still have a database on the shared PostgreSQL
       when: k8s_postgres_config.state == 'absent'
-      vars:
-        k8s_postgres_declared: >-
-          {{ k8s_postgres_databases.resources
-             | selectattr('spec.instance', 'equalto', k8s_postgres_config.instance) | list }}
-        # <namespace>/<name> of each
-        k8s_postgres_declared_names: >-
-          {%- set out = namespace(names=[]) -%}
-          {%- for database in k8s_postgres_declared -%}
-          {%-   set out.names = out.names + [database.metadata.namespace ~ '/' ~ database.metadata.name] -%}
-          {%- endfor -%}
-          {{ out.names | join(', ') }}
       ansible.builtin.assert:
         that:
-          - k8s_postgres_declared | length == 0
+          - k8s_postgres_databases.resources | length == 0
         fail_msg: >-
-          Apps are still deployed on the shared PostgreSQL: their Database objects
-          ({{ k8s_postgres_declared_names }}) name its server entry {{ k8s_postgres_config.instance }}. Remove those
-          apps first, in an earlier run (state: absent, then e.g. -t role_k8s_<app>), then remove the shared
-          PostgreSQL.
+          Services of k8s_provision.services still have a database on the shared PostgreSQL:
+          {{ k8s_postgres_databases.resources | map(attribute='metadata.name') | join(', ') }}. Take database: true off
+          those services (or remove them from the list) first, in an earlier run (tag role_k8s_provision), then remove
+          the shared PostgreSQL.
         quiet: true
-
-    # The server entry goes before the namespace: db-operator would keep trying to log in to a server that is gone.
-    - name: Remove the shared PostgreSQL's server entry from db-operator
-      when:
-        - k8s_postgres_config.state == 'absent'
-        - k8s_postgres_dbinstance_type.resources | length > 0
-      module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
-      kubernetes.core.k8s:
-        api_version: kinda.rocks/v1
-        kind: DbInstance
-        name: "{{ k8s_postgres_config.instance }}"
-        state: absent
 
     # A new Cluster on a data_dir that already holds PostgreSQL's data (after a k3s reset, on a reinstalled host, or
     # deployed again after state: absent): CloudNativePG would move that data aside (pgdata_<time>) and start an empty
@@ -232,13 +160,14 @@
 
     - name: Bootstrap the shared PostgreSQL's namespace, without the autobott account
       ansible.builtin.import_role:
-        name: k8s_namespaces
+        name: k8s_provision
+        tasks_from: core_namespace
       vars:
-        k8s_namespaces_name: "{{ k8s_postgres_config.namespace }}"
-        k8s_namespaces_pod_security: restricted
-        k8s_namespaces_state: "{{ k8s_postgres_config.state }}"
-        k8s_namespaces_deployer: false
-        k8s_namespaces_volumes:
+        k8s_provision_ns_name: "{{ k8s_postgres_config.namespace }}"
+        k8s_provision_ns_pod_security: restricted
+        k8s_provision_ns_state: "{{ k8s_postgres_config.state }}"
+        k8s_provision_ns_deployer: false
+        k8s_provision_volumes:
           # The claim that CloudNativePG creates for the instance. 0700, the mode PostgreSQL's initdb gives its
           # directories.
           - name: "{{ k8s_postgres_config.cluster }}-1"
@@ -255,24 +184,6 @@
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
-        # The Cluster refers to the password of db-operator's login (a managed role, see cluster.yaml.j2): so it comes
-        # first. no_log: the password. Registered: the Secret's resourceVersion tells the wait further down which
-        # password CloudNativePG has to have applied.
-        - name: Keep the password of db-operator's login next to the shared PostgreSQL
-          kubernetes.core.k8s:
-            namespace: "{{ k8s_postgres_config.namespace }}"
-            definition: "{{ item }}"
-            apply: true
-            server_side_apply:
-              field_manager: autobott-k8s
-              force_conflicts: true
-          loop: >-
-            {{ lookup('ansible.builtin.template', 'secret.yaml.j2') | ansible.builtin.from_yaml_all | list }}
-          loop_control:
-            label: "{{ item.kind }}/{{ item.metadata.name }}"
-          register: k8s_postgres_admin_secret
-          no_log: true
-
         - name: Apply the shared PostgreSQL's manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_postgres_config.namespace }}"
@@ -309,81 +220,3 @@
               type: Ready
               status: "True"
             wait_timeout: 600
-
-    # What db-operator needs to make the apps' databases here: its login on the server (a managed role of the Cluster,
-    # made by CloudNativePG from the Secret above), and the server entry that the apps' Database objects name. As root,
-    # like the rest: the entry is cluster-wide, and the Secret is in the namespace where the autobott account never
-    # works.
-    - name: Register the shared PostgreSQL with db-operator
-      when: k8s_postgres_config.state == 'present'
-      module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
-      block:
-        # db-operator logs in with this password as soon as it knows the server entry, and again after a password
-        # change: wait until CloudNativePG has applied the Secret as it is now (its resourceVersion, which the Cluster
-        # reports per managed role). On a new cluster the login comes some seconds after the Cluster is ready: 30 tries,
-        # 5 seconds apart. Not in check mode: a dry run creates nothing to wait for.
-        - name: Wait until CloudNativePG has applied db-operator's password
-          when: not ansible_check_mode
-          block:
-            - name: Wait for the password to be applied
-              kubernetes.core.k8s_info:
-                api_version: postgresql.cnpg.io/v1
-                kind: Cluster
-                namespace: "{{ k8s_postgres_config.namespace }}"
-                name: "{{ k8s_postgres_config.cluster }}"
-              register: k8s_postgres_roles
-              until: >-
-                k8s_postgres_roles.resources | length > 0
-                and ((k8s_postgres_roles.resources | first).status.managedRolesStatus.passwordStatus | default({}))
-                    .get(k8s_postgres_config.admin_login, {}).get('resourceVersion', '')
-                    == (k8s_postgres_admin_secret.results | first).result.metadata.resourceVersion
-              retries: 30
-              delay: 5
-          rescue:
-            - name: Fail if the password wasn't applied
-              ansible.builtin.fail:
-                msg: >-
-                  CloudNativePG did not apply the password of db-operator's login {{ k8s_postgres_config.admin_login }}
-                  in time: look at status.managedRolesStatus of the Cluster
-                  (kubectl get cluster.postgresql.cnpg.io -n {{ k8s_postgres_config.namespace }}
-                  {{ k8s_postgres_config.cluster }} -o yaml), and at the CloudNativePG operator's log in
-                  {{ k8s_postgres_operator_namespace }}. Last result: {{ ansible_failed_result.msg | default('none') }}
-
-        - name: Register the shared PostgreSQL as a server of db-operator
-          kubernetes.core.k8s:
-            definition: "{{ item }}"
-            apply: true
-            server_side_apply:
-              field_manager: autobott-k8s
-              force_conflicts: true
-          loop: >-
-            {{ lookup('ansible.builtin.template', 'dbinstance.yaml.j2') | ansible.builtin.from_yaml_all | list }}
-          loop_control:
-            label: "{{ item.kind }}/{{ item.metadata.name }}"
-
-        # db-operator logs in to the server and reports the entry ready: 30 tries, 5 seconds apart. Not in check mode:
-        # a dry run creates nothing to wait for. A wait that runs out says what to look at, instead of the wait's own
-        # message.
-        - name: Wait until db-operator can use the shared PostgreSQL
-          when: not ansible_check_mode
-          block:
-            - name: Wait until the server entry is ready
-              kubernetes.core.k8s_info:
-                api_version: kinda.rocks/v1
-                kind: DbInstance
-                name: "{{ k8s_postgres_config.instance }}"
-              register: k8s_postgres_instance
-              until: >-
-                k8s_postgres_instance.resources | length > 0
-                and (k8s_postgres_instance.resources | first).status.ready | default(false)
-              retries: 30
-              delay: 5
-          rescue:
-            - name: Fail if the server entry isn't ready
-              ansible.builtin.fail:
-                msg: >-
-                  The server entry {{ k8s_postgres_config.instance }} isn't ready: check the admin password, the
-                  network rule, and db-operator's log (kubectl logs -n db-operator deploy/db-operator). Its health
-                  check comes through a different connection path than the one that logs in, so a pg_hba line is not
-                  necessarily the cause. Last result: {{ ansible_failed_result.msg | default('none') }}

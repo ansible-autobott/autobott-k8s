@@ -2,9 +2,9 @@
 
 ## Overview
 
-Deploys Jellyfin in the `jellyfin` namespace, with the official image (`docker.io/jellyfin/jellyfin`). It reads the
+Deploys Jellyfin in the namespace of its service (`jellyfin` in `k8s_provision.services`), with the official image (`docker.io/jellyfin/jellyfin`). It reads the
 media libraries that the *arrs and Samba write; root reserves them, and Jellyfin's own directories, for the namespace
-as local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local PersistentVolumes").
+as local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directories: local PersistentVolumes").
 
 ## Decisions
 
@@ -45,8 +45,7 @@ as local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host dire
 
 | Setting (`k8s_jellyfin.*`) | Default | Purpose |
 |----------------------------|---------|---------|
-| `state` | `present` | `absent` deletes the namespace and its PVs (host directories stay) |
-| `namespace`, `version` | `jellyfin`, `"12.2"` | namespace, image tag |
+| `version` | `"12.2"` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/jellyfin` | Jellyfin's data directory |
 | `config_dir`, `cache_dir`, `log_dir` | `""` (inside `data_dir`) | directories of their own |
@@ -54,3 +53,6 @@ as local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host dire
 | `allowed_namespaces` | `[]` | namespaces allowed to port 8096 |
 | `published_url` | `""` | `JELLYFIN_PublishedServerUrl` |
 | `resources` | 100m CPU / 512Mi requested, 4Gi limit | |
+
+The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
+its service's in `k8s_provision.services`, named `jellyfin` (`roles/base/k8s_provision/About.md`).

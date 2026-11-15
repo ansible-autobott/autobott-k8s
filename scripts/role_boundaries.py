@@ -4,8 +4,10 @@
 A role may read:
 - the names it defines itself: its defaults and vars, the facts it sets, the results it registers, its task vars and
   loop variables;
-- the shared settings: the defaults of base/k8s_access (k8s_config, the two logins, ...);
-- what the helper roles it imports define (roles/_helpers: their inputs, facts and results);
+- the shared settings: the defaults of base/enroll (k8s_config, the two logins, ...) and of base/k8s_provision (the
+  services list, k8s_provision_services);
+- when it imports base/k8s_provision's task files (tasks_from), what that role defines (the facts and results of
+  those files: the app's namespace, the token, ...);
 - Ansible's and Jinja's own names (item, omit, lookup, ansible_check_mode, the facts, ...).
 
 Anything else is a hidden dependency: another role's settings, or a variable that only autobott's roles define (e.g.
@@ -23,21 +25,17 @@ from jinja2 import Environment, nodes
 from jinja2 import meta
 from jinja2.exceptions import TemplateSyntaxError
 
-# The role whose defaults are the shared settings every role may read
-SHARED_ROLE = "base/k8s_access"
-# The folder of the roles that are only imported; a role may read what the helpers it imports define
-HELPERS_DIR = "_helpers"
+# The roles whose defaults are the shared settings every role may read: the cluster settings and logins (enroll), and
+# the services list with their namespaces, addresses and databases (provision)
+SHARED_ROLES = ["base/enroll", "base/k8s_provision"]
+# The one role others may import (by its bare name, tasks_from): a role that does may read what it defines
+IMPORTABLE = {"k8s_provision": "base/k8s_provision"}
 # Upstream files kept as published (excluded from lint too)
 SKIP_DIRS = {"files"}
 
 # Exceptions: role -> (reason, the other roles whose defaults it may read). Keep this list short: every entry is a
 # role that can't be moved or run without the others.
-EXCEPTIONS = {
-    "webservices/samplecontent": (
-        "the front page lists the apps of the vhosts list, read from the inventory",
-        ["web-base/vhosts"],
-    ),
-}
+EXCEPTIONS = {}
 
 # Ansible's own names (magic variables, connection variables and facts start with ansible_) and Jinja's globals
 BUILTINS = {
@@ -175,26 +173,21 @@ def main(roles_root):
         role_dir = tasks_dir.parent
         roles[str(role_dir.relative_to(roles_root))] = scan_role(role_dir)
 
-    shared = role_defaults(roles_root / SHARED_ROLE)
-    helpers = {name.split("/", 1)[1]: data for name, data in roles.items() if name.startswith(HELPERS_DIR + "/")}
+    shared = set().union(*(role_defaults(roles_root / role) for role in SHARED_ROLES))
+    importable = {short: roles[path][0] for short, path in IMPORTABLE.items()}
     all_defaults = {name: role_defaults(roles_root / name) for name in roles}
 
     problems = []
     for name, (defined, imports, templates) in roles.items():
         allowed = defined | shared | BUILTINS
-        if name.startswith(HELPERS_DIR + "/"):
-            # a helper's inputs, set by the role that imports it, start with the helper's name
-            prefix = name.split("/", 1)[1] + "_"
-            allowed |= {var for _, t in templates for var in names_in(t) if var.startswith(prefix)}
-        if name == SHARED_ROLE:
-            # the shared logins use what the helpers make (k8s_deploy_access: the token k8s_namespaces mints)
-            for helper in helpers.values():
-                allowed |= helper[0]
+        if name == SHARED_ROLES[0]:
+            # the shared logins use what k8s_provision makes (k8s_deploy_access: the token tasks/token.yaml mints)
+            allowed |= importable["k8s_provision"]
         for imported in imports:
-            if imported in helpers:
-                allowed |= helpers[imported][0]
+            if imported in importable:
+                allowed |= importable[imported]
             else:
-                problems.append(f"{name}: imports the role {imported}, which is not in roles/{HELPERS_DIR}")
+                problems.append(f"{name}: imports the role {imported}; only {', '.join(IMPORTABLE)} may be imported")
         if name in EXCEPTIONS:
             for other, names in all_defaults.items():
                 if other != name and other in EXCEPTIONS[name][1]:
@@ -216,7 +209,7 @@ def main(roles_root):
 
     if problems:
         print("Role boundaries: a role may read only its own names, the shared settings of "
-              f"{SHARED_ROLE} and what the helpers it imports define (see scripts/role_boundaries.py).")
+              f"{' and '.join(SHARED_ROLES)} and what the roles it imports define (see scripts/role_boundaries.py).")
         for problem in problems:
             print(f"  {problem}")
         return 1

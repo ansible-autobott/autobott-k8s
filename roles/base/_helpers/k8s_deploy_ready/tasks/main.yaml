@@ -1,0 +1,112 @@
+---
+# ============================================================================================================
+# K8s deploy ready: is the app's namespace ready, and the key to deploy into it
+# ============================================================================================================
+# Before an app deploys: checks that its namespace exists and is active and was made by autobott-k8s (its label
+# app.kubernetes.io/managed-by), and, with a deploy account, that the account may work in it (its RoleBinding is there,
+# and the namespace isn't marked autobott-k8s/deployer=refused). Then mints a short-lived token of the deploy account,
+# kept in memory only. Fails with a message that says what is missing. Changes nothing in the cluster, and runs in check
+# mode too (the dry run needs the token).
+#
+# Self-contained: reads only its own inputs, so it works the same whoever made the namespace (base/k8s_provision, or an
+# admin by hand with the same label and RoleBinding).
+#
+# Inputs (defaults/main.yaml):
+#   k8s_deploy_ready_namespace                  the app's namespace (required)
+#   k8s_deploy_ready_access                     how to reach the API as admin: kubernetes.core module parameters
+#   k8s_deploy_ready_managed_by                 the required value of the label app.kubernetes.io/managed-by
+#                                               (default autobott-k8s; "": not checked)
+#   k8s_deploy_ready_service_account            the deploy account's name ("": none, no RoleBinding check, no token)
+#   k8s_deploy_ready_service_account_namespace  its namespace
+#   k8s_deploy_ready_rolebinding                its RoleBinding in the app's namespace (default: the account's name)
+#   k8s_deploy_ready_kubectl                    kubectl (default kubectl)
+#   k8s_deploy_ready_kubeconfig                 the admin kubeconfig kubectl mints the token with
+#   k8s_deploy_ready_token_duration             how long the token lives (default 1h)
+# Output:
+#   k8s_deploy_ready_found                      the k8s_info results: the Namespace, then the RoleBinding
+#   k8s_deploy_ready_token                      the token is k8s_deploy_ready_token.stdout (with a deploy account)
+#
+# Usage, in the app role's block, before the deploy (it runs as root: keep it out of the deploy user's block):
+#
+#   - name: Check the app's namespace and mint a deploy token
+#     ansible.builtin.import_role:
+#       name: k8s_deploy_ready
+#     vars:
+#       k8s_deploy_ready_namespace: myapp
+#       k8s_deploy_ready_access: "{{ my_admin_access }}"
+#       k8s_deploy_ready_service_account: autobott
+#       k8s_deploy_ready_service_account_namespace: autobott-system
+#       k8s_deploy_ready_kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+- name: Fail if no namespace is given
+  ansible.builtin.assert:
+    that:
+      - k8s_deploy_ready_namespace | length > 0
+    fail_msg: "k8s_deploy_ready_namespace is empty: pass the app's namespace."
+    quiet: true
+
+- name: Find the namespace and the deploy account's RoleBinding
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_deploy_ready_access }}"
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    name: "{{ item.name }}"
+    namespace: "{{ item.namespace | default(omit) }}"
+  loop: >-
+    {{ [{'api_version': 'v1', 'kind': 'Namespace', 'name': k8s_deploy_ready_namespace}]
+       + ([{'api_version': 'rbac.authorization.k8s.io/v1', 'kind': 'RoleBinding',
+            'name': k8s_deploy_ready_rolebinding, 'namespace': k8s_deploy_ready_namespace}]
+          if k8s_deploy_ready_service_account | length > 0 else []) }}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+  register: k8s_deploy_ready_found
+
+- name: Fail if the namespace isn't ready
+  ansible.builtin.assert:
+    that:
+      - k8s_deploy_ready_ns | length > 0
+      - k8s_deploy_ready_ns.status.phase | default('') == 'Active'
+      - >-
+        k8s_deploy_ready_managed_by | length == 0
+        or k8s_deploy_ready_labels['app.kubernetes.io/managed-by'] | default('') == k8s_deploy_ready_managed_by
+    fail_msg: >-
+      The namespace {{ k8s_deploy_ready_namespace }}
+      {% if k8s_deploy_ready_ns | length == 0 %}doesn't exist{% elif k8s_deploy_ready_ns.status.phase | default('')
+      != 'Active' %}is {{ k8s_deploy_ready_ns.status.phase | default('not active') }}{% else %}doesn't carry the label
+      app.kubernetes.io/managed-by={{ k8s_deploy_ready_managed_by }}{% endif %}: create it before the app (with that
+      label). A dry run (--check) can't go further while the namespace doesn't exist yet.
+    quiet: true
+  vars:
+    k8s_deploy_ready_ns: "{{ k8s_deploy_ready_found.results[0].resources | first | default({}) }}"
+    k8s_deploy_ready_labels: "{{ k8s_deploy_ready_ns.metadata.labels | default({}) }}"
+
+- name: With a deploy account
+  when: k8s_deploy_ready_service_account | length > 0
+  block:
+    - name: Fail if the deploy account can't work in the namespace
+      ansible.builtin.assert:
+        that:
+          - k8s_deploy_ready_found.results[1].resources | length > 0
+          - k8s_deploy_ready_labels['autobott-k8s/deployer'] | default('') != 'refused'
+        fail_msg: >-
+          The deploy account {{ k8s_deploy_ready_service_account }} can't work in the namespace
+          {{ k8s_deploy_ready_namespace }}: its RoleBinding {{ k8s_deploy_ready_rolebinding }} is missing, or the
+          namespace is marked autobott-k8s/deployer=refused.
+        quiet: true
+      vars:
+        k8s_deploy_ready_labels: >-
+          {{ (k8s_deploy_ready_found.results[0].resources | first | default({})).metadata.labels | default({}) }}
+
+    # Each role mints its own token, so a long playbook run never hits an expired one. Also in check mode: minting one
+    # changes nothing in the cluster.
+    - name: Mint a short-lived token of the deploy account
+      ansible.builtin.command: >-
+        {{ k8s_deploy_ready_kubectl }}
+        {{ ('--kubeconfig ' ~ k8s_deploy_ready_kubeconfig) if k8s_deploy_ready_kubeconfig | length > 0 else '' }}
+        create token {{ k8s_deploy_ready_service_account }} -n {{ k8s_deploy_ready_service_account_namespace }}
+        --duration={{ k8s_deploy_ready_token_duration }}
+      register: k8s_deploy_ready_token
+      changed_when: false
+      check_mode: false
+      no_log: true

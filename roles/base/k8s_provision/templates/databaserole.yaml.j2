@@ -1,0 +1,25 @@
+{% set postgres = k8s_provision_config.postgres %}
+{% for login in k8s_provision_logins %}
+---
+# The login of the service {{ login.namespace }}/{{ login.name }} on the shared PostgreSQL, made and kept by
+# CloudNativePG, with the password of the Secret <login>-login next to it (secret.yaml.j2). It can log in and nothing
+# more: it owns its database (database.yaml.j2), and the server's pg_hba lets it reach only the database with its own
+# name. Applied by root: the autobott account never works in the shared PostgreSQL's namespace. retain: deleting this
+# object (the service gone or absent, or its database off) leaves the login in PostgreSQL.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: {{ login.login }}
+  namespace: {{ postgres.namespace }}
+  labels:
+    app.kubernetes.io/managed-by: autobott-k8s
+    autobott-k8s/vhost: {{ login.name }}
+spec:
+  cluster:
+    name: {{ postgres.cluster }}
+  name: {{ login.login }}
+  login: true
+  passwordSecret:
+    name: {{ login.login }}-login
+  databaseRoleReclaimPolicy: retain
+{% endfor %}

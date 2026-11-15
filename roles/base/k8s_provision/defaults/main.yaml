@@ -1,0 +1,109 @@
+---
+# ============================================================================================================
+# Provision Role Defaults
+# ============================================================================================================
+# One list in the inventory says, for each service of the cluster, where it lives and what it gets: its namespace, its
+# addresses, whether Authelia stands in front of it, whether it has a database on the shared PostgreSQL. The role runs
+# twice in the play, in two phases (the playbook sets k8s_provision_phase):
+#   prepare   after core, before Authelia and the apps: the namespaces (absent ones deleted), the autobott account's
+#             access to them, and the logins, databases and database Secrets of the services with database: true
+#   finalize  last: Authelia's forwardAuth Middleware and the Ingresses
+# The app roles only install their app in the namespace of the service named after them (they import this role's
+# tasks/app.yaml, tasks_from: app). Like autobott's bare-OS vhosts role: explicit entries only, a service without an
+# entry has no namespace, no address and no database.
+#
+# Its defaults and vars are shared: every role may read them. What is computed from these settings (the merged config,
+# k8s_provision_services above all) is in vars/main.yaml, where the inventory can't override it.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott.
+
+# Role execution control
+run_role_k8s_provision: false
+
+# Set by the playbook on each of the role's two entries: prepare or finalize
+k8s_provision_phase: ""
+
+# User configuration override (will be merged with k8s_provision_defaults)
+k8s_provision: {}
+
+# Default configuration structure
+k8s_provision_defaults:
+
+  # The cluster's Authelia (role web-base/authelia): the name of its entry in services and of its Service (its
+  # namespace is that entry's), its port, and the name of the Middleware this role creates next to it
+  authelia:
+    service: authelia
+    port: 9091
+    middleware: forwardauth
+
+  # Where the shared PostgreSQL runs (role core/postgres: its namespace and cluster settings), for the services with
+  # database: true
+  postgres:
+    namespace: postgres
+    cluster: postgres
+  # Service: []
+  # One entry per service. Each entry:
+  #   name                   required: unique in the list. The app role whose service it is finds it by this name (the
+  #                          role's name; servarr's apps by their own names). Also the Ingress's name, and the default
+  #                          Service of its paths
+  #   namespace              required: the service's namespace, made by phase prepare. Several services of one app
+  #                          may share one (servarr's); then they must agree on state and pod_security. Two app roles
+  #                          never share one: the app role refuses it
+  #   state                  present (default); absent deletes the namespace with everything in it, and its
+  #                          PersistentVolumes (the host directories stay); the app role then deploys nothing. Only this
+  #                          deletes a namespace: a service taken out of the list leaves its namespace and app alone
+  #                          (its Ingresses and database objects go; the database stays in PostgreSQL). Turn its app
+  #                          role off too: an app role without its service fails
+  #   pod_security           restricted (default) or baseline: the Pod Security level of the namespace
+  #   enabled                true (default); false: no Ingress, and an existing one is deleted. The namespace and the
+  #                          database stay
+  #   hosts                  required, may be []: the hosts it answers on. []: any host (the catch-all, the lowest
+  #                          priority); at most one such entry
+  #   paths                  default [{path: /}]; each is a {path, service, port}: service defaults to the entry's
+  #                          name, port to http (a port's name, or a number)
+  #   authelia               false (default); true: behind the cluster's Authelia (forwardAuth Middleware). Not on
+  #                          Authelia's own entry: its portal can't sit behind itself
+  #   authelia_except_paths  only with authelia and hosts, default []: path prefixes that skip Authelia, e.g. [/api] for
+  #                          the tools that call an app's API with its API key, which is then all that protects them.
+  #                          An entry covers the paths below it (/api covers /api/v3/..., not /apix or /api itself).
+  #                          Absolute, not / alone, no trailing /. They go over HTTPS only, to the Service of the
+  #                          first path, in the Ingress <name>-bypass
+  #   https_only             false (default); true: only Traefik's websecure entrypoint
+  #   title                  the name the front page lists it with (default: name, capitalized)
+  #   link                   true (default); false: the front page doesn't list it
+  #   link_path              the path of its link on the front page (default /)
+  #   database               false (default); true: a login and a database of its own on the shared PostgreSQL, both
+  #                          called <namespace>-<name>, and the Secret <name>-database in the service's namespace with
+  #                          POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER and POSTGRES_PASSWORD, made before
+  #                          the app starts. Off again (or the entry gone), the login and the database stay in
+  #                          PostgreSQL with their data
+  # enabled, authelia, https_only, link and database are true or false without quotes ("false" in quotes would read as
+  # true). name is at most 63 characters (it is also a label value), and with authelia_except_paths at most 56, so that
+  # <name>-bypass is too. With database, <namespace>-<name> is at most 63 characters (PostgreSQL's limit for a name).
+  services: []
+
+# --- Inputs of the task files other roles import (tasks_from), set in the vars of their import ------------------
+# Not inventory settings. See the header of each task file.
+
+# tasks_from: app (every app role): the names of the app's services, every service name it may find in its namespace
+# ([]: the services), and the host directories it mounts (see tasks/core_namespace.yaml)
+k8s_provision_app_services: []
+k8s_provision_app_owned: []
+k8s_provision_volumes: []
+
+# tasks_from: core_namespace (core/postgres), and tasks/namespace.yaml (phase prepare, once per namespace): the
+# namespace, its Pod Security level (baseline or restricted: "privileged" is refused, it would let the autobott account
+# become root on the node), present or absent, and false for a namespace the autobott account must never work in (the
+# shared PostgreSQL's): root doesn't bind the account to it and mints no token, so the role applies its manifests as
+# root
+k8s_provision_ns_name: ""
+k8s_provision_ns_pod_security: baseline
+k8s_provision_ns_state: present
+k8s_provision_ns_deployer: true
+
+# tasks_from: sso_guard (the apps whose own login is off): the app's namespace and its Services without a login
+k8s_provision_sso_guard_namespace: ""
+k8s_provision_sso_guard_services: []
+
+# tasks_from: webhooks (core/certmanager): the manifest documents whose webhook rules get their scope spelled out
+k8s_provision_webhooks_docs: []

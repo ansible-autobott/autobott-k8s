@@ -4,7 +4,7 @@
 # ============================================================================================================
 # cert-manager, the cluster's certificate manager: software in the cluster asks it for a TLS certificate (with a
 # Certificate object) and it makes the certificate and renews it in time. Installed from its release manifest, by
-# root. Its first user is db-operator's webhook (role core/db_operator). See About.md.
+# root. No role asks it for a certificate yet. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.

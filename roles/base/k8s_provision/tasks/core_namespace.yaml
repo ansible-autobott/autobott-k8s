@@ -1,0 +1,98 @@
+---
+# ============================================================================================================
+# Provision: a core role's own namespace (tasks_from: core_namespace, imported by core/postgres)
+# ============================================================================================================
+# Root side of deploying an app, with the admin kubeconfig (k8s_admin_access). Three ways in to the namespace task
+# files of base/k8s_provision:
+#   tasks_from: app        (every app role) finds the app's namespace in base/k8s_provision's services list, checks that
+#                          phase prepare provisioned it, reserves the app's host directories (tasks/volumes.yaml) and
+#                          mints a short-lived token of the autobott account. See the header of tasks/app.yaml.
+#   tasks/namespace.yaml   (phase prepare of base/k8s_provision) creates one namespace and lets the autobott account
+#                          work inside it, or with k8s_provision_ns_state: absent deletes it, and its PersistentVolumes
+#   this file              (core/postgres, tasks_from: core_namespace) all three for one namespace it names itself:
+#                          namespace.yaml, then, while present, token.yaml and volumes.yaml
+# The app role then deploys as the unprivileged deploy user with that token (k8s_deploy_access). Only a new namespace,
+# or one that autobott-k8s created: an existing namespace without its label app.kubernetes.io/managed-by=autobott-k8s
+# is refused. The settings and logins it reads are defaults of base/enroll, the first role of the play. See
+# Namespaces.md.
+#
+# Inputs (defaults/main.yaml):
+#   k8s_provision_ns_name          the app's namespace (required)
+#   k8s_provision_ns_pod_security  Pod Security level enforced on it: baseline (default) or restricted
+#   k8s_provision_ns_state         present (default), or absent to delete the namespace and everything in it
+#   k8s_provision_volumes       host directories the app mounts (default []), each a local PersistentVolume named
+#                                <namespace>-<name> that only the claim <name> of the namespace can bind
+#                                (tasks/volumes.yaml). A list of:
+#                                  name     the claim name (a DNS label)
+#                                  path     absolute host directory
+#                                  owner    with owner, a state directory: root keeps path and each path/<subdir>
+#                                  group    as directories with owner, group and mode (default "0750")
+#                                  mode
+#                                  subdirs
+#                                  create   with true, a shared directory that root creates when it is missing,
+#                                           with owner, group and mode, and never changes afterwards
+#                                Without owner, a shared directory: it must already exist, and root never changes it.
+#                                A state directory belongs to one volume of one namespace: the run fails otherwise.
+#                                With absent, the namespace's PVs are deleted; host directories are never touched.
+#   k8s_provision_ns_deployer      false for a namespace the autobott account must never work in (default true, false
+#                                for the shared PostgreSQL's): root doesn't bind the account to it, mints no token and
+#                                marks the namespace (label autobott-k8s/deployer=refused), and the role applies its
+#                                manifests as root. A marked namespace is refused to every role that wants the account.
+#   k8s_provision_app_services      (tasks_from: app only, instead of name, pod_security and state) the names of the
+#                                app's entries in k8s_provision.services: their namespace, state and Pod Security
+#                                come from there
+# Output:
+#   k8s_config                   the merged cluster settings (k8s_defaults + k8s)
+#   k8s_deployer_token           the token is k8s_deployer_token.stdout, kept in memory only (only with
+#                                k8s_provision_ns_deployer). The roles use it through k8s_deploy_access.
+#   k8s_provision_app_namespace (tasks_from: app) the app's namespace
+#   k8s_provision_app_state     (tasks_from: app) present, or absent: the app deploys nothing
+#
+# Usage, in the app role's block. It runs as root: keep it out of the deploy user's block.
+#
+#   - name: Find the app's namespace, reserve its host directories and mint a deployer token
+#     ansible.builtin.import_role:
+#       name: k8s_provision
+#       tasks_from: app
+#     vars:
+#       k8s_provision_app_services:
+#         - whoami
+#
+#   - name: Deploy as the deploy user
+#     when: k8s_provision_app_state == 'present'
+#     become: true
+#     become_user: "{{ k8s_config.deploy_user }}"
+#     module_defaults:
+#       group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"   # the same under group/kubernetes.core.helm for charts
+#     block:
+#       - name: App resources
+#         kubernetes.core.k8s:
+#           namespace: "{{ k8s_provision_app_namespace }}"
+#           definition: "{{ item }}"
+#           apply: true
+#           server_side_apply:
+#             field_manager: autobott-k8s
+#             force_conflicts: true
+#           wait: true
+#         loop: >-
+#           {{ query('ansible.builtin.template', *k8s_whoami_manifests)
+#              | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
+#         loop_control:
+#           label: "{{ item.kind }}/{{ item.metadata.name }}"
+#         vars:
+#           k8s_whoami_manifests:     # one template per resource kind, in apply order
+#             - deployment.yaml.j2
+#             - service.yaml.j2
+#             - netpol.yaml.j2
+
+- name: The namespace {{ k8s_provision_ns_name }}
+  ansible.builtin.import_tasks: namespace.yaml
+
+# Each app role mints its own token, so a long playbook run never hits an expired one (tasks/token.yaml)
+- name: Mint a token of the autobott account
+  when: k8s_provision_ns_state == 'present'
+  ansible.builtin.import_tasks: token.yaml
+
+- name: Host directories of the app as PersistentVolumes
+  when: k8s_provision_ns_state == 'present'
+  ansible.builtin.import_tasks: volumes.yaml

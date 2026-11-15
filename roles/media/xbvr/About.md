@@ -2,9 +2,9 @@
 
 ## Overview
 
-Deploys XBVR (VR video organizer) in the `xbvr` namespace, with the official image (`ghcr.io/xbapps/xbvr`). Its data
-directory and the libraries stay in host directories, reserved for the namespace as local PersistentVolumes
-(`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local PersistentVolumes").
+Deploys XBVR (VR video organizer) in the namespace of its service (`xbvr` in `k8s_provision.services`), with the
+official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries stay in host directories, reserved for the namespace as local PersistentVolumes
+(`roles/base/k8s_provision/Namespaces.md`, "Host directories: local PersistentVolumes").
 
 ## Decisions
 
@@ -13,12 +13,12 @@ directory and the libraries stay in host directories, reserved for the namespace
   reaches. The pod reads them at start: new credentials apply after `kubectl -n xbvr rollout restart deploy/xbvr`.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` XBVR is protected like the *arrs, and
   its own login is off.
-  - The role has no Ingress: XBVR's entry in `k8s_vhosts.entries` (`roles/web-base/vhosts/About.md`) must have
-    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `web-base/vhosts`
-    refuses an entry without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
-    isn't logged in goes to its portal. XBVR answers over HTTPS, at the entry's host (on the vagrant VM
+  - The role has no Ingress: XBVR's service in `k8s_provision.services` (`roles/base/k8s_provision/About.md`) must have
+    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
+    refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
+    isn't logged in goes to its portal. XBVR answers over HTTPS, at the service's host (on the vagrant VM
     `https://xbvr.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`). Authelia comes
-    first (`run_role_k8s_authelia: true`): `web-base/vhosts` fails the run when its Service doesn't exist.
+    first (`run_role_k8s_authelia: true`): `base/k8s_provision` fails the run when its Service doesn't exist.
   - SSO replaces the UI login: XBVR gets no `UI_USERNAME`/`UI_PASSWORD`, and the role refuses `ui` credentials
     together with `sso: true` (the run fails, saying to remove `k8s_xbvr.ui`). Moving a host from `ui` to `sso`: drop
     `ui` and set `sso: true`. The role still applies the Secret `xbvr`, without data, so the old login leaves the
@@ -26,10 +26,10 @@ directory and the libraries stay in host directories, reserved for the namespace
   - This is safe because only the ingress controller reaches XBVR (the NetworkPolicy, the same with or without
     `sso`). The role applies the NetworkPolicy first, so no pod runs without its login before it is isolated. Before
     the Deployment it deletes the Ingresses of the namespace that reach XBVR without Authelia's Middleware (left from
-    a run without `sso`; role `_helpers/k8s_sso_guard`): an Ingress comes back only from `web-base/vhosts`, at the
-    end of the play, behind Authelia. Until then XBVR has no address (run vhosts too when you run this role alone).
-    Turning `sso` off applies the Deployment, which brings the UI login back (when `ui` is set); take
-    `authelia: true` off the entry after that run.
+    a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress comes back only from
+    `base/k8s_provision` (phase finalize), at the end of the play, behind Authelia. Until then XBVR has no address (run `base/k8s_provision` too when
+    you run this role alone). Turning `sso` off applies the Deployment, which brings the UI login back (when `ui` is
+    set); take `authelia: true` off the service after that run.
   - Clients that can't log in at the portal stop working: the VR players on xbvr's `/deovr` and `/heresphere`
     endpoints (DeoVR, HereSphere) get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login
     gets through where a `one_factor` rule applies (Authelia's default header authorization).
@@ -64,11 +64,13 @@ directory and the libraries stay in host directories, reserved for the namespace
 
 | Setting (`k8s_xbvr.*`) | Default | Purpose |
 |------------------------|---------|---------|
-| `state` | `present` | `absent` deletes the namespace and its PVs (host directories stay) |
-| `namespace`, `version` | `xbvr`, `0.4.40` | namespace, image tag |
+| `version` | `0.4.40` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/xbvr` | XBVR's data, at its host path |
 | `sso` | `false` | behind the cluster's Authelia, over HTTPS; replaces `ui` |
 | `ui` | `{username: "", password: ""}` | basic auth of the web UI: both or neither, neither with `sso` |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |
+
+The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
+its service's in `k8s_provision.services`, named `xbvr` (`roles/base/k8s_provision/About.md`).

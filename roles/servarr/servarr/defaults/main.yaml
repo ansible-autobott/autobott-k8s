@@ -5,9 +5,9 @@
 # The *arr apps (sonarr, radarr, lidarr, whisparr, prowlarr) together in one namespace, each switched on with its
 # own state. Their config stays in host directories, and they share the media and download directories with the
 # transmission, the media roles and Samba through Unix permissions: root turns these directories into PersistentVolumes
-# reserved for the namespace (_helpers/k8s_namespaces). They have no login of their own: their Services are labelled
-# autobott-k8s/sso: required, and web-base/vhosts only routes them behind Authelia (host, bypass paths and the rest of
-# the routing are their entries in k8s_vhosts). See About.md.
+# reserved for the namespace (base/k8s_provision, tasks_from: app). They have no login of their own: their Services
+# are labelled autobott-k8s/sso: required, and base/k8s_provision only routes them behind Authelia (host, bypass paths
+# and the rest of the routing are their services in k8s_provision). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose servarr roles use
 # run_role_<app> and <app> for their bare-OS installs on the same hosts.
@@ -20,10 +20,8 @@ k8s_servarr: {}
 
 # Default configuration structure
 k8s_servarr_defaults:
-  # present, or absent to delete the namespace with every app in it (the host directories stay)
-  state: present
-
-  namespace: servarr
+  # The namespace is the services' of the present apps (k8s_provision.services, one per app, named after it: sonarr,
+  # radarr, ...), which must share one. To remove every app, set state: absent on all of their services.
 
   # Each app keeps its config in <data_dir>/<app>, unless it sets config_dir. Root creates that directory, owned by
   # the app's uid:gid, mode 0750.

@@ -2,10 +2,11 @@
 
 ## Overview
 
-Deploys the *arr apps — sonarr, radarr, lidarr, whisparr and prowlarr — together in the `servarr` namespace. Same apps
+Deploys the *arr apps — sonarr, radarr, lidarr, whisparr and prowlarr — together in one namespace, the one their
+services share in `k8s_provision.services` (one per app, named after it; `servarr` in the examples). Same apps
 as autobott's bare-OS `roles/servarr/*`: their config stays in host directories, and they share the media and download
 directories with transmission, jellyfin and Samba through Unix permissions. Root reserves these directories for the
-namespace as local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local
+namespace as local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directories: local
 PersistentVolumes"). The apps sit behind the cluster's Authelia, without a login of their own.
 
 ## Decisions
@@ -13,10 +14,11 @@ PersistentVolumes"). The apps sit behind the cluster's Authelia, without a login
 - **One namespace, one `state` per app:** the *arrs talk to each other all the time (prowlarr pushes indexers to the
   others, they search through it), so they share a namespace, where a NetworkPolicy lets them in. Each app has its
   own `state` (default `absent`): `absent` deletes its Deployment, Service and config claim, and root deletes the
-  claim's PersistentVolume; the config directory stays on the host. The app's entry in `k8s_vhosts.entries` has to go
-  too (or get `enabled: false`): `web-base/vhosts` fails the run when an entry's Service doesn't exist, and deletes
-  the Ingresses (`<app>` and `<app>-bypass`) of an entry that is gone. The role's own `state: absent` deletes the
-  namespace with every app in it.
+  claim's PersistentVolume; the config directory stays on the host. The app's service in `k8s_provision.services`
+  has to go too (or get `enabled: false`): `base/k8s_provision` fails the run when a service's Kubernetes Service doesn't
+  exist, and deletes the Ingresses (`<app>` and `<app>-bypass`) of a service that is gone. A service taken out of the
+  list leaves the namespace alone. To remove every app with the namespace, set `state: absent` on all of their
+  services: the services of one namespace must agree on it.
 - **Images:** the rootless builds of home-operations (`ghcr.io/home-operations/<app>`): they run as any uid, keep
   their state in `/config`, and work with a read-only root filesystem. LinuxServer images are not used: their umask
   setting doesn't work without root, and they have no whisparr. Pinned versions:
@@ -31,31 +33,32 @@ PersistentVolumes"). The apps sit behind the cluster's Authelia, without a login
 
 - **Behind the cluster's Authelia:** as on autobott's bare-OS hosts, one Authelia login opens every app, and the apps
   have no login of their own.
-  - This role has no Ingress. Each app's entry in `k8s_vhosts.entries` (`roles/web-base/vhosts/About.md`) has
+  - This role has no Ingress. Each app's service in `k8s_provision.services` (`roles/base/k8s_provision/About.md`) has
     `authelia: true`: Traefik asks Authelia about every request (bypass paths aside, below), and a browser that isn't
-    logged in goes to its portal. The apps answer over HTTPS, at the host of their entry (on the vagrant VM
+    logged in goes to its portal. The apps answer over HTTPS, at the host of their service (on the vagrant VM
     `https://<app>.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`).
-  - The role labels every app's Service `autobott-k8s/sso: required`: `web-base/vhosts` refuses an entry for it
+  - The role labels every app's Service `autobott-k8s/sso: required`: `base/k8s_provision` refuses a service for it
     without `authelia: true`, so an app with no login can't be left open by a missing line. Before the Deployments,
     the role also deletes the Ingresses of the namespace that reach an app without Authelia's Middleware (left from
-    before vhosts, or made by hand; role `_helpers/k8s_sso_guard`). vhosts creates those of its entries again, behind
-    Authelia, at the end of the play. A `<name>-bypass` of an entry behind Authelia stays.
+    before the role ran behind Authelia, or made by hand; `base/k8s_provision`, `tasks_from: sso_guard`).
+    `base/k8s_provision` (phase finalize) creates those of its services again, behind Authelia, at the end of the play. A `<name>-bypass` of a
+    service behind Authelia stays.
   - The apps' own login is off: `<APP>__AUTH__METHOD=External` (an auth proxy in front of the app) and
     `<APP>__AUTH__REQUIRED=Enabled`, from the environment. Everything else is set in the app's UI and stored in its
     config directory.
   - Authelia comes first (`run_role_k8s_authelia: true`, role `web-base/authelia`): Traefik drops a route whose
-    Middleware doesn't exist, and its requests go to whatever else answers the host. `web-base/vhosts` checks that
-    Authelia's Service exists before it changes anything, and fails the run otherwise.
+    Middleware doesn't exist, and its requests go to whatever else answers the host. `base/k8s_provision` checks that
+    Authelia's Service exists before it routes anything, and fails the run otherwise.
   - `External` is safe because only Traefik reaches the apps from outside their namespace: the NetworkPolicies let
     in the ingress controller and the namespace's own pods, nothing else. The role applies them first. The Ingresses
-    come last, from `web-base/vhosts`, so no app is reachable before it is isolated and its entry puts it behind
-    Authelia.
+    come last, from `base/k8s_provision` (phase finalize), so no app is reachable before it is isolated and its service
+    puts it behind Authelia.
 - **Bypass paths:** the tools that call an app's API (scripts, other apps) send its API key and can't log in at
-  Authelia's portal. They are the `authelia_except_paths` of the app's vhost entry, as in autobott's Caddy vhosts:
+  Authelia's portal. They are the `authelia_except_paths` of the app's service, as in autobott's Caddy vhosts:
   `authelia_except_paths: [/api]`. Default none: the whole app stays behind Authelia. Caddy matches those entries
   exactly (`/rest` plus `/rest/*` for a subtree), while an entry here covers the paths below it: port `/rest/*` as
   `/rest`. How they work (the `<name>-bypass` Ingress, HTTPS only, the exact path rules, the pruning) is in
-  `roles/web-base/vhosts/About.md`, "Bypass paths".
+  `roles/base/k8s_provision/About.md`, "Bypass paths".
   - Only the *arrs should have them. Their API asks for the app's API key even with `External` login (`401` without
     it): the key is all that protects a bypassed path, and it stays secret as long as the UI, which hands it out,
     stays behind Authelia. The other apps behind Authelia have no login of their own left, so a bypass would open
@@ -118,8 +121,6 @@ For each app, on a host where autobott installed it:
 
 | Setting (`k8s_servarr.*`) | Default | Purpose |
 |---------------------------|---------|---------|
-| `state` | `present` | `absent` deletes the namespace and its PVs (host directories stay) |
-| `namespace` | `servarr` | |
 | `data_dir` | `/var/lib/autobott-k8s/servarr` | parent of the apps' config directories |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask of every app |
 | `volumes` | `[]` | shared host directories: `{name, path, read_only: false, create: false}` |
@@ -130,6 +131,10 @@ For each app, on a host where autobott installed it:
 | `apps.<app>.volumes` | `[]` | names of the shared volumes it mounts |
 | `apps.<app>.uid`, `gid`, `umask` | role values | per-app override |
 | `apps.<app>.resources` | 10m CPU / 128Mi requested, 1Gi limit | |
+
+The namespace is the one the present apps' services share in `k8s_provision.services` (one service per app, named
+after it: `sonarr`, `radarr`, ...; `roles/base/k8s_provision/About.md`). Removing every app with the namespace and its PVs
+(the host directories stay) is `state: absent` on all of their services.
 
 | File | Purpose |
 |------|---------|

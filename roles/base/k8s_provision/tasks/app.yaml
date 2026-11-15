@@ -1,0 +1,140 @@
+---
+# ============================================================================================================
+# Provision: an app's namespace from its services (tasks_from: app, imported by every app role)
+# ============================================================================================================
+# The app's namespace, state and Pod Security are its services' in base/k8s_provision's list
+# (k8s_provision.services), and phase prepare of base/k8s_provision created that namespace. This finds them, checks
+# the namespace is there and the autobott account works in it, then, while present, reserves the app's host
+# directories (tasks/volumes.yaml) and mints the account's token (tasks/token.yaml). With absent, phase prepare deleted
+# the namespace: nothing is left to do, and the app role deploys nothing.
+#
+# Inputs:
+#   k8s_provision_app_services      the names of the app's services (required, at least one); they must share one
+#                                namespace
+#   k8s_provision_volumes       host directories the app mounts (see the header of tasks/core_namespace.yaml)
+#   k8s_provision_app_owned         every service name the role may find in its namespace (default: the services above);
+#                                servarr passes all its apps, the absent ones too. A service of another app in the
+#                                namespace fails the run: one app role per namespace
+# Output:
+#   k8s_config                   the merged cluster settings
+#   k8s_provision_app_namespace the namespace of the services
+#   k8s_provision_app_state     present, or absent when every service is absent (base/k8s_provision refuses a namespace
+#                                whose services disagree)
+#   k8s_deployer_token           the token (see tasks/token.yaml), while present
+
+# Also set by base/enroll, but app roles can run alone (-t role_k8s_<app>)
+- name: Set merged k8s configuration
+  ansible.builtin.set_fact:
+    k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
+
+- name: Fail if this host's cluster is not enrolled
+  ansible.builtin.assert:
+    that:
+      - run_role_k8s_enroll | bool
+    fail_msg: >-
+      Deploying {{ k8s_provision_app_services | default([]) | join(', ') }} needs an enrolled Kubernetes cluster on this
+      host: set run_role_k8s_enroll: true.
+    quiet: true
+
+- name: Fail if a service of the app is not in the services list
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_app_services | default([]) | length > 0
+      - k8s_provision_app_missing | length == 0
+    fail_msg: >-
+      The app needs its services in k8s_provision.services (base/k8s_provision), with their namespace: add a service named
+      {{ k8s_provision_app_missing | join(', ') }} to the list, and set run_role_k8s_provision: true.
+    quiet: true
+  vars:
+    k8s_provision_app_missing: >-
+      {{ k8s_provision_app_services | default([]) | difference(k8s_provision_services | map(attribute='name')) }}
+
+- name: Fail if the services of the app are in several namespaces
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_app_entries | map(attribute='namespace') | unique | length == 1
+    fail_msg: >-
+      The services {{ k8s_provision_app_services | join(', ') }} of one app must share one namespace in
+      k8s_provision.services, got
+      {{ k8s_provision_app_entries | map(attribute='name') | zip(k8s_provision_app_entries | map(attribute='namespace'))
+         | map('join', ': ') | join(', ') }}.
+    quiet: true
+  vars:
+    k8s_provision_app_entries: "{{ k8s_provision_services | selectattr('name', 'in', k8s_provision_app_services) | list }}"
+
+# One app role per namespace: volumes.yaml deletes the namespace's PVs that the role doesn't list, and the apps'
+# NetworkPolicies share names. Another app's service there would lose its storage and its route on every run.
+- name: Fail if the namespace of the app holds services of another app
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_app_foreign | length == 0
+    fail_msg: >-
+      The namespace {{ k8s_provision_app_ns }} of {{ k8s_provision_app_services | join(', ') }} also holds the services
+      {{ k8s_provision_app_foreign | join(', ') }} of k8s_provision.services: one app role per namespace (each would delete
+      the other's volumes). Give those services a namespace of their own.
+    quiet: true
+  vars:
+    k8s_provision_app_ns: >-
+      {{ (k8s_provision_services | selectattr('name', 'in', k8s_provision_app_services) | first).namespace }}
+    k8s_provision_app_foreign: >-
+      {{ k8s_provision_services | selectattr('namespace', 'equalto', k8s_provision_app_ns) | map(attribute='name')
+         | difference(k8s_provision_app_owned or k8s_provision_app_services) }}
+
+- name: Take the namespace and state of the app's services
+  ansible.builtin.set_fact:
+    k8s_provision_app_namespace: "{{ (k8s_provision_app_entries | first).namespace }}"
+    k8s_provision_app_state: >-
+      {{ 'absent' if k8s_provision_app_entries | selectattr('state', 'equalto', 'present') | list | length == 0
+         else 'present' }}
+  vars:
+    k8s_provision_app_entries: "{{ k8s_provision_services | selectattr('name', 'in', k8s_provision_app_services) | list }}"
+
+- name: The app's namespace, provisioned by base/k8s_provision
+  when: k8s_provision_app_state == 'present'
+  block:
+    - name: Find the app's namespace and the autobott account's access to it
+      module_defaults:
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+      kubernetes.core.k8s_info:
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace | default(omit) }}"
+      loop:
+        - api_version: v1
+          kind: Namespace
+          name: "{{ k8s_provision_app_namespace }}"
+        - api_version: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          name: "{{ k8s_config.deployer.service_account }}"
+          namespace: "{{ k8s_provision_app_namespace }}"
+      loop_control:
+        label: "{{ item.kind }}/{{ item.name }}"
+      register: k8s_provision_app_provisioned
+
+    # Phase prepare of base/k8s_provision makes the namespace and the account's RoleBinding: without them the app can't
+    # deploy. In a dry run (--check) on a cluster that doesn't have the namespace yet, phase prepare only said it would
+    # create it, so the dry run stops here too.
+    - name: Fail if base/k8s_provision didn't provision the namespace {{ k8s_provision_app_namespace }}
+      ansible.builtin.assert:
+        that:
+          - k8s_provision_app_provisioned.results[0].resources | length > 0
+          - >-
+            (k8s_provision_app_provisioned.results[0].resources | first).metadata.labels['app.kubernetes.io/managed-by']
+            | default('') == 'autobott-k8s'
+          - k8s_provision_app_provisioned.results[1].resources | length > 0
+        fail_msg: >-
+          The namespace {{ k8s_provision_app_namespace }} of {{ k8s_provision_app_services | join(', ') }} is missing,
+          or autobott-k8s didn't make it, or the autobott account doesn't work in it: run the play with the tag
+          role_k8s_provision first (its phase prepare provisions the namespaces of k8s_provision.services). A dry run
+          (--check) can't go further while the namespace doesn't exist yet.
+        quiet: true
+
+    - name: Host directories of the app as PersistentVolumes
+      ansible.builtin.import_tasks: volumes.yaml
+      vars:
+        k8s_provision_ns_name: "{{ k8s_provision_app_namespace }}"
+        k8s_provision_ns_state: present
+
+    - name: Mint a token of the autobott account
+      ansible.builtin.import_tasks: token.yaml

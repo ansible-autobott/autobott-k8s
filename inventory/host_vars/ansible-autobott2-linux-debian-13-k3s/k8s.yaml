@@ -5,9 +5,9 @@
 # Apps deployed by autobott-k8s on the k3s cluster that autobott installs on this VM (its host_vars/k3s.yaml).
 # Every variable starts with k8s_, so it never switches on an autobott role for this host.
 
-# base/k8s_access: deploy to this VM's cluster. Its defaults fit autobott's k3s, except the HTTPS port: Traefik's 8446
+# base/enroll: deploy to this VM's cluster. Its defaults fit autobott's k3s, except the HTTPS port: Traefik's 8446
 # here (autobott's k3s.https_port), which vagrant forwards from your machine.
-run_role_k8s: true
+run_role_k8s_enroll: true
 k8s:
   ingress:
     https_port: 8446
@@ -18,17 +18,104 @@ k8s:
 # cert-manager, which makes and renews the TLS certificates that other cluster software asks for, see
 # roles/core/certmanager.
 run_role_k8s_certmanager: true
-# db-operator, which makes the databases and logins that apps declare on a PostgreSQL server, see
-# roles/core/db_operator. Needs cert-manager above, for its webhook's certificate.
-run_role_k8s_db_operator: true
 # One PostgreSQL for the apps that keep their data in it (Zitadel), run by the CloudNativePG operator, see
-# roles/core/postgres. Its data: /var/lib/autobott-k8s/postgres. It is registered with db-operator above, which logs
-# in with the password below.
+# roles/core/postgres. Its data: /var/lib/autobott-k8s/postgres. The apps' logins and databases come from their
+# services below (database: true).
 run_role_k8s_postgres: true
-k8s_postgres:
-  # test VM only; on a real host it goes in the inventory secrets
-  secrets:
-    admin_password: vagrantonly-dbo2
+
+#============================================================================================================
+# Services
+#============================================================================================================
+# Every app below, as a service, see roles/base/k8s_provision: its namespace (state: absent deletes it), its address (one
+# Ingress per service), the forwardAuth Middleware of Authelia for the services with authelia: true, and a login and
+# database on the shared PostgreSQL for the services with database: true. Each app role finds its namespace by its
+# service's name; the *arrs are one service each, in one namespace.
+run_role_k8s_provision: true
+k8s_provision:
+  services:
+    - name: samplecontent
+      namespace: samplecontent
+      hosts:
+        - k3s.localhost
+      link: false
+    - name: authelia
+      namespace: authelia
+      hosts:
+        - auth.k3s.localhost
+      https_only: true
+      title: Authelia
+    - name: zitadel
+      namespace: zitadel
+      hosts:
+        - zitadel.k3s.localhost
+      https_only: true
+      paths:
+        - path: /ui/v2/login
+          service: login
+        - path: /
+          service: zitadel
+      link_path: /ui/console/
+      # its login and database on the shared PostgreSQL, and the Secret zitadel-database that Zitadel reads
+      database: true
+    # sonarr's /api skips Authelia, so the API key is all it asks for (without it: 401). The rest of sonarr, and
+    # every path of the other *arrs, stays behind Authelia.
+    - name: sonarr
+      namespace: servarr
+      hosts:
+        - sonarr.k3s.localhost
+      authelia: true
+      authelia_except_paths:
+        - /api
+    - name: radarr
+      namespace: servarr
+      hosts:
+        - radarr.k3s.localhost
+      authelia: true
+    - name: lidarr
+      namespace: servarr
+      hosts:
+        - lidarr.k3s.localhost
+      authelia: true
+    - name: whisparr
+      namespace: servarr
+      hosts:
+        - whisparr.k3s.localhost
+      authelia: true
+    - name: prowlarr
+      namespace: servarr
+      hosts:
+        - prowlarr.k3s.localhost
+      authelia: true
+    - name: transmission
+      namespace: transmission
+      hosts:
+        - transmission.k3s.localhost
+      authelia: true
+      link_path: /transmission/web/
+    - name: jellyfin
+      namespace: jellyfin
+      hosts:
+        - jellyfin.k3s.localhost
+    - name: kavita
+      namespace: kavita
+      hosts:
+        - kavita.k3s.localhost
+    - name: stash
+      namespace: stash
+      hosts:
+        - stash.k3s.localhost
+      authelia: true
+    - name: xbvr
+      namespace: xbvr
+      hosts:
+        - xbvr.k3s.localhost
+      authelia: true
+      title: XBVR
+    - name: romm
+      namespace: romm
+      hosts:
+        - romm.k3s.localhost
+      title: RomM
 
 #============================================================================================================
 # Authelia
@@ -69,7 +156,7 @@ run_role_k8s_samplecontent: true
 # Zitadel, an identity provider with its own login, see roles/webservices/zitadel. HTTPS only:
 # https://zitadel.k3s.localhost:8446/ui/console/ (user zitadel-admin@zitadel.zitadel.k3s.localhost, password
 # Vagrant-only1). Accept Traefik's self-signed certificate once. Its data stays in the shared PostgreSQL above, in a
-# database that db-operator makes for it.
+# database that base/k8s_provision makes for its service above (database: true).
 run_role_k8s_zitadel: true
 k8s_zitadel:
   # test VM only; on a real host they go in the inventory secrets
@@ -95,7 +182,7 @@ k8s_servarr:
       path: /srv/downloads
       create: true
   apps:
-    # sonarr's /api skips Authelia (authelia_except_paths of its vhost entry below), so the API key is all it asks for
+    # sonarr's /api skips Authelia (authelia_except_paths of its service above), so the API key is all it asks for
     sonarr:
       state: present
       volumes:
@@ -180,93 +267,3 @@ k8s_romm:
   # test VM only; on a real host both go in the inventory secrets
   db_pass: vagrantonly
   app_secret: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-
-#============================================================================================================
-# Vhosts
-#============================================================================================================
-# The address of every app above, see roles/web-base/vhosts: one Ingress per entry, and the forwardAuth Middleware
-# of Authelia for the entries with authelia: true.
-run_role_k8s_vhosts: true
-k8s_vhosts:
-  entries:
-    - name: samplecontent
-      namespace: samplecontent
-      hosts:
-        - k3s.localhost
-      link: false
-    - name: authelia
-      namespace: authelia
-      hosts:
-        - auth.k3s.localhost
-      https_only: true
-      title: Authelia
-    - name: zitadel
-      namespace: zitadel
-      hosts:
-        - zitadel.k3s.localhost
-      https_only: true
-      paths:
-        - path: /ui/v2/login
-          service: login
-        - path: /
-          service: zitadel
-      link_path: /ui/console/
-    # sonarr's /api skips Authelia, so the API key is all it asks for (without it: 401). The rest of sonarr, and
-    # every path of the other *arrs, stays behind Authelia.
-    - name: sonarr
-      namespace: servarr
-      hosts:
-        - sonarr.k3s.localhost
-      authelia: true
-      authelia_except_paths:
-        - /api
-    - name: radarr
-      namespace: servarr
-      hosts:
-        - radarr.k3s.localhost
-      authelia: true
-    - name: lidarr
-      namespace: servarr
-      hosts:
-        - lidarr.k3s.localhost
-      authelia: true
-    - name: whisparr
-      namespace: servarr
-      hosts:
-        - whisparr.k3s.localhost
-      authelia: true
-    - name: prowlarr
-      namespace: servarr
-      hosts:
-        - prowlarr.k3s.localhost
-      authelia: true
-    - name: transmission
-      namespace: transmission
-      hosts:
-        - transmission.k3s.localhost
-      authelia: true
-      link_path: /transmission/web/
-    - name: jellyfin
-      namespace: jellyfin
-      hosts:
-        - jellyfin.k3s.localhost
-    - name: kavita
-      namespace: kavita
-      hosts:
-        - kavita.k3s.localhost
-    - name: stash
-      namespace: stash
-      hosts:
-        - stash.k3s.localhost
-      authelia: true
-    - name: xbvr
-      namespace: xbvr
-      hosts:
-        - xbvr.k3s.localhost
-      authelia: true
-      title: XBVR
-    - name: romm
-      namespace: romm
-      hosts:
-        - romm.k3s.localhost
-      title: RomM

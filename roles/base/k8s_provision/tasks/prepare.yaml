@@ -1,0 +1,274 @@
+---
+# Phase prepare, after core/postgres and before Authelia and the apps. Imported by tasks/main.yaml.
+#   1. the namespaces of the services: absent ones deleted (with their PersistentVolumes), present ones created with
+#      the autobott account's access (tasks/namespace.yaml, once per namespace)
+#   2. the logins and databases of the present services with database: true, next to the shared PostgreSQL (as root:
+#      the autobott account never works there), and what no service renders any more deleted
+#   3. the database Secrets in the services' namespaces, as the deploy user: the apps find them when they start
+
+# One per namespace of the list: services of one namespace agree on state and pod_security (tasks/services.yaml)
+- name: Set the namespaces of the services
+  ansible.builtin.set_fact:
+    k8s_provision_namespaces: >-
+      {%- set ns = namespace(list=[]) -%}
+      {%- for name in k8s_provision_services | map(attribute='namespace') | unique -%}
+      {%-   set first = k8s_provision_services | selectattr('namespace', 'equalto', name) | first -%}
+      {%-   set ns.list = ns.list + [{'name': name, 'state': first.state, 'pod_security': first.pod_security}] -%}
+      {%- endfor -%}
+      {{ ns.list | selectattr('state', 'equalto', 'absent') | list
+         + ns.list | selectattr('state', 'equalto', 'present') | list }}
+
+# tasks/namespace.yaml checks each namespace again, but one at a time: here the run stops before the first one
+# is deleted or changed
+- name: Check the namespaces as root
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  block:
+    - name: Find the namespaces of the services
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ item.name }}"
+      loop: "{{ k8s_provision_namespaces }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: k8s_provision_found
+
+    - name: Fail if a namespace exists and autobott-k8s didn't create it, or the account must never work in it
+      ansible.builtin.assert:
+        that:
+          - k8s_provision_labels['app.kubernetes.io/managed-by'] | default('') == 'autobott-k8s'
+          - k8s_provision_labels['autobott-k8s/deployer'] | default('') != 'refused'
+        fail_msg: >-
+          The namespace {{ item.item.name }} of k8s_provision.services already exists, and autobott-k8s didn't create
+          it (no label app.kubernetes.io/managed-by=autobott-k8s), or the autobott account must never work in it
+          (label autobott-k8s/deployer=refused). Give its services another namespace or, if it really is theirs, label
+          it: kubectl label namespace {{ item.item.name }} app.kubernetes.io/managed-by=autobott-k8s
+        quiet: true
+      loop: "{{ k8s_provision_found.results | selectattr('resources') | list }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      vars:
+        k8s_provision_labels: "{{ (item.resources | first).metadata.labels | default({}) }}"
+
+- name: The namespaces of the services
+  ansible.builtin.include_tasks:
+    file: namespace.yaml
+    apply:
+      tags:
+        - role_k8s_provision
+  loop: "{{ k8s_provision_namespaces }}"
+  loop_control:
+    loop_var: k8s_provision_namespace
+    label: "{{ k8s_provision_namespace.name }}: {{ k8s_provision_namespace.state }}"
+  vars:
+    k8s_provision_ns_name: "{{ k8s_provision_namespace.name }}"
+    k8s_provision_ns_state: "{{ k8s_provision_namespace.state }}"
+    k8s_provision_ns_pod_security: "{{ k8s_provision_namespace.pod_security }}"
+    k8s_provision_ns_deployer: true
+
+# The services with a database: present ones only (an absent one's namespace is gone, its login and database are
+# deleted from the cluster below and stay in PostgreSQL). enabled: false keeps the database.
+- name: Set the services with a database
+  ansible.builtin.set_fact:
+    k8s_provision_databases: "{{ k8s_provision_present | selectattr('database') | list }}"
+
+# Root's work: the logins and databases next to the shared PostgreSQL
+- name: The logins and databases as root
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  block:
+    - name: Find the shared PostgreSQL
+      when: k8s_provision_databases | length > 0
+      kubernetes.core.k8s_info:
+        api_version: postgresql.cnpg.io/v1
+        kind: Cluster
+        namespace: "{{ k8s_provision_config.postgres.namespace }}"
+        name: "{{ k8s_provision_config.postgres.cluster }}"
+      register: k8s_provision_postgres
+
+    - name: Fail if the shared PostgreSQL isn't deployed
+      when: k8s_provision_databases | length > 0
+      ansible.builtin.assert:
+        that:
+          - k8s_provision_postgres.resources | length > 0
+        fail_msg: >-
+          {{ k8s_provision_databases | map(attribute='name') | join(', ') }} get a database, but the shared PostgreSQL
+          {{ k8s_provision_config.postgres.cluster }} doesn't exist in the namespace
+          {{ k8s_provision_config.postgres.namespace }}: deploy it first (core/postgres, run_role_k8s_postgres: true,
+          tag role_k8s_postgres), or set k8s_provision.postgres to where it runs.
+        quiet: true
+
+    # The password of each login is made once and kept in the Secret <login>-login next to the shared PostgreSQL:
+    # read back here, so a run changes nothing. no_log: the Secrets' data.
+    - name: Find the passwords of the logins
+      when: k8s_provision_databases | length > 0
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: "{{ k8s_provision_config.postgres.namespace }}"
+        label_selectors:
+          - autobott-k8s/vhost
+      register: k8s_provision_login_secrets
+      no_log: true
+
+    # One login per service with a database, named <namespace>-<name>: its password from its Secret, or a new one.
+    # Letters and digits only, so that no app has to quote it in a connection string.
+    - name: Set the logins of the services with a database
+      ansible.builtin.set_fact:
+        k8s_provision_logins: >-
+          {%- set ns = namespace(logins=[]) -%}
+          {%- for service in k8s_provision_databases -%}
+          {%-   set login = service.namespace ~ '-' ~ service.name -%}
+          {%-   set found = k8s_provision_login_secrets.resources | default([])
+                            | selectattr('metadata.name', 'equalto', login ~ '-login') | list -%}
+          {%-   set password = (found | first).data.password | default('') | b64decode if found else '' -%}
+          {%-   if not password -%}
+          {%-     set password = lookup('ansible.builtin.password', '/dev/null', length=40,
+                                        chars=['ascii_letters', 'digits']) -%}
+          {%-   endif -%}
+          {%-   set ns.logins = ns.logins + [{'namespace': service.namespace, 'name': service.name, 'login': login,
+                                              'password': password}] -%}
+          {%- endfor -%}
+          {{ ns.logins }}
+      no_log: true
+
+    # The logins and databases next to the shared PostgreSQL (root applies them), and the database Secrets in the
+    # services' namespaces (the deploy user applies them). no_log: the Secrets.
+    - name: Render the logins, databases and database Secrets
+      ansible.builtin.set_fact:
+        k8s_provision_postgres_docs: >-
+          {{ query('ansible.builtin.template', 'secret.yaml.j2', 'databaserole.yaml.j2', 'database.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select
+             | selectattr('metadata.namespace', 'equalto', k8s_provision_config.postgres.namespace) | list }}
+        k8s_provision_secret_docs: >-
+          {{ query('ansible.builtin.template', 'secret.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select
+             | rejectattr('metadata.namespace', 'equalto', k8s_provision_config.postgres.namespace) | list }}
+      no_log: true
+
+    # Everything the role makes carries the label autobott-k8s/vhost. This phase owns the logins, databases and
+    # Secrets (finalize the Ingresses). In the order of the deletes below: a database before its login, a login before
+    # its password. A cluster without CloudNativePG has no such types, and finds none of them.
+    - name: Find the logins, databases and Secrets the role owns
+      kubernetes.core.k8s_info:
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        label_selectors:
+          - autobott-k8s/vhost
+      loop:
+        - api_version: postgresql.cnpg.io/v1
+          kind: Database
+        - api_version: postgresql.cnpg.io/v1
+          kind: DatabaseRole
+        - api_version: v1
+          kind: Secret
+      loop_control:
+        label: "{{ item.kind }}"
+      register: k8s_provision_owned
+      no_log: "{{ item.kind == 'Secret' }}"
+
+    # Not the passwords (<login>-login next to the shared PostgreSQL): the login stays in PostgreSQL (retain), and its
+    # password with it. A service that gets its database back then gets the same password, which its running app still
+    # has, instead of a new one that CloudNativePG would set under it.
+    - name: Find the logins, databases and Secrets no service renders any more
+      ansible.builtin.set_fact:
+        k8s_provision_stale: >-
+          {%- set ns = namespace(rendered=[], stale=[]) -%}
+          {%- for d in k8s_provision_postgres_docs + k8s_provision_secret_docs -%}
+          {%-   set ns.rendered = ns.rendered + [d.kind ~ '/' ~ d.metadata.namespace ~ '/' ~ d.metadata.name] -%}
+          {%- endfor -%}
+          {%- for r in k8s_provision_owned.results -%}
+          {%-   for i in r.resources | default([])
+                  if (r.item.kind ~ '/' ~ i.metadata.namespace ~ '/' ~ i.metadata.name) not in ns.rendered
+                  and not (r.item.kind == 'Secret' and i.metadata.namespace == k8s_provision_config.postgres.namespace
+                           and i.metadata.name is match('.*-login\Z')) -%}
+          {%-     set ns.stale = ns.stale + [{'api_version': r.item.api_version, 'kind': r.item.kind,
+                                              'namespace': i.metadata.namespace, 'name': i.metadata.name}] -%}
+          {%-   endfor -%}
+          {%- endfor -%}
+          {{ ns.stale }}
+
+    # A database or a login deleted here stays in PostgreSQL with its data (retain), only CloudNativePG stops keeping
+    # it. A database Secret deleted here: its app loses the database until the service has database: true again.
+    - name: Delete the logins, databases and Secrets no service renders any more
+      kubernetes.core.k8s:
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+        state: absent
+      loop: "{{ k8s_provision_stale }}"
+      loop_control:
+        label: "{{ item.kind }} {{ item.namespace }}/{{ item.name }}"
+
+    # The passwords first, then the logins that read them, then the databases they own. As root: the autobott account
+    # never works in the shared PostgreSQL's namespace (admin there could read every app's data). no_log: the Secrets.
+    - name: Apply the logins and databases next to the shared PostgreSQL as root
+      kubernetes.core.k8s:
+        definition: "{{ item }}"
+        apply: true
+        server_side_apply:
+          field_manager: autobott-k8s
+          force_conflicts: true
+      loop: "{{ k8s_provision_postgres_docs }}"
+      loop_control:
+        label: "{{ item.kind }}/{{ item.metadata.name }}"
+      no_log: "{{ item.kind == 'Secret' }}"
+
+    # CloudNativePG makes the login, sets its password and makes the database within seconds: 30 tries, 5 seconds
+    # apart. Not in check mode: a dry run creates nothing to wait for. A wait that runs out says what to look at.
+    - name: Wait until CloudNativePG has made the logins and databases
+      when:
+        - not ansible_check_mode
+        - k8s_provision_postgres_docs | length > 0
+      block:
+        - name: Wait for each login and database
+          kubernetes.core.k8s_info:
+            api_version: "{{ item.apiVersion }}"
+            kind: "{{ item.kind }}"
+            namespace: "{{ item.metadata.namespace }}"
+            name: "{{ item.metadata.name }}"
+          register: k8s_provision_made
+          until: >-
+            k8s_provision_made.resources | length > 0
+            and (k8s_provision_made.resources | first).status.applied | default(false)
+            and (k8s_provision_made.resources | first).status.observedGeneration | default(0)
+                == (k8s_provision_made.resources | first).metadata.generation
+          retries: 30
+          delay: 5
+          loop: "{{ k8s_provision_postgres_docs | rejectattr('kind', 'equalto', 'Secret') | list }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+      rescue:
+        - name: Fail if a login or a database wasn't made
+          ansible.builtin.fail:
+            msg: >-
+              CloudNativePG did not make a login or a database in time: look at their status.message (kubectl get
+              databaseroles.postgresql.cnpg.io,databases.postgresql.cnpg.io -n
+              {{ k8s_provision_config.postgres.namespace }} -o wide) and at the PostgreSQL pod's log. Last result:
+              {{ ansible_failed_result.msg | default('none') }}
+
+- name: Mint a token of the autobott account
+  when: k8s_provision_secret_docs | length > 0
+  ansible.builtin.import_tasks: token.yaml
+  vars:
+    k8s_provision_ns_deployer: true
+
+# Before the apps: an app with a database finds its Secret when it starts
+- name: Apply the database Secrets as the deploy user
+  when: k8s_provision_secret_docs | length > 0
+  become: true
+  become_user: "{{ k8s_config.deploy_user }}"
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+  kubernetes.core.k8s:
+    definition: "{{ item }}"
+    apply: true
+    server_side_apply:
+      field_manager: autobott-k8s
+      force_conflicts: true
+  loop: "{{ k8s_provision_secret_docs }}"
+  loop_control:
+    label: "{{ item.kind }} {{ item.metadata.namespace }}/{{ item.metadata.name }}"
+  no_log: true

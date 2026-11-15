@@ -3,9 +3,10 @@
 # Sample Content Role
 # ============================================================================================================
 # The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service (its Ingress is
-# web-base/vhosts'), with links to the apps of the vhosts entries (show_services). Root bootstraps the namespace and
-# mints a deployer token (role _helpers/k8s_namespaces); the manifests are then applied as the unprivileged deploy user
-# with that token. See roles/_helpers/k8s_namespaces/About.md and About.md.
+# base/k8s_provision's), with links to the apps of the services list (show_services). It runs in the namespace of its
+# service (k8s_provision.services, name samplecontent). Root mints a deployer token (base/k8s_provision, tasks_from:
+# app); the manifests are then applied as the unprivileged deploy user with that token. See
+# roles/base/k8s_provision/Namespaces.md and About.md.
 
 - name: Main sample content deployment
   tags:
@@ -16,44 +17,41 @@
       ansible.builtin.set_fact:
         k8s_samplecontent_config: "{{ k8s_samplecontent_defaults | combine(k8s_samplecontent, recursive=true) }}"
 
-    # From the inventory, not from the cluster: the entries of the vhosts list (web-base/vhosts), merged the way that role
-    # merges them and filled in with its entry defaults (k8s_vhosts_entry_defaults), so the list doesn't depend on the
-    # order of the roles in the play, or on which of them run. An entry that is enabled, has link: true and a host is
-    # one link, to its first host, whether or not its app is on. The catch-all (hosts: []) has no host to link to.
-    # Without run_role_k8s_vhosts the list is empty. See About.md ("Services").
-    - name: List the apps of the vhosts entries
+    # From the inventory, not from the cluster: the services list of base/k8s_provision (k8s_provision_services, with
+    # its defaults filled in), so the list doesn't depend on the order of the roles in the play, or on which of them
+    # run. A service that is present and enabled, has link: true and a host is one link, to its first host, whether or
+    # not its app is on. The catch-all (hosts: []) has no host to link to. Without run_role_k8s_provision the list is
+    # empty. See About.md ("Services").
+    - name: List the apps of the services list
       when: k8s_samplecontent_config.show_services | bool
       vars:
         # the port of the links, left out on HTTPS's own
         k8s_samplecontent_port: >-
           {{ '' if k8s_samplecontent_config.https_port | int == 443 else ':' ~ k8s_samplecontent_config.https_port }}
-        k8s_samplecontent_vhosts: "{{ k8s_vhosts_defaults | combine(k8s_vhosts, recursive=true) }}"
       ansible.builtin.set_fact:
         k8s_samplecontent_services: >-
           {%- set ns = namespace(services=[]) -%}
-          {%- if run_role_k8s_vhosts | bool -%}
-          {%-   for given in k8s_samplecontent_vhosts.entries -%}
-          {%-     set title = given.name | default('') | capitalize -%}
-          {%-     set entry = k8s_vhosts_entry_defaults | combine({'title': title}, given) -%}
-          {%-     if entry.enabled | bool and entry.link | bool and entry.hosts -%}
-          {%-       set ns.services = ns.services + [{'name': entry.title,
-                      'url': 'https://' ~ entry.hosts[0] ~ k8s_samplecontent_port ~ entry.link_path,
-                      'sso': entry.authelia | bool}] -%}
+          {%- if run_role_k8s_provision | bool -%}
+          {%-   for service in k8s_provision_services -%}
+          {%-     if service.state == 'present' and service.enabled | bool and service.link | bool and service.hosts -%}
+          {%-       set ns.services = ns.services + [{'name': service.title,
+                      'url': 'https://' ~ service.hosts[0] ~ k8s_samplecontent_port ~ service.link_path,
+                      'sso': service.authelia | bool}] -%}
           {%-     endif -%}
           {%-   endfor -%}
           {%- endif -%}
           {{ ns.services }}
 
-    - name: Bootstrap the app namespace and mint a deployer token
+    - name: Find the app's namespace and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_namespaces
+        name: k8s_provision
+        tasks_from: app
       vars:
-        k8s_namespaces_name: "{{ k8s_samplecontent_config.namespace }}"
-        k8s_namespaces_pod_security: restricted
-        k8s_namespaces_state: "{{ k8s_samplecontent_config.state }}"
+        k8s_provision_app_services:
+          - samplecontent
 
     - name: Deploy as the deploy user
-      when: k8s_samplecontent_config.state == 'present'
+      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
@@ -69,7 +67,7 @@
         # and changes made by hand (e.g. kubectl edit) are taken back.
         - name: Apply the sample content manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_samplecontent_config.namespace }}"
+            namespace: "{{ k8s_provision_app_namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

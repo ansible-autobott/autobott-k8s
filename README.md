@@ -18,14 +18,15 @@ clusters.
 * deployments as an unprivileged user with a short-lived token that is admin in the app namespaces only:
   never with the cluster admin key
 * dry runs with the diff of every changed resource (`--check --diff`)
-* the addresses of the apps in one list in the inventory (the `web-base/vhosts` role): one Ingress per entry, like
-  AutoBott's Caddy vhosts. The app roles only install the apps
+* one list of the services in the inventory (the `base/k8s_provision` role), like AutoBott's vhosts: per service its
+  namespace, its addresses (one Ingress per service), and a login and database of its own on the shared PostgreSQL
+  where it asks for one. The app roles only install the apps; `state: absent` on a service removes its app
 * single sign-on: one Authelia per cluster in front of the protected apps, through a Traefik forwardAuth
-  Middleware that an entry of that list asks for. One login opens them all; an app without a login of its own is not
+  Middleware that a service of that list asks for. One login opens them all; an app without a login of its own is not
   routed outside it
-* cert-manager and db-operator, for the roles that build on them
+* cert-manager, for the roles that build on it
 * a shared PostgreSQL, run by the CloudNativePG operator: one server for every app that keeps its data in
-  PostgreSQL, each app with a login and a database of its own, made by db-operator from the app's `Database` object
+  PostgreSQL, each app with a login and a database of its own, from its service in that list
 * a front page on the cluster's domain (the `samplecontent` role), with links to the apps that are on; also the starting point for new roles
 * Zitadel, an identity provider (OIDC, SAML) with its own login, its data in the shared PostgreSQL, for the apps that
   sign in with it
@@ -59,7 +60,7 @@ Then open http://k3s.localhost:8083/, the front page with links to the apps. `ma
 
 ## Documentation
 
-Start with [roles/base/k8s_access/About.md](roles/base/k8s_access/About.md) (deploy model, what the cluster must
+Start with [roles/base/enroll/About.md](roles/base/enroll/About.md) (deploy model, what the cluster must
 provide) and
 [AGENTS.md](AGENTS.md) (conventions, adding a role). For AutoBott and its k3s role check the
 [documentation](https://ansible-autobott.github.io/docs/).

@@ -2,9 +2,9 @@
 # ============================================================================================================
 # Jellyfin Role
 # ============================================================================================================
-# Jellyfin in its own namespace, with read-only media. Root bootstraps the namespace, mints a deployer token and
-# reserves the host directories as PersistentVolumes (role _helpers/k8s_namespaces); the manifests are then
-# applied as the unprivileged deploy user with that token. See About.md.
+# Jellyfin in the namespace of its service (k8s_provision.services, name jellyfin), with read-only media. Root mints a
+# deployer token and reserves the host directories as PersistentVolumes (base/k8s_provision, tasks_from: app); the
+# manifests are then applied as the unprivileged deploy user with that token. See About.md.
 
 - name: Main jellyfin deployment
   tags:
@@ -76,17 +76,17 @@
           {%- endfor -%}
           {{ ns.volumes }}
 
-    - name: Bootstrap the app namespace and mint a deployer token
+    - name: Find the app's namespace, reserve its host directories and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_namespaces
+        name: k8s_provision
+        tasks_from: app
       vars:
-        k8s_namespaces_name: "{{ k8s_jellyfin_config.namespace }}"
-        k8s_namespaces_pod_security: restricted
-        k8s_namespaces_state: "{{ k8s_jellyfin_config.state }}"
-        k8s_namespaces_volumes: "{{ k8s_jellyfin_volumes }}"
+        k8s_provision_app_services:
+          - jellyfin
+        k8s_provision_volumes: "{{ k8s_jellyfin_volumes }}"
 
     - name: Deploy as the deploy user
-      when: k8s_jellyfin_config.state == 'present'
+      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
@@ -97,7 +97,7 @@
         # task does. Same apply as roles/webservices/samplecontent.
         - name: Apply the jellyfin manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_jellyfin_config.namespace }}"
+            namespace: "{{ k8s_provision_app_namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

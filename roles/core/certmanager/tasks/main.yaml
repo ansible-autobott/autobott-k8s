@@ -4,7 +4,7 @@
 # ============================================================================================================
 # cert-manager, installed from its release manifest. All of it as root with the admin kubeconfig (k8s_admin_access): it
 # is cluster-wide (resource types, ClusterRoles, webhooks) and no app lives in its namespace, so the autobott account
-# has nothing to do here. The roles that ask it for certificates (core/db_operator) come after this one. See About.md.
+# has nothing to do here. The roles that ask it for certificates come after this one. See About.md.
 
 - name: Main cert-manager deployment
   tags:
@@ -14,7 +14,7 @@
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   vars:
     # cert-manager's release manifest, kept as published in files/. It installs cert-manager in
-    # k8s_certmanager_namespace (a default of base/k8s_access; _helpers/k8s_namespaces refuses that namespace to the
+    # k8s_certmanager_namespace (a default of base/enroll; base/k8s_provision refuses that namespace to the
     # apps), and two leader-election Roles in kube-system. To upgrade: About.md.
     k8s_certmanager_manifest: cert-manager-1.21.3.yaml
   block:
@@ -41,12 +41,14 @@
       when: k8s_certmanager_config.state == 'present'
       block:
         # The manifest has no scope on the rules of its webhook registrations, and the API server fills one in: spelled
-        # out in the copy we apply, or the registrations show up as changed. _helpers/k8s_webhooks says why.
+        # out in the copy we apply, or the registrations show up as changed. The header of
+        # base/k8s_provision's tasks/webhooks.yaml says why.
         - name: Spell out the default scope of the webhook rules
           ansible.builtin.import_role:
-            name: k8s_webhooks
+            name: k8s_provision
+            tasks_from: webhooks
           vars:
-            k8s_webhooks_docs: "{{ k8s_certmanager_docs }}"
+            k8s_provision_webhooks_docs: "{{ k8s_certmanager_docs }}"
 
         # In the manifest's order, with one addition: the namespace goes first, with Pod Security restricted
         # (cert-manager's three pods meet it) and the label that marks it as autobott-k8s's own. The new resource
@@ -64,9 +66,9 @@
             wait_condition: "{{ k8s_certmanager_established if item.kind == 'CustomResourceDefinition' else omit }}"
             wait_timeout: 300
           loop: >-
-            {{ (k8s_webhooks_docs_scoped | selectattr('kind', 'equalto', 'Namespace')
+            {{ (k8s_provision_webhooks_docs_scoped | selectattr('kind', 'equalto', 'Namespace')
                 | map('combine', k8s_certmanager_namespace_patch, recursive=true) | list)
-               + (k8s_webhooks_docs_scoped | rejectattr('kind', 'equalto', 'Namespace') | list) }}
+               + (k8s_provision_webhooks_docs_scoped | rejectattr('kind', 'equalto', 'Namespace') | list) }}
           loop_control:
             label: "{{ item.kind }}/{{ item.metadata.name }}"
           vars:
@@ -132,8 +134,7 @@
               Certificate with them. Found
               {{ k8s_certmanager_found | map(attribute='metadata.namespace')
                  | zip(k8s_certmanager_found | map(attribute='metadata.name')) | map('join', '/') | join(', ') }}.
-              Remove what asks for them first, in an earlier run (db-operator: k8s_db_operator.state: absent, tag
-              role_k8s_db_operator), then remove cert-manager.
+              Remove what asks for them first, in an earlier run, then remove cert-manager.
             quiet: true
 
         # The reverse of the manifest: the webhooks and the Deployments first, the resource types and the namespace

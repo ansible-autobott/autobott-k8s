@@ -2,11 +2,10 @@
 # ============================================================================================================
 # Authelia Role Defaults
 # ============================================================================================================
-# The cluster's Authelia: single sign-on for the apps behind it, one instance per cluster. It runs in the namespace
-# k8s_authelia.namespace, where web-base/vhosts puts the Traefik forwardAuth Middleware that the protected apps'
-# Ingresses reference (set k8s_vhosts.authelia.namespace to the same value if you change it). Its database stays in a
-# host directory that root turns into a PersistentVolume reserved for the namespace (_helpers/k8s_namespaces). See
-# About.md.
+# The cluster's Authelia: single sign-on for the apps behind it, one instance per cluster. It runs in the namespace of
+# its service (k8s_provision.services, name authelia), where base/k8s_provision puts the Traefik forwardAuth Middleware
+# that the protected apps' Ingresses reference. Its database stays in a host directory that root turns into a
+# PersistentVolume reserved for the namespace (base/k8s_provision, tasks_from: app). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose authelia role uses
 # run_role_authelia and authelia for its bare-OS install on the same hosts.
@@ -19,13 +18,10 @@ k8s_authelia: {}
 
 # Default configuration structure
 k8s_authelia_defaults:
-  # present, or absent to delete the namespace, with the Middleware and everything in it (data_dir stays). Requests
-  # to the protected apps then never reach the app (autobott's host-less catch-all answers).
-  state: present
-
-  # Namespace Authelia runs in; the Middleware of the protected apps is created there too (k8s_vhosts.authelia.namespace
-  # must be the same)
-  namespace: authelia
+  # The namespace, and state: absent to remove Authelia, are its service's (k8s_provision.services, name authelia);
+  # base/k8s_provision creates the Middleware of the protected apps there too. Removed, with the Middleware and
+  # everything in the namespace (data_dir stays), requests to the protected apps never reach the app (autobott's
+  # host-less catch-all answers).
 
   # ghcr.io/authelia/authelia image tag
   version: 4.39.28
@@ -62,7 +58,7 @@ k8s_authelia_defaults:
   # https, on the cookie's domain or a host under it; its Ingress answers on that host. Give the port when browsers
   # reach HTTPS on another one (the vagrant VM: https://auth.k3s.localhost:8446). The domain needs a dot: Authelia
   # refuses one without. The default fits the vagrant VM (*.localhost works without DNS): set your own on a real host,
-  # and write the portal's host in its entry in k8s_vhosts (role web-base/vhosts).
+  # and write the portal's host in its service in k8s_provision (role base/k8s_provision).
   cookies:
     - name: authelia_session
       domain: k3s.localhost

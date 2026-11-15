@@ -1,7 +1,7 @@
 ---
-# Who reaches PostgreSQL, on 5432: the pods that carry the label autobott-k8s/postgres-client, in any namespace:
-# db-operator's operator, and the apps whose database db-operator makes (whoever writes a pod's manifest sets its
-# labels; pods have no API token to add it themselves).
+# Who reaches PostgreSQL, on 5432: the pods that carry the label autobott-k8s/postgres-client, in any namespace: the
+# apps that have a database on it (whoever writes a pod's manifest sets its labels; pods have no API token to add it
+# themselves).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

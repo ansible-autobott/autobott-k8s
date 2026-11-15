@@ -3,9 +3,9 @@
 {% set external_url = 'https://' ~ config.host
                       ~ ('' if config.https_port | int == 443 else ':' ~ config.https_port | int) %}
 {#
-  Zitadel's connection to its database: the variable it reads -> the key of db-operator's Secret zitadel-database that
-  fills it. Environment variables win over the configuration file. One list for both containers, so that the init
-  container and Zitadel always use the same database.
+  Zitadel's connection to its database: the variable it reads -> the key of base/k8s_provision's Secret zitadel-database
+  that fills it. Environment variables win over the configuration file. One list for both containers, so that the
+  init container and Zitadel always use the same database.
 #}
 {% set database_env = {'ZITADEL_DATABASE_POSTGRES_HOST': 'POSTGRES_HOST',
                        'ZITADEL_DATABASE_POSTGRES_PORT': 'POSTGRES_PORT',
@@ -34,7 +34,7 @@ spec:
         autobott-k8s/postgres-client: "true"
       annotations:
         # Zitadel reads its configuration, the login UI's public key and its secrets at start: a change rolls the pod.
-        # Not included: db-operator's Secret zitadel-database, which this role doesn't make (see About.md).
+        # Not included: base/k8s_provision's Secret zitadel-database, which this role doesn't make (see About.md).
         checksum/config: >-
           {{ (lookup('ansible.builtin.template', 'configmap.yaml.j2')
               ~ lookup('ansible.builtin.template', 'secret.yaml.j2')) | hash('sha256') }}
@@ -52,7 +52,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         # On every start: creates or checks Zitadel's schemas and tables in its database, with its own login.
-        # db-operator created the login and the database (the login has all rights on it), so the steps of zitadel
+        # base/k8s_provision created the login and the database (the login owns it), so the steps of zitadel
         # init that need a PostgreSQL admin (user, database, grant) are left out.
         - name: init
           image: ghcr.io/zitadel/zitadel:{{ config.version }}

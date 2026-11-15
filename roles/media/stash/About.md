@@ -2,9 +2,10 @@
 
 ## Overview
 
-Deploys Stash (media organizer) in the `stash` namespace, with the rootless home-operations image
+Deploys Stash (media organizer) in the namespace of its service (`stash` in `k8s_provision.services`), with the
+rootless home-operations image
 (`ghcr.io/home-operations/stash`). Its data directory and the libraries stay in host directories, reserved for the
-namespace as local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local
+namespace as local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directories: local
 PersistentVolumes").
 
 ## Decisions
@@ -12,21 +13,21 @@ PersistentVolumes").
 - **Login:** stash has no login until you set one. On the first visit, run the setup wizard and then set a username
   and password in Settings → Security: until then, and without `sso`, stash is open to everyone the ingress reaches.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` stash is protected like the *arrs.
-  - The role has no Ingress: stash's entry in `k8s_vhosts.entries` (`roles/web-base/vhosts/About.md`) must have
-    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `web-base/vhosts`
-    refuses an entry without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
-    isn't logged in goes to its portal. Stash answers over HTTPS, at the entry's host (on the vagrant VM
+  - The role has no Ingress: stash's service in `k8s_provision.services` (`roles/base/k8s_provision/About.md`) must have
+    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
+    refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
+    isn't logged in goes to its portal. Stash answers over HTTPS, at the service's host (on the vagrant VM
     `https://stash.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`). Authelia comes
-    first (`run_role_k8s_authelia: true`): `web-base/vhosts` fails the run when its Service doesn't exist.
+    first (`run_role_k8s_authelia: true`): `base/k8s_provision` fails the run when its Service doesn't exist.
   - The switch changes nothing in stash itself: a login set in stash's own UI stays, and with `sso: true` it means
     logging in twice (Authelia, then stash). Leave stash without one (Settings → Security).
   - A stash without a login is safe behind Authelia because only the ingress controller reaches it (the
     NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, so no pod runs before it
     is isolated. With `sso: true` it then deletes the Ingresses of the namespace that reach stash without Authelia's
-    Middleware (left from a run without `sso`; role `_helpers/k8s_sso_guard`): an Ingress comes back only from
-    `web-base/vhosts`, at the end of the play, behind Authelia. Until then stash has no address (run vhosts too when
-    you run this role alone). Stash's Deployment is the same with or without `sso`, and a login set in its own UI
-    stays.
+    Middleware (left from a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress comes back
+    only from `base/k8s_provision` (phase finalize), at the end of the play, behind Authelia. Until then stash has no
+    address (run `base/k8s_provision` too when you run this role alone). Stash's Deployment is the same with or
+    without `sso`, and a login set in its own UI stays.
   - Clients that can't log in at the portal stop working: stash API clients (scripts and apps that call `/graphql`
     with stash's API key) get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets
     through where a `one_factor` rule applies (Authelia's default header authorization).
@@ -71,11 +72,13 @@ PersistentVolumes").
 
 | Setting (`k8s_stash.*`) | Default | Purpose |
 |-------------------------|---------|---------|
-| `state` | `present` | `absent` deletes the namespace and its PVs (host directories stay) |
-| `namespace`, `version` | `stash`, `0.31.1` | namespace, image tag |
+| `version` | `0.31.1` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/stash` | stash's data, at its host path |
 | `config_file` | `config.yml` | config file in `data_dir` |
 | `sso` | `false` | behind the cluster's Authelia, over HTTPS; a login set in stash's own UI stays |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |
+
+The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
+its service's in `k8s_provision.services`, named `stash` (`roles/base/k8s_provision/About.md`).

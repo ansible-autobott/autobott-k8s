@@ -2,9 +2,10 @@
 # ============================================================================================================
 # Transmission Role Defaults
 # ============================================================================================================
-# Transmission (BitTorrent client) in its own namespace, with the flood web UI and a daily cleanup of old
+# Transmission (BitTorrent client) in the namespace of its service, with the flood web UI and a daily cleanup of old
 # torrents. It shares the download directory with the *arrs (servarr role) through Unix permissions: root turns
-# the host directories into PersistentVolumes reserved for the namespace (_helpers/k8s_namespaces). See About.md.
+# the host directories into PersistentVolumes reserved for the namespace (base/k8s_provision, tasks_from: app). See
+# About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose transmission role uses
 # run_role_transmission and transmission for its bare-OS install on the same hosts.
@@ -17,10 +18,8 @@ k8s_transmission: {}
 
 # Default configuration structure
 k8s_transmission_defaults:
-  # present, or absent to delete the namespace and everything in it (the host directories stay)
-  state: present
-
-  namespace: transmission
+  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name
+  # transmission)
 
   # ghcr.io/home-operations/transmission image tag
   version: 4.1.3
@@ -42,10 +41,10 @@ k8s_transmission_defaults:
     path: /srv/downloads
     create: false
 
-  # true: the login is Authelia's (its entry in k8s_vhosts, role web-base/vhosts, must be behind it: the Service is
-  # labelled autobott-k8s/sso: required, which vhosts checks). The RPC login is off, so rpc has no effect and the
-  # password is not needed; the *arrs add transmission as a download client without credentials. false: transmission
-  # asks for the RPC login below. See About.md.
+  # true: the login is Authelia's (its service in k8s_provision, role base/k8s_provision, must be behind it: the Service
+  # is labelled autobott-k8s/sso: required, which base/k8s_provision checks). The RPC login is off, so rpc has no effect
+  # and the password is not needed; the *arrs add transmission as a download client without credentials. false:
+  # transmission asks for the RPC login below. See About.md.
   sso: false
 
   # RPC (web UI and API) login, unless sso: true

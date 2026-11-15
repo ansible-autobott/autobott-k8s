@@ -1,0 +1,31 @@
+---
+# ============================================================================================================
+# Deploy token (draft: not imported by any role yet)
+# ============================================================================================================
+# Mints a short-lived token of a ServiceAccount (the autobott account), as root with the admin kubeconfig. The role
+# that imports it then applies its manifests as the unprivileged deploy user with that token, which is admin only in
+# the namespaces the account is bound to. It reads no other role's settings: everything comes from its inputs.
+#
+# Each role mints its own token, so a long playbook run never hits an expired one. Also in check mode: the role's dry
+# run needs the token, and minting one changes nothing in the cluster.
+#
+# Inputs (defaults/main.yaml): k8s_deploy_token_kubectl, k8s_deploy_token_kubeconfig, k8s_deploy_token_namespace,
+# k8s_deploy_token_service_account, k8s_deploy_token_duration
+# Output:
+#   k8s_deployer_token    the token is k8s_deployer_token.stdout, kept in memory only
+#
+# Usage, in the role's block, before the deploy user's block (it runs as root: keep it out of that block):
+#
+#   - name: Mint a deploy token
+#     ansible.builtin.import_role:
+#       name: k8s_deploy_token
+
+- name: Mint a short-lived token of the ServiceAccount {{ k8s_deploy_token_service_account }}
+  ansible.builtin.command: >-
+    {{ k8s_deploy_token_kubectl }} --kubeconfig {{ k8s_deploy_token_kubeconfig }}
+    create token {{ k8s_deploy_token_service_account }}
+    -n {{ k8s_deploy_token_namespace }} --duration={{ k8s_deploy_token_duration }}
+  register: k8s_deployer_token
+  changed_when: false
+  check_mode: false
+  no_log: true

@@ -1,0 +1,13 @@
+---
+# ============================================================================================================
+# Namespace helper: the namespace of a cluster-wide service (shared PostgreSQL, MariaDB, ...)
+# ============================================================================================================
+# Inputs, set in the vars of the import (see tasks/main.yaml). Not inventory settings: the importing role takes them
+# from its own settings.
+
+# The namespace (required)
+k8s_namespace_name: ""
+# Pod Security level enforced on it: restricted or baseline
+k8s_namespace_pod_security: restricted
+# present, or absent to delete the namespace with everything in it, and its PersistentVolumes
+k8s_namespace_state: present

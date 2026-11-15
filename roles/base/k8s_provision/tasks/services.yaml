@@ -1,0 +1,201 @@
+---
+# The services of the inventory, checked before anything touches the cluster, in both phases. Imported by
+# tasks/main.yaml. The services with their defaults filled in are k8s_provision_services (defaults/main.yaml).
+
+# Also set by base/enroll, but the role can run alone (-t role_k8s_provision)
+- name: Set merged k8s configuration
+  ansible.builtin.set_fact:
+    k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
+
+# The settings of the role this one replaced (web-base/vhosts). Left in the inventory, the services list would be
+# empty and phase prepare would delete every login, database and database Secret of the apps.
+- name: Fail if the inventory still has the settings of web-base/vhosts
+  vars:
+    k8s_provision_old: "{{ lookup('ansible.builtin.varnames', '^k8s_vhosts$', '^run_role_k8s_vhosts$') }}"
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_old | length == 0
+    fail_msg: >-
+      The inventory still sets {{ k8s_provision_old }}: web-base/vhosts is now base/k8s_provision. Rename run_role_k8s_vhosts
+      to run_role_k8s_provision and k8s_vhosts.entries to k8s_provision.services, drop k8s_vhosts.authelia.namespace,
+      and remove the old names (see roles/base/k8s_provision/About.md, "Upgrading").
+    quiet: true
+
+# The switches are checked as booleans: a quoted "false" is a string, which reads as true
+- name: Fail if a service is malformed
+  ansible.builtin.assert:
+    that:
+      - item.name is string
+      - item.name is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
+      - item.name | length <= (56 if item.authelia_except_paths else 63)
+      - item.namespace is string
+      - item.namespace is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
+      - item.namespace | length <= 63
+      - item.state in ['present', 'absent']
+      - item.pod_security in ['baseline', 'restricted']
+      - item.enabled is boolean
+      - item.authelia is boolean
+      - item.https_only is boolean
+      - item.link is boolean
+      - item.database is boolean
+      - not item.database or (item.namespace ~ '-' ~ item.name) | length <= 63
+      - item.hosts is sequence
+      - item.hosts is not string
+      - item.hosts | reject('match', '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?\Z') | list | length == 0
+      - item.paths | length > 0
+      - item.paths | selectattr('path', 'match', '^/') | list | length == item.paths | length
+      - item.authelia_except_paths is sequence
+      - item.authelia_except_paths is not string
+      - item.authelia_except_paths | length == 0 or (item.authelia is true and item.hosts | length > 0)
+      - item.authelia_except_paths | reject('match', '^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]\Z') | list | length == 0
+    fail_msg: >-
+      The service '{{ item.name | default('') }}' (namespace '{{ item.namespace | default('') }}') of
+      k8s_provision.services is malformed: name and namespace are DNS labels (lowercase letters, digits and -) of at
+      most 63 characters, name at most 56 with authelia_except_paths (so that <name>-bypass is one too), and
+      <namespace>-<name> at most 63 with database (the name of its login and database); state is present or absent;
+      pod_security is restricted or baseline; enabled, authelia, https_only, link and database are true or false,
+      without quotes; hosts is a list ([] for the catch-all) of host names (lowercase letters, digits, - and .);
+      every path starts with /; authelia_except_paths needs authelia: true and a host (the catch-all can't have it: its
+      bypass Ingress would have no host and could outrank other hosts' routes), and holds absolute paths without a
+      trailing / and not / alone, made of letters, digits and ._~/- (got state {{ item.state | to_json }},
+      pod_security {{ item.pod_security | to_json }}, enabled {{ item.enabled | to_json }},
+      authelia {{ item.authelia | to_json }}, https_only {{ item.https_only | to_json }},
+      link {{ item.link | to_json }}, database {{ item.database | to_json }}, hosts {{ item.hosts | to_json }},
+      authelia_except_paths {{ item.authelia_except_paths | to_json }}).
+    quiet: true
+  loop: "{{ k8s_provision_services }}"
+  loop_control:
+    label: "{{ item.namespace | default('') }}/{{ item.name | default('') }}"
+
+# The app roles find their service by name
+- name: Fail if two services have the same name
+  vars:
+    k8s_provision_names: "{{ k8s_provision_services | map(attribute='name') | list }}"
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_names | length == k8s_provision_names | unique | length
+    fail_msg: >-
+      Two services of k8s_provision.services have the same name (the app roles find theirs by name):
+      {% for n in k8s_provision_names | unique if k8s_provision_names.count(n) > 1 %}{{ n }} {% endfor %}
+    quiet: true
+
+# The autobott account becomes admin in every namespace of the list, and absent deletes it: never a system namespace,
+# the account's own, CloudNativePG's, cert-manager's or the shared PostgreSQL's. tasks/namespace.yaml refuses them
+# too, but one namespace at a time: here the run stops before it changes anything.
+- name: Fail if a service names a reserved namespace
+  vars:
+    k8s_provision_reserved: >-
+      {{ k8s_provision_services | map(attribute='namespace')
+         | select('in', ['default', k8s_config.deployer.namespace, k8s_postgres_operator_namespace,
+                         k8s_certmanager_namespace, k8s_provision_config.postgres.namespace])
+         | list + (k8s_provision_services | map(attribute='namespace') | select('match', 'kube-') | list) }}
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_reserved | length == 0
+    fail_msg: >-
+      A service can't live in {{ k8s_provision_reserved | unique | join(', ') }}: not default, kube-*, the autobott
+      account's namespace {{ k8s_config.deployer.namespace }}, CloudNativePG's {{ k8s_postgres_operator_namespace }},
+      cert-manager's {{ k8s_certmanager_namespace }} or the shared PostgreSQL's
+      {{ k8s_provision_config.postgres.namespace }}. Give it a namespace of its own.
+    quiet: true
+
+# One namespace, one state and one Pod Security level: absent on one service would delete the others' too
+- name: Fail if the services of a namespace disagree on state or pod_security
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_ns_services | map(attribute='state') | unique | length == 1
+      - k8s_provision_ns_services | map(attribute='pod_security') | unique | length == 1
+    fail_msg: >-
+      The services of the namespace {{ item }} must agree on state and pod_security (one namespace has one of each),
+      got {% for s in k8s_provision_ns_services %}{{ s.name }}: {{ s.state }}, {{ s.pod_security }}{{ '; ' if not loop.last }}{% endfor %}.
+    quiet: true
+  loop: "{{ k8s_provision_services | map(attribute='namespace') | unique | list }}"
+  vars:
+    k8s_provision_ns_services: "{{ k8s_provision_services | selectattr('namespace', 'equalto', item) | list }}"
+
+# The services that are deployed (present), and those of them with an address (enabled)
+- name: Set the present and the enabled services
+  ansible.builtin.set_fact:
+    k8s_provision_present: "{{ k8s_provision_services | selectattr('state', 'equalto', 'present') | list }}"
+    k8s_provision_active: >-
+      {{ k8s_provision_services | selectattr('state', 'equalto', 'present') | selectattr('enabled') | list }}
+
+# The Middleware lives in Authelia's namespace: the one of its service
+- name: Fail if a service sits behind Authelia and Authelia has no service
+  when: k8s_provision_active | selectattr('authelia') | list | length > 0
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_present | selectattr('name', 'equalto', k8s_provision_config.authelia.service) | list | length > 0
+    fail_msg: >-
+      {{ k8s_provision_active | selectattr('authelia') | map(attribute='name') | join(', ') }} sit behind Authelia, but
+      k8s_provision.services has no present service named {{ k8s_provision_config.authelia.service }} (Authelia's,
+      k8s_provision.authelia.service): add it, with Authelia's namespace and https_only: true.
+    quiet: true
+
+# Authelia's portal is where the Middleware sends a browser to log in: behind the Middleware, the portal would send it
+# to itself
+- name: Fail if Authelia's own service is behind Authelia
+  ansible.builtin.assert:
+    that:
+      - >-
+        not item.authelia
+        or item.namespace != k8s_provision_authelia_namespace
+        or item.paths | selectattr('service', 'equalto', k8s_provision_config.authelia.service) | list | length == 0
+    fail_msg: >-
+      The service '{{ item.name }}' routes to Authelia's own Service, {{ k8s_provision_config.authelia.service }} in
+      the namespace {{ k8s_provision_authelia_namespace }}, and has authelia: true: the portal can't sit behind itself.
+      Take authelia: true off that service.
+    quiet: true
+  loop: "{{ k8s_provision_services }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"
+
+# The names of the Ingresses of every service, the bypass ones too: one namespace holds one Ingress per name
+- name: Set the Ingress names of the services
+  ansible.builtin.set_fact:
+    k8s_provision_ingress_names: >-
+      {%- set ns = namespace(names=[]) -%}
+      {%- for service in k8s_provision_services -%}
+      {%-   set ns.names = ns.names + [service.namespace ~ '/' ~ service.name] -%}
+      {%-   if service.authelia_except_paths -%}
+      {%-     set ns.names = ns.names + [service.namespace ~ '/' ~ service.name ~ '-bypass'] -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ ns.names }}
+
+- name: Fail if two Ingresses would have the same name in a namespace
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_ingress_names | length == k8s_provision_ingress_names | unique | length
+    fail_msg: >-
+      Two services give an Ingress the same namespace/name (the bypass Ingress of a service is called <name>-bypass):
+      {% for n in k8s_provision_ingress_names | unique if k8s_provision_ingress_names.count(n) > 1 %}{{ n }}
+      {% endfor %}
+    quiet: true
+
+# <namespace>-<name> can come out the same for two services (a-b/c and a/b-c): they would share one login and database
+- name: Fail if two services would get the same login on the shared PostgreSQL
+  vars:
+    k8s_provision_login_names: >-
+      {{ k8s_provision_services | selectattr('database')
+         | map(attribute='namespace') | zip(k8s_provision_services | selectattr('database') | map(attribute='name'))
+         | map('join', '-') | list }}
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_login_names | length == k8s_provision_login_names | unique | length
+    fail_msg: >-
+      Two services with database: true would get the same login and database (<namespace>-<name>) on the shared
+      PostgreSQL: {% for n in k8s_provision_login_names | unique if k8s_provision_login_names.count(n) > 1 %}{{ n }}
+      {% endfor %}
+    quiet: true
+
+- name: Fail if more than one service is the catch-all
+  vars:
+    k8s_provision_catch_all: "{{ k8s_provision_active | rejectattr('hosts') | map(attribute='name') | list }}"
+  ansible.builtin.assert:
+    that:
+      - k8s_provision_catch_all | length <= 1
+    fail_msg: >-
+      At most one enabled service can have hosts: [] (the catch-all, any host): got
+      {{ k8s_provision_catch_all | join(', ') }}.
+    quiet: true

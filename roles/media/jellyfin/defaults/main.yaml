@@ -3,7 +3,8 @@
 # Jellyfin Role Defaults
 # ============================================================================================================
 # Jellyfin media server in its own namespace. It reads the media libraries that the *arrs and Samba write: root
-# turns the host directories into PersistentVolumes reserved for the namespace (_helpers/k8s_namespaces). See About.md.
+# turns the host directories into PersistentVolumes reserved for the namespace (base/k8s_provision, tasks_from: app).
+# See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose jellyfin role uses
 # run_role_jellyfin and jellyfin for its bare-OS install on the same hosts.
@@ -16,10 +17,7 @@ k8s_jellyfin: {}
 
 # Default configuration structure
 k8s_jellyfin_defaults:
-  # present, or absent to delete the namespace and everything in it (the host directories stay)
-  state: present
-
-  namespace: jellyfin
+  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name jellyfin)
 
   # docker.io/jellyfin/jellyfin image tag
   version: "12.2"

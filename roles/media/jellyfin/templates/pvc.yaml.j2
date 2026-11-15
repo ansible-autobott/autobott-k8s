@@ -1,4 +1,4 @@
-{# Each claim binds the PersistentVolume root reserved for it: <namespace>-<claim> (role k8s_namespaces) #}
+{# Each claim binds the PersistentVolume root reserved for it: <namespace>-<claim> (base/k8s_provision) #}
 {% for claim in k8s_jellyfin_own_dirs + (k8s_jellyfin_config.volumes | map(attribute='name') | list) %}
 ---
 apiVersion: v1
@@ -9,7 +9,7 @@ spec:
   accessModes:
     - ReadWriteOnce
   storageClassName: ""
-  volumeName: {{ k8s_jellyfin_config.namespace }}-{{ claim }}
+  volumeName: {{ k8s_provision_app_namespace }}-{{ claim }}
   resources:
     requests:
       storage: 1Gi

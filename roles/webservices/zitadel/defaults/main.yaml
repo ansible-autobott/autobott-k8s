@@ -4,8 +4,9 @@
 # ============================================================================================================
 # Zitadel (identity provider: users, organizations, OIDC and SAML) with its login UI, in its own namespace. A
 # standalone app with its own login, never behind Authelia: other apps sign in with it over OIDC or SAML. Its data
-# stays in the shared PostgreSQL (role core/postgres), in a database of its own that db-operator makes for the
-# Database object of this role. See About.md.
+# stays in the shared PostgreSQL (role core/postgres), in a database of its own that base/k8s_provision makes for its
+# service (name zitadel, database: true) in phase prepare, with the Secret zitadel-database that Zitadel reads. See
+# About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.
@@ -18,12 +19,9 @@ k8s_zitadel: {}
 
 # Default configuration structure
 k8s_zitadel_defaults:
-  # present, or absent to delete the namespace and everything in it. Its database and its login stay in the shared
-  # PostgreSQL (the Database object is deletion protected): deployed again with the same masterkey, Zitadel finds its
-  # instance.
-  state: present
-
-  namespace: zitadel
+  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name zitadel).
+  # Removed, its database and its login stay in the shared PostgreSQL: deployed again with the same masterkey, Zitadel
+  # finds its instance.
 
   # ghcr.io/zitadel/zitadel and ghcr.io/zitadel/zitadel-login image tag: the API and its login UI are released
   # together and run the same version. Zitadel migrates its database when a new version starts. It supports
@@ -35,12 +33,6 @@ k8s_zitadel_defaults:
     # Encrypts the keys in Zitadel's database: exactly 32 characters (openssl rand -hex 16). Keep it: Zitadel can't
     # read a database encrypted with another masterkey.
     masterkey: ""
-
-  database:
-    # The shared PostgreSQL's server entry in db-operator: the name core/postgres gives it (its instance setting).
-    # The Database object of this role names it. Zitadel's database and its login get db-operator's names for them,
-    # <namespace>-zitadel.
-    instance: postgres
 
   # The first instance, which Zitadel creates when it starts on an empty database. Zitadel keeps all of this in its
   # database: changing it afterwards changes nothing, change it in Zitadel's console instead.
@@ -67,8 +59,8 @@ k8s_zitadel_defaults:
   https_port: "{{ k8s_config.ingress.https_port }}"
 
   # Host Zitadel's URLs are built on (ExternalDomain, the forwarded Host), over HTTPS only. Its URLs, the OIDC issuer
-  # included, are https://<host>[:<https_port>]. It must be the host of Zitadel's entry in k8s_vhosts (role
-  # web-base/vhosts, which creates the Ingress). The default fits the vagrant VM, where *.localhost works without DNS
+  # included, are https://<host>[:<https_port>]. It must be the host of Zitadel's service in k8s_provision (role
+  # base/k8s_provision, which creates the Ingress). The default fits the vagrant VM, where *.localhost works without DNS
   # (https://zitadel.k3s.localhost:8446/): set your own on a real host.
   host: zitadel.k3s.localhost
 

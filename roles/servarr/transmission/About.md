@@ -2,10 +2,10 @@
 
 ## Overview
 
-Deploys transmission in the `transmission` namespace, with the flood-for-transmission web UI and the daily cleanup of
-old torrents of autobott's bare-OS `roles/servarr/transmission`. The download directory is shared with the *arrs
+Deploys transmission in the namespace of its service (`transmission` in `k8s_provision.services`), with the
+flood-for-transmission web UI and the daily cleanup of old torrents of autobott's bare-OS `roles/servarr/transmission`. The download directory is shared with the *arrs
 (servarr role) and Samba through Unix permissions: root reserves it, and the config directory, for the namespace as
-local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directories: local PersistentVolumes").
+local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directories: local PersistentVolumes").
 
 ## Decisions
 
@@ -39,13 +39,13 @@ local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directo
   `kubectl -n transmission rollout restart deploy/transmission`.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` transmission is protected like the
   *arrs, and its own login is off.
-  - The role has no Ingress: its entry in `k8s_vhosts.entries` (`roles/web-base/vhosts/About.md`) must have
-    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `web-base/vhosts`
-    refuses an entry without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
-    isn't logged in goes to its portal. The web UI answers over HTTPS, at the entry's host and
+  - The role has no Ingress: its service in `k8s_provision.services` (`roles/base/k8s_provision/About.md`) must have
+    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
+    refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
+    isn't logged in goes to its portal. The web UI answers over HTTPS, at the service's host and
     `/transmission/web/` (on the vagrant VM `https://transmission.k3s.localhost:8446/transmission/web/`; set
-    `link_path: /transmission/web/` in the entry for the front page's link); over plain HTTP Authelia refuses every
-    request (`400`). Authelia comes first (`run_role_k8s_authelia: true`): `web-base/vhosts` fails the run when its
+    `link_path: /transmission/web/` in the service for the front page's link); over plain HTTP Authelia refuses every
+    request (`400`). Authelia comes first (`run_role_k8s_authelia: true`): `base/k8s_provision` fails the run when its
     Service doesn't exist.
   - The RPC login is off (`RPC_AUTHENTICATION_REQUIRED` false): `rpc.username` has no effect, `rpc.password` is not
     required and not passed to the pod, and the Secret `transmission` has no `rpc-password` key (one from an earlier
@@ -57,11 +57,11 @@ local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directo
     reach transmission (the NetworkPolicies, the same with or without `sso`): from `rpc_clients` the RPC needs no
     login, as the *arrs need it. The role applies the NetworkPolicies first, so no pod runs without its login before it
     is isolated. Before the Deployment it deletes the Ingresses of the namespace that reach transmission without
-    Authelia's Middleware (left from a run without `sso`; role `_helpers/k8s_sso_guard`): an Ingress comes back only
-    from `web-base/vhosts`, at the end of the play, behind Authelia. Until then transmission has no address (run
-    vhosts too when you run this role alone). Turning `sso` off (the Deployment brings the RPC login back) and then
-    taking `authelia: true` off the entry keeps that order, as long as you run the role first; with the label gone,
-    vhosts no longer insists on Authelia.
+    Authelia's Middleware (left from a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress
+    comes back only from `base/k8s_provision` (phase finalize), at the end of the play, behind Authelia. Until then
+    transmission has no address (run `base/k8s_provision` too when you run this role alone). Turning `sso` off (the
+    Deployment brings the RPC login back) and then taking `authelia: true` off the service keeps that order, as long as you run the role first;
+    with the label gone, `base/k8s_provision` no longer insists on Authelia.
   - Clients that can't log in at the portal stop working through the Ingress: transmission remote GUIs and mobile
     apps on the RPC get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets through
     where a `one_factor` rule applies (Authelia's default header authorization).
@@ -92,8 +92,7 @@ local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directo
 
 | Setting (`k8s_transmission.*`) | Default | Purpose |
 |--------------------------------|---------|---------|
-| `state` | `present` | `absent` deletes the namespace and its PVs (host directories stay) |
-| `namespace`, `version` | `transmission`, `4.1.3` | namespace, image tag |
+| `version` | `4.1.3` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group, umask of the downloads |
 | `config_dir` | `/var/lib/autobott-k8s/transmission` | `/config`: settings, resume and torrent files, web UI |
 | `downloads` | `{path: /srv/downloads, create: false}` | shared download directory, mounted at its path |
@@ -105,6 +104,9 @@ local PersistentVolumes (`roles/_helpers/k8s_namespaces/About.md`, "Host directo
 | `settings` | `{}` | other settings.json keys |
 | `autoclean`, `autoclean_schedule` | `[]`, `"0 4 * * *"` | cleanup targets `{name, target, days}` and schedule |
 | `resources` | 10m CPU / 64Mi requested, 1Gi limit | |
+
+The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
+its service's in `k8s_provision.services`, named `transmission` (`roles/base/k8s_provision/About.md`).
 
 | File | Purpose |
 |------|---------|

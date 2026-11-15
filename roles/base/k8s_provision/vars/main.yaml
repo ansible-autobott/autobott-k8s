@@ -1,0 +1,51 @@
+---
+# ============================================================================================================
+# Provision Role Vars: computed from the settings in defaults/main.yaml, not settings themselves
+# ============================================================================================================
+# Role vars outrank the inventory, so these can't be overridden there. Like the defaults, every role may read them
+# (k8s_provision_services above all): Ansible computes them when they are read, so an app role run alone sees the
+# same list.
+
+k8s_provision_config: "{{ k8s_provision_defaults | combine(k8s_provision, recursive=true) }}"
+
+# The defaults of the fields of a service (see services in defaults/main.yaml). title has none here: it defaults to the
+# service's name, capitalized. hosts is required: none here fails the check of the services.
+k8s_provision_service_defaults:
+  state: present
+  pod_security: restricted
+  enabled: true
+  hosts: null
+  paths:
+    - path: /
+  authelia: false
+  authelia_except_paths: []
+  https_only: false
+  link: true
+  link_path: /
+  database: false
+
+# Every service with its defaults filled in and its paths complete. A missing name or hosts stays empty here, and
+# fails the checks of the role (tasks/services.yaml) with a message that says what is wrong.
+k8s_provision_services: >-
+  {%- set ns = namespace(services=[]) -%}
+  {%- for service in k8s_provision_config.services -%}
+  {%-   set name = service.name | default('') -%}
+  {%-   set paths = [] -%}
+  {%-   for p in service.paths | default(k8s_provision_service_defaults.paths) -%}
+  {%-     set _ = paths.append({'path': p.path | default(''), 'service': p.service | default(name),
+                                'port': p.port | default('http')}) -%}
+  {%-   endfor -%}
+  {%-   set defaults = k8s_provision_service_defaults | combine({'title': name | capitalize}) -%}
+  {%-   set ns.services = ns.services + [defaults | combine(service, {'paths': paths})] -%}
+  {%- endfor -%}
+  {{ ns.services }}
+
+# Authelia's namespace: the one of its service (authelia.service); empty while the list has no such service
+k8s_provision_authelia_namespace: >-
+  {{ k8s_provision_services | selectattr('name', 'equalto', k8s_provision_config.authelia.service)
+     | map(attribute='namespace') | list | first | default('') }}
+
+# The forwardAuth Middleware as a protected app's Ingress names it, in its annotation
+# traefik.ingress.kubernetes.io/router.middlewares (<namespace>-<name>@kubernetescrd)
+k8s_provision_middleware_ref: >-
+  {{ k8s_provision_authelia_namespace }}-{{ k8s_provision_config.authelia.middleware }}@kubernetescrd

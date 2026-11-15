@@ -4,36 +4,42 @@
 #============================================================================================================
 # Every role deploys to the Kubernetes cluster that already runs on the host (e.g. the autobott k3s role):
 # Ansible connects to the host over SSH, like autobott, and talks to the cluster API from there, because the
-# API is not reachable from outside. See roles/base/k8s_access/About.md.
+# API is not reachable from outside. See roles/base/enroll/About.md.
 #
-# No facts (base/k8s_access gathers the few it needs): a host with no role enabled is never contacted.
+# No facts (base/enroll gathers the few it needs): a host with no role enabled is never contacted.
 - hosts: all
   become: true
   gather_facts: false
   roles:
     # ===============  Base  =============== #
-    # how the roles reach the cluster's API (the settings and logins every role reads, checks the host's access,
-    # creates the autobott account): first. The roles in _helpers are only imported, never listed here:
-    # _helpers/k8s_namespaces by every app role (its namespace, the account's key to it, its host directories),
-    # _helpers/k8s_webhooks by cert-manager and db-operator.
-    - base/k8s_access
+    # enrolls the cluster so the other roles can deploy to it (the settings and logins every role reads, checks the
+    # host's access, creates the autobott account): first. Other roles also import task files of base/k8s_provision
+    # (tasks_from), outside its two entries below: app by every app role (its namespace, the account's key to it, its
+    # host directories), webhooks by cert-manager, sso_guard by the apps whose login is Authelia's.
+    - base/enroll
 
     # ===============  Core  =============== #
     # cluster-wide software that other roles build on, installed by root; cert-manager makes the TLS certificates they
-    # ask for, db-operator makes the databases that apps declare (its webhook asks cert-manager for a certificate, so it
-    # comes after it)
+    # ask for
     - core/certmanager
-    - core/db_operator
-    # shared PostgreSQL (the CloudNativePG operator and its cluster): after db-operator, which it registers with, and
-    # before the apps that keep their data in it
+    # shared PostgreSQL (the CloudNativePG operator and its cluster): before the apps that keep their data in it, and
+    # before base/k8s_provision, which makes their logins and databases on it
     - core/postgres
 
+    # ===============  Provision: prepare  =============== #
+    # the services of the inventory (k8s_provision.services), first phase: their namespaces (absent ones deleted), the
+    # autobott account's access to them, and the logins, databases and database Secrets of the apps on the shared
+    # PostgreSQL. Before Authelia and the apps, which deploy into those namespaces.
+    - role: base/k8s_provision
+      vars:
+        k8s_provision_phase: prepare
+
     # ===============  Web Base  =============== #
-    # single sign-on (Authelia only; its Middleware is web-base/vhosts'): before the apps that sit behind it
+    # single sign-on (Authelia only; its Middleware is base/k8s_provision's): before the apps that sit behind it
     - web-base/authelia
 
     # ===============  Web  =============== #
-    # the cluster's front page, with links to the apps of the vhosts list: it reads that list from the inventory, so
+    # the cluster's front page, with links to the apps of the services list: it reads that list from the inventory, so
     # its place in the play doesn't matter
     - webservices/samplecontent
     # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
@@ -52,7 +58,9 @@
     - media/xbvr
     - media/romm
 
-    # ===============  Web Vhosts  =============== #
-    # the addresses of the apps and Authelia's Middleware, from one list in the inventory: last, after the roles that
-    # install the apps (an entry whose app is off is skipped)
-    - web-base/vhosts
+    # ===============  Provision: finalize  =============== #
+    # the services of the inventory, second phase: Authelia's forwardAuth Middleware and the apps' addresses
+    # (Ingresses). Last, after the roles that install the apps: every Service an address routes to must exist.
+    - role: base/k8s_provision
+      vars:
+        k8s_provision_phase: finalize

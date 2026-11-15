@@ -2,8 +2,8 @@
 # ============================================================================================================
 # Sample Content Role Defaults
 # ============================================================================================================
-# The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service, in its own
-# namespace. Its Ingress, on the cluster domain itself, is its entry in k8s_vhosts (role web-base/vhosts). It shows
+# The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service, in the
+# namespace of its service. Its Ingress is its service in k8s_provision (role base/k8s_provision). It shows
 # the stack working and, with show_services, links to the apps of the other roles. Without a login: it never sits
 # behind Authelia. Also the starting point for new app roles. See About.md.
 #
@@ -18,17 +18,15 @@ k8s_samplecontent: {}
 
 # Default configuration structure
 k8s_samplecontent_defaults:
-  # present, or absent to delete the namespace and everything in it
-  state: present
-
-  namespace: samplecontent
+  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name
+  # samplecontent)
 
   # nginx-unprivileged image tag
   nginx_version: 1.30.5-alpine
 
-  # List the apps of the vhosts entries (web-base/vhosts; run_role_k8s_vhosts) that are enabled, have a host and
-  # link: true, each with a link to its first host. Read from the inventory, not from the cluster: see About.md
-  # ("Services").
+  # List the apps of the services list (k8s_provision.services; run_role_k8s_provision) that are present, enabled,
+  # have a host and link: true, each with a link to its first host. Read from the inventory, not from the cluster:
+  # see About.md ("Services").
   show_services: true
 
   # Port of those links, which all use HTTPS (the apps behind Authelia only work over HTTPS): the port browsers reach

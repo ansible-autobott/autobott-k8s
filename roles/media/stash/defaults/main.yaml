@@ -2,8 +2,9 @@
 # ============================================================================================================
 # Stash Role Defaults
 # ============================================================================================================
-# Stash (media organizer) in its own namespace. Its data directory and the libraries stay in host directories:
-# root turns them into PersistentVolumes reserved for the namespace (_helpers/k8s_namespaces). See About.md.
+# Stash (media organizer) in the namespace of its service. Its data directory and the libraries stay in host
+# directories: root turns them into PersistentVolumes reserved for the namespace (base/k8s_provision, tasks_from:
+# app). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose stash role uses
 # run_role_stash and stash for its bare-OS install on the same hosts.
@@ -16,10 +17,7 @@ k8s_stash: {}
 
 # Default configuration structure
 k8s_stash_defaults:
-  # present, or absent to delete the namespace and everything in it (the host directories stay)
-  state: present
-
-  namespace: stash
+  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name stash)
 
   # ghcr.io/home-operations/stash image tag
   version: 0.31.1
@@ -37,9 +35,10 @@ k8s_stash_defaults:
   # Config file, in data_dir. Until it exists, stash starts its setup wizard.
   config_file: config.yml
 
-  # true: stash's login is Authelia's, so the Service is labelled autobott-k8s/sso: required, which web-base/vhosts
-  # checks before it routes the app (its entry must then be behind Authelia). A login set in stash's own UI stays (it
-  # would mean logging in twice): don't set one. The route itself is the app's entry in k8s_vhosts. See About.md.
+  # true: stash's login is Authelia's, so the Service is labelled autobott-k8s/sso: required, which base/k8s_provision
+  # checks before it routes the app (its service must then be behind Authelia). A login set in stash's own UI stays
+  # (it would mean logging in twice): don't set one. The route itself is the app's service in k8s_provision. See
+  # About.md.
   sso: false
 
   # Libraries, mounted at their host path: [{name, path, read_only: false, create: false}]. They must exist, unless

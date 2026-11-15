@@ -2,9 +2,10 @@
 # ============================================================================================================
 # Transmission Role
 # ============================================================================================================
-# Transmission with the flood web UI and a cleanup CronJob, in its own namespace. Root bootstraps the namespace,
-# mints a deployer token and reserves the host directories as PersistentVolumes (role _helpers/k8s_namespaces);
-# the manifests are then applied as the unprivileged deploy user with that token. See About.md.
+# Transmission with the flood web UI and a cleanup CronJob, in the namespace of its service (k8s_provision.services,
+# name transmission). Root mints a deployer token and reserves the host directories as PersistentVolumes
+# (base/k8s_provision, tasks_from: app); the manifests are then applied as the unprivileged deploy user with that
+# token. See About.md.
 
 - name: Main transmission deployment
   tags:
@@ -69,14 +70,14 @@
       loop_control:
         label: "{{ item.name | default('') }}"
 
-    - name: Bootstrap the app namespace and mint a deployer token
+    - name: Find the app's namespace, reserve its host directories and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_namespaces
+        name: k8s_provision
+        tasks_from: app
       vars:
-        k8s_namespaces_name: "{{ k8s_transmission_config.namespace }}"
-        k8s_namespaces_pod_security: restricted
-        k8s_namespaces_state: "{{ k8s_transmission_config.state }}"
-        k8s_namespaces_volumes:
+        k8s_provision_app_services:
+          - transmission
+        k8s_provision_volumes:
           - name: config
             path: "{{ k8s_transmission_config.config_dir }}"
             owner: "{{ k8s_transmission_config.uid }}"
@@ -89,22 +90,23 @@
                          if k8s_transmission_config.downloads.create | default(false) | bool else {}) }}
 
     - name: Deploy as the deploy user
-      when: k8s_transmission_config.state == 'present'
+      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # With sso the RPC login goes off when the Deployment is applied: an Ingress left from a run without sso would
-        # route to it without any login until web-base/vhosts runs at the end of the play, which creates it again
-        # behind Authelia
+        # route to it without any login until base/k8s_provision's phase finalize runs at the end of the play, which
+        # creates it again behind Authelia
         - name: Close the Ingresses that reach transmission without Authelia
           when: k8s_transmission_config.sso
           ansible.builtin.import_role:
-            name: k8s_sso_guard
+            name: k8s_provision
+            tasks_from: sso_guard
           vars:
-            k8s_sso_guard_namespace: "{{ k8s_transmission_config.namespace }}"
-            k8s_sso_guard_services:
+            k8s_provision_sso_guard_namespace: "{{ k8s_provision_app_namespace }}"
+            k8s_provision_sso_guard_services:
               - transmission
 
         # One template per resource kind, applied in the order of k8s_transmission_manifests: the Secrets, the
@@ -112,10 +114,10 @@
         # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/samplecontent;
         # the Secrets are applied with no_log.
         # The NetworkPolicies go first: with sso the RPC has no login, and no pod may start unisolated. The routing
-        # (Ingress) is web-base/vhosts', not applied here.
+        # (Ingress) is base/k8s_provision's, not applied here.
         - name: Apply the transmission manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_transmission_config.namespace }}"
+            namespace: "{{ k8s_provision_app_namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

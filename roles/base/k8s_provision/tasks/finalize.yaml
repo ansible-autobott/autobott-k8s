@@ -1,0 +1,203 @@
+---
+# Phase finalize, last in the play, after the apps. Imported by tasks/main.yaml. The Ingresses of the enabled present
+# services, and Authelia's forwardAuth Middleware for those behind it. Root looks at the cluster, deletes the Ingresses
+# no service renders any more and applies the Middleware (the autobott account can't create Traefik Middlewares); the
+# Ingresses are applied as the deploy user with the autobott account's token.
+
+- name: Look at the cluster as root
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  block:
+    # Phase prepare bound the account in every namespace of the list. Checked again: it applies the Ingresses, and
+    # without the binding the run would fail after the prune.
+    - name: Find the autobott account's binding in the namespaces of the services
+      kubernetes.core.k8s_info:
+        api_version: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        namespace: "{{ item }}"
+        name: "{{ k8s_config.deployer.service_account }}"
+      loop: "{{ k8s_provision_active | map(attribute='namespace') | unique | list }}"
+      register: k8s_provision_bindings
+
+    - name: Fail if the autobott account doesn't work in a namespace
+      ansible.builtin.assert:
+        that:
+          - >-
+            item.resources | length > 0
+            and (item.resources | first).roleRef.kind == 'ClusterRole'
+            and (item.resources | first).roleRef.name == 'admin'
+            and (item.resources | first).subjects | default([]) | selectattr('kind', 'equalto', 'ServiceAccount')
+                | selectattr('name', 'equalto', k8s_config.deployer.service_account)
+                | selectattr('namespace', 'equalto', k8s_config.deployer.namespace) | list | length > 0
+        fail_msg: >-
+          The autobott account isn't bound to admin in the namespace {{ item.item }} (RoleBinding
+          {{ k8s_config.deployer.service_account }}), and the role applies the Ingresses as that account: run phase
+          prepare first (the play with the tag role_k8s_provision runs both phases).
+        quiet: true
+      loop: "{{ k8s_provision_bindings.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Find the Service of each path
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        namespace: "{{ item.0.namespace }}"
+        name: "{{ item.1.service }}"
+      loop: "{{ k8s_provision_active | subelements('paths') }}"
+      loop_control:
+        label: "{{ item.0.namespace }}/{{ item.1.service }}"
+      register: k8s_provision_svcs
+
+    # An app that has no login of its own labels its Service autobott-k8s/sso=required (the *arrs always;
+    # transmission, stash and xbvr while their sso is on). The bypass Ingress of a service behind Authelia is fine: it
+    # skips the login on purpose.
+    - name: Find the services that leave an app without a login of its own outside Authelia
+      ansible.builtin.set_fact:
+        k8s_provision_open: >-
+          {%- set ns = namespace(paths=[], ingresses=[]) -%}
+          {%- for r in k8s_provision_svcs.results if r.resources and not r.item.0.authelia -%}
+          {%-   set labels = (r.resources | first).metadata.labels | default({}) -%}
+          {%-   if labels['autobott-k8s/sso'] | default('') == 'required' -%}
+          {%-     set ns.paths = ns.paths + [r.item.0.namespace ~ '/' ~ r.item.0.name ~ ' (' ~ r.item.1.path
+                                             ~ ' to the Service ' ~ r.item.1.service ~ ')'] -%}
+          {%-     for name in [r.item.0.name, r.item.0.name ~ '-bypass'] -%}
+          {%-       set ingress = {'namespace': r.item.0.namespace, 'name': name} -%}
+          {%-       if ingress not in ns.ingresses -%}
+          {%-         set ns.ingresses = ns.ingresses + [ingress] -%}
+          {%-       endif -%}
+          {%-     endfor -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ {'paths': ns.paths, 'ingresses': ns.ingresses} }}
+
+    # The one change before the checks are done: the app may already run without its login, and the Ingress of an
+    # earlier run (without the Middleware) would keep routing to it. Deleted, the app has no address until the
+    # service is fixed: closed, not open.
+    - name: Close the Ingresses of those services
+      kubernetes.core.k8s:
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+        state: absent
+      loop: "{{ k8s_provision_open.ingresses }}"
+      loop_control:
+        label: "{{ item.namespace }}/{{ item.name }}"
+
+    - name: Fail if an app without a login of its own is left outside Authelia
+      when: k8s_provision_open.paths | length > 0
+      ansible.builtin.fail:
+        msg: >-
+          These services route to a Service with no login of its own (label autobott-k8s/sso=required), but are not
+          behind Authelia: {{ k8s_provision_open.paths | join(', ') }}. The role
+          {{ 'would delete (check mode)' if ansible_check_mode else 'deleted' }} their Ingresses, and their
+          <name>-bypass, so the apps are closed until you set authelia: true on the services, or turn the apps' own
+          login back on, and run the role again.
+
+    # A service listed while its app role is off has an empty namespace: its Service is missing
+    - name: Fail if the Service of a path doesn't exist
+      ansible.builtin.assert:
+        that:
+          - item.resources | length > 0
+        fail_msg: >-
+          The service {{ item.item.0.name }} routes {{ item.item.1.path }} to the Service {{ item.item.1.service }},
+          which doesn't exist in the namespace {{ item.item.0.namespace }}: deploy its app (its role is off, or
+          failed?), name its Service in the service's paths (service:), or set enabled: false on it.
+        quiet: true
+      loop: "{{ k8s_provision_svcs.results }}"
+      loop_control:
+        label: "{{ item.item.0.namespace }}/{{ item.item.1.service }}"
+
+    # Every other check runs before the first change of the cluster (the prune below): a run that fails them leaves
+    # it as it was
+    - name: Find the Service of Authelia
+      when: k8s_provision_active | selectattr('authelia') | list | length > 0
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        namespace: "{{ k8s_provision_authelia_namespace }}"
+        name: "{{ k8s_provision_config.authelia.service }}"
+      register: k8s_provision_authelia
+
+    # Traefik doesn't build a route whose Middleware is missing: its requests would go to whatever else answers the
+    # host
+    - name: Fail if Authelia isn't deployed
+      when: k8s_provision_active | selectattr('authelia') | list | length > 0
+      ansible.builtin.assert:
+        that:
+          - k8s_provision_authelia.resources | length > 0
+        fail_msg: >-
+          {{ k8s_provision_active | selectattr('authelia') | map(attribute='name') | join(', ') }} sit behind Authelia,
+          but its Service {{ k8s_provision_config.authelia.service }} doesn't exist in the namespace
+          {{ k8s_provision_authelia_namespace }}: deploy Authelia (web-base/authelia, run_role_k8s_authelia: true, tag
+          role_k8s_authelia).
+        quiet: true
+
+    - name: Render the Ingresses
+      ansible.builtin.set_fact:
+        k8s_provision_ingress_docs: >-
+          {{ query('ansible.builtin.template', 'ingress.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
+
+    - name: Find the Ingresses the role owns
+      kubernetes.core.k8s_info:
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+        label_selectors:
+          - autobott-k8s/vhost
+      register: k8s_provision_owned_ingresses
+
+    # Before anything is applied: a removed bypass (a path that skipped Authelia) closes even when a later step fails
+    - name: Delete the Ingresses no service renders any more
+      kubernetes.core.k8s:
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+        namespace: "{{ k8s_provision_stale_ingress[0] }}"
+        name: "{{ k8s_provision_stale_ingress[1] }}"
+        state: absent
+      loop: >-
+        {{ k8s_provision_owned_ingresses.resources | map(attribute='metadata.namespace')
+           | zip(k8s_provision_owned_ingresses.resources | map(attribute='metadata.name')) | map('join', '/')
+           | difference(k8s_provision_ingress_docs | map(attribute='metadata.namespace')
+                        | zip(k8s_provision_ingress_docs | map(attribute='metadata.name')) | map('join', '/')) }}
+      loop_control:
+        label: "{{ item }}"
+      vars:
+        k8s_provision_stale_ingress: "{{ item.split('/') }}"
+
+    - name: Apply the forwardAuth Middleware as root
+      when: k8s_provision_active | selectattr('authelia') | list | length > 0
+      kubernetes.core.k8s:
+        namespace: "{{ k8s_provision_authelia_namespace }}"
+        definition: "{{ lookup('ansible.builtin.template', 'middleware.yaml.j2') | from_yaml }}"
+        apply: true
+        server_side_apply:
+          field_manager: autobott-k8s
+          force_conflicts: true
+
+- name: Mint a token of the autobott account
+  when: k8s_provision_ingress_docs | length > 0
+  ansible.builtin.import_tasks: token.yaml
+  vars:
+    k8s_provision_ns_deployer: true
+
+- name: Apply the Ingresses as the deploy user
+  when: k8s_provision_ingress_docs | length > 0
+  become: true
+  become_user: "{{ k8s_config.deploy_user }}"
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+  # One resource per loop item, so the output shows which ones changed and --diff shows their diffs. Server-side apply
+  # as autobott-k8s: fields removed from a template are removed from the cluster too, and changes made by hand (e.g.
+  # kubectl edit) are taken back.
+  kubernetes.core.k8s:
+    definition: "{{ item }}"
+    apply: true
+    server_side_apply:
+      field_manager: autobott-k8s
+      force_conflicts: true
+    wait: true
+  loop: "{{ k8s_provision_ingress_docs }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
