@@ -5,8 +5,8 @@
 # The app's namespace, state and Pod Security are its services' in base/k8s_provision's list
 # (k8s_provision.services), and phase prepare of base/k8s_provision created that namespace. This finds them, checks
 # the namespace is there and the autobott account works in it, then, while present, reserves the app's host
-# directories (tasks/volumes.yaml) and mints the account's token (tasks/token.yaml). With absent, phase prepare deleted
-# the namespace: nothing is left to do, and the app role deploys nothing.
+# directories (the volumes helper, k8s_volumes) and mints the account's token (tasks/token.yaml). With absent, phase
+# prepare deleted the namespace: nothing is left to do, and the app role deploys nothing.
 #
 # Inputs:
 #   k8s_provision_app_services      the names of the app's services (required, at least one); they must share one
@@ -62,7 +62,7 @@
   vars:
     k8s_provision_app_entries: "{{ k8s_provision_services | selectattr('name', 'in', k8s_provision_app_services) | list }}"
 
-# One app role per namespace: volumes.yaml deletes the namespace's PVs that the role doesn't list, and the apps'
+# One app role per namespace: the volumes helper deletes the namespace's PVs that the role doesn't list, and the apps'
 # NetworkPolicies share names. Another app's service there would lose its storage and its route on every run.
 - name: Fail if the namespace of the app holds services of another app
   ansible.builtin.assert:
@@ -131,10 +131,11 @@
         quiet: true
 
     - name: Host directories of the app as PersistentVolumes
-      ansible.builtin.import_tasks: volumes.yaml
+      ansible.builtin.import_role:
+        name: k8s_volumes
       vars:
-        k8s_provision_ns_name: "{{ k8s_provision_app_namespace }}"
-        k8s_provision_ns_state: present
+        k8s_volumes_namespace: "{{ k8s_provision_app_namespace }}"
+        k8s_volumes_list: "{{ k8s_provision_volumes }}"
 
     - name: Mint a token of the autobott account
       ansible.builtin.import_tasks: token.yaml

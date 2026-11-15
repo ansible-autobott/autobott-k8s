@@ -8,6 +8,7 @@ A role may read:
   services list, k8s_provision_services);
 - when it imports base/k8s_provision's task files (tasks_from), what that role defines (the facts and results of
   those files: the app's namespace, the token, ...);
+- when it imports a helper of base/_helpers (k8s_namespace, k8s_volumes, ...), what that helper defines;
 - Ansible's and Jinja's own names (item, omit, lookup, ansible_check_mode, the facts, ...).
 
 Anything else is a hidden dependency: another role's settings, or a variable that only autobott's roles define (e.g.
@@ -28,8 +29,10 @@ from jinja2.exceptions import TemplateSyntaxError
 # The roles whose defaults are the shared settings every role may read: the cluster settings and logins (enroll), and
 # the services list with their namespaces, addresses and databases (provision)
 SHARED_ROLES = ["base/enroll", "base/k8s_provision"]
-# The one role others may import (by its bare name, tasks_from): a role that does may read what it defines
+# The roles others may import, by their bare name: base/k8s_provision (tasks_from), and every helper of HELPERS_DIR
+# (added in main). A role that imports one may read what it defines. The helpers are checked like the other roles.
 IMPORTABLE = {"k8s_provision": "base/k8s_provision"}
+HELPERS_DIR = "base/_helpers"
 # Upstream files kept as published (excluded from lint too)
 SKIP_DIRS = {"files"}
 
@@ -169,12 +172,14 @@ def scan_role(role_dir):
 
 def main(roles_root):
     roles = {}
-    for tasks_dir in sorted(roles_root.glob("*/*/tasks")):
+    for tasks_dir in sorted(roles_root.glob("*/*/tasks")) + sorted(roles_root.glob(f"{HELPERS_DIR}/*/tasks")):
         role_dir = tasks_dir.parent
         roles[str(role_dir.relative_to(roles_root))] = scan_role(role_dir)
 
     shared = set().union(*(role_defaults(roles_root / role) for role in SHARED_ROLES))
-    importable = {short: roles[path][0] for short, path in IMPORTABLE.items()}
+    importable_paths = dict(IMPORTABLE)
+    importable_paths.update({path.split("/")[-1]: path for path in roles if path.startswith(HELPERS_DIR + "/")})
+    importable = {short: roles[path][0] for short, path in importable_paths.items()}
     all_defaults = {name: role_defaults(roles_root / name) for name in roles}
 
     problems = []
@@ -187,7 +192,7 @@ def main(roles_root):
             if imported in importable:
                 allowed |= importable[imported]
             else:
-                problems.append(f"{name}: imports the role {imported}; only {', '.join(IMPORTABLE)} may be imported")
+                problems.append(f"{name}: imports the role {imported}; only {', '.join(importable)} may be imported")
         if name in EXCEPTIONS:
             for other, names in all_defaults.items():
                 if other != name and other in EXCEPTIONS[name][1]:

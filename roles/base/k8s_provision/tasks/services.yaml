@@ -80,8 +80,8 @@
     quiet: true
 
 # The autobott account becomes admin in every namespace of the list, and absent deletes it: never a system namespace,
-# the account's own, CloudNativePG's, cert-manager's or the shared PostgreSQL's. tasks/namespace.yaml refuses them
-# too, but one namespace at a time: here the run stops before it changes anything.
+# the account's own, CloudNativePG's, cert-manager's or the shared PostgreSQL's. The namespace helper (k8s_namespace)
+# refuses them too, but one namespace at a time: here the run stops before it changes anything.
 - name: Fail if a service names a reserved namespace
   vars:
     k8s_provision_reserved: >-

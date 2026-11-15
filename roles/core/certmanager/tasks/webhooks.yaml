@@ -1,27 +1,16 @@
 ---
 # ============================================================================================================
-# Provision: webhook rules (tasks_from: webhooks, imported by the roles that apply webhook registrations:
-# core/certmanager)
+# cert-manager: the scope of the webhook rules (tasks/webhooks.yaml, imported by tasks/main.yaml)
 # ============================================================================================================
 # Spells out the default scope of the rules of every webhook in a list of manifest documents: `scope: "*"`, unless a
 # rule sets a scope itself. Only the copy that the role applies changes, the files it comes from stay as published.
 #
-# Inputs:
-#   k8s_provision_webhooks_docs          the manifest documents (a list): webhook registrations, with anything else
-#                                        among them
+# Input:
+#   k8s_certmanager_webhooks_docs          the manifest documents (a list): webhook registrations, with anything else
+#                                          among them
 # Output:
-#   k8s_provision_webhooks_docs_scoped   the same list, in the same order: every rule of every webhook has a scope;
-#                                        documents without webhooks are unchanged
-#
-# Usage, in the role's block, before the task that applies the documents (which then applies
-# k8s_provision_webhooks_docs_scoped):
-#
-#   - name: Spell out the default scope of the webhook rules
-#     ansible.builtin.import_role:
-#       name: k8s_provision
-#       tasks_from: webhooks
-#     vars:
-#       k8s_provision_webhooks_docs: "{{ my_docs }}"
+#   k8s_certmanager_webhooks_docs_scoped   the same list, in the same order: every rule of every webhook has a scope;
+#                                          documents without webhooks are unchanged
 
 # The API server fills in `scope: "*"` on every rule of a webhook registration, and server-side apply replaces a rule
 # list as a whole. Applied as published, the rules differ from the stored ones: once cert-manager's cainjector (which
@@ -31,9 +20,9 @@
 # (cert-manager's are 1 MB).
 - name: Spell out the default scope of the webhook rules
   ansible.builtin.set_fact:
-    k8s_provision_webhooks_docs_scoped: >-
+    k8s_certmanager_webhooks_docs_scoped: >-
       {%- set out = namespace(docs=[]) -%}
-      {%- for doc in k8s_provision_webhooks_docs -%}
+      {%- for doc in k8s_certmanager_webhooks_docs -%}
       {%-   set hooks = namespace(all=[]) -%}
       {%-   for hook in doc.webhooks | default([]) -%}
       {%-     set rules = namespace(all=[]) -%}

@@ -91,11 +91,11 @@ k8s_provision_app_services: []
 k8s_provision_app_owned: []
 k8s_provision_volumes: []
 
-# tasks_from: core_namespace (core/postgres), and tasks/namespace.yaml (phase prepare, once per namespace): the
-# namespace, its Pod Security level (baseline or restricted: "privileged" is refused, it would let the autobott account
-# become root on the node), present or absent, and false for a namespace the autobott account must never work in (the
-# shared PostgreSQL's): root doesn't bind the account to it and mints no token, so the role applies its manifests as
-# root
+# tasks_from: core_namespace (core/postgres), passed on to the namespace helper (k8s_namespace): the namespace, its Pod
+# Security level (baseline or restricted: "privileged" is refused, it would let the autobott account become root on the
+# node), present or absent, and false for a namespace the autobott account must never work in (the shared
+# PostgreSQL's): root doesn't bind the account to it and mints no token, so the role applies its manifests as root. The
+# phases set k8s_provision_ns_deployer: true for the token they mint (tasks/token.yaml).
 k8s_provision_ns_name: ""
 k8s_provision_ns_pod_security: baseline
 k8s_provision_ns_state: present
@@ -104,6 +104,3 @@ k8s_provision_ns_deployer: true
 # tasks_from: sso_guard (the apps whose own login is off): the app's namespace and its Services without a login
 k8s_provision_sso_guard_namespace: ""
 k8s_provision_sso_guard_services: []
-
-# tasks_from: webhooks (core/certmanager): the manifest documents whose webhook rules get their scope spelled out
-k8s_provision_webhooks_docs: []

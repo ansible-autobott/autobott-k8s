@@ -41,14 +41,11 @@
       when: k8s_certmanager_config.state == 'present'
       block:
         # The manifest has no scope on the rules of its webhook registrations, and the API server fills one in: spelled
-        # out in the copy we apply, or the registrations show up as changed. The header of
-        # base/k8s_provision's tasks/webhooks.yaml says why.
+        # out in the copy we apply, or the registrations show up as changed. tasks/webhooks.yaml says why.
         - name: Spell out the default scope of the webhook rules
-          ansible.builtin.import_role:
-            name: k8s_provision
-            tasks_from: webhooks
+          ansible.builtin.import_tasks: webhooks.yaml
           vars:
-            k8s_provision_webhooks_docs: "{{ k8s_certmanager_docs }}"
+            k8s_certmanager_webhooks_docs: "{{ k8s_certmanager_docs }}"
 
         # In the manifest's order, with one addition: the namespace goes first, with Pod Security restricted
         # (cert-manager's three pods meet it) and the label that marks it as autobott-k8s's own. The new resource
@@ -66,9 +63,9 @@
             wait_condition: "{{ k8s_certmanager_established if item.kind == 'CustomResourceDefinition' else omit }}"
             wait_timeout: 300
           loop: >-
-            {{ (k8s_provision_webhooks_docs_scoped | selectattr('kind', 'equalto', 'Namespace')
+            {{ (k8s_certmanager_webhooks_docs_scoped | selectattr('kind', 'equalto', 'Namespace')
                 | map('combine', k8s_certmanager_namespace_patch, recursive=true) | list)
-               + (k8s_provision_webhooks_docs_scoped | rejectattr('kind', 'equalto', 'Namespace') | list) }}
+               + (k8s_certmanager_webhooks_docs_scoped | rejectattr('kind', 'equalto', 'Namespace') | list) }}
           loop_control:
             label: "{{ item.kind }}/{{ item.metadata.name }}"
           vars:

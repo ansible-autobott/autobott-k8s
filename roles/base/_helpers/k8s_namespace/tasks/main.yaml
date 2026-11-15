@@ -1,23 +1,34 @@
 ---
 # ============================================================================================================
-# Namespace helper: the namespace of a cluster-wide service, run as root
+# Namespace helper: creates or deletes one namespace, run as root
 # ============================================================================================================
-# Creates or deletes the namespace of a cluster-wide service that applies everything as root, such as the shared
-# PostgreSQL or MariaDB. The autobott account never works in it: admin there could read every app's data. So the
-# namespace carries the mark autobott-k8s/deployer=refused, which base/k8s_provision checks before it lets the account
-# into a namespace. Only a new namespace, or one autobott-k8s created (label app.kubernetes.io/managed-by=autobott-k8s).
+# With the admin kubeconfig (k8s_admin_access): creates the namespace, or, with k8s_namespace_state: absent, deletes it
+# with everything in it, and then its PersistentVolumes (the host directories stay). Only a new namespace, or one that
+# autobott-k8s created: an existing namespace without its label app.kubernetes.io/managed-by=autobott-k8s is refused.
+# Never a system namespace, the autobott account's own, CloudNativePG's or cert-manager's.
 #
-# Inputs (defaults/main.yaml): k8s_namespace_name, k8s_namespace_pod_security, k8s_namespace_state.
+# Two kinds of namespace, chosen with k8s_namespace_deployer:
+#   true   an app's namespace (base/k8s_provision, phase prepare): the autobott account becomes admin in it, so the app
+#          role can deploy there as the unprivileged deploy user. Refused when the namespace is marked as refused to the
+#          account (label autobott-k8s/deployer=refused).
+#   false  the namespace of a cluster-wide service that applies everything as root, such as the shared PostgreSQL
+#          (default). The autobott account never works in it: admin there could read every app's data. So the namespace
+#          gets the mark autobott-k8s/deployer=refused, and is refused when the account already works in it.
+#
+# Inputs (defaults/main.yaml): k8s_namespace_name, k8s_namespace_pod_security, k8s_namespace_state,
+# k8s_namespace_deployer. Reads the cluster settings and the admin login of base/enroll. No token and no volumes: the
+# importing role adds them.
 #
 # Usage, in the role's block, before it applies anything into the namespace:
 #
 #   - name: The namespace of the shared MariaDB
 #     ansible.builtin.import_role:
-#       name: namespace
+#       name: k8s_namespace
 #     vars:
 #       k8s_namespace_name: "{{ k8s_mariadb_config.namespace }}"
 #       k8s_namespace_state: "{{ k8s_mariadb_config.state }}"
 
+# Also set by base/enroll, but a role can run alone (-t role_k8s_<name>)
 - name: Set merged k8s configuration
   ansible.builtin.set_fact:
     k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
@@ -31,24 +42,40 @@
       run_role_k8s_enroll: true.
     quiet: true
 
-- name: Fail if the inputs are not valid
+# With the account, admin in a system namespace is the same as cluster admin; without it, root applies into it, and
+# absent deletes it. The cluster's other namespaces fail the label check below. CloudNativePG's is refused by name too,
+# because the label check's message says how to pass it, and the operator's ServiceAccount reaches every namespace's
+# Secrets and pods. So is cert-manager's: autobott-k8s created it, so it would pass the label check, and its
+# ServiceAccounts read and write every namespace's Secrets.
+- name: Fail if the namespace is missing or reserved
   ansible.builtin.assert:
     that:
       - k8s_namespace_name | length > 0
       - k8s_namespace_name is not match('kube-')
-      - k8s_namespace_name not in ['default', k8s_config.deployer.namespace]
+      - k8s_namespace_name not in ['default', k8s_config.deployer.namespace, k8s_postgres_operator_namespace,
+                                   k8s_certmanager_namespace]
+    fail_msg: >-
+      k8s_namespace_name must be set, and not default, kube-*, the autobott account's namespace
+      {{ k8s_config.deployer.namespace }}, CloudNativePG's {{ k8s_postgres_operator_namespace }} or cert-manager's
+      {{ k8s_certmanager_namespace }} (got '{{ k8s_namespace_name }}').
+    quiet: true
+
+# privileged would let the autobott account start pods that mount the host's / or join its network: root on the node
+- name: Fail if the inputs are not valid
+  ansible.builtin.assert:
+    that:
       - k8s_namespace_pod_security in ['baseline', 'restricted']
       - k8s_namespace_state in ['present', 'absent']
     fail_msg: >-
-      k8s_namespace_name must be set, and not default, kube-* or the autobott account's namespace
-      {{ k8s_config.deployer.namespace }} (got '{{ k8s_namespace_name }}'); k8s_namespace_pod_security baseline or
-      restricted (got '{{ k8s_namespace_pod_security }}'); k8s_namespace_state present or absent (got
-      '{{ k8s_namespace_state }}').
+      k8s_namespace_pod_security must be baseline or restricted (got '{{ k8s_namespace_pod_security }}'), and
+      k8s_namespace_state present or absent (got '{{ k8s_namespace_state }}').
     quiet: true
 
 - name: Check the namespace {{ k8s_namespace_name }}
   module_defaults:
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  vars:
+    k8s_namespace_existing: "{{ k8s_namespace_found.results[0].resources }}"
   block:
     - name: Find the namespace and the autobott account's access to it
       kubernetes.core.k8s_info:
@@ -68,7 +95,8 @@
         label: "{{ item.kind }}"
       register: k8s_namespace_found
 
-    # absent deletes everything in it, and root applies into it: never a namespace someone else made
+    # The account becomes admin in it, or root applies into it, and absent deletes everything in it: never a namespace
+    # someone else made. That keeps out the cluster's own namespaces without naming them.
     - name: Fail if the namespace exists and autobott-k8s didn't create it
       ansible.builtin.assert:
         that:
@@ -80,11 +108,25 @@
           app.kubernetes.io/managed-by=autobott-k8s). Use another namespace or, if this one really is the service's,
           label it: kubectl label namespace {{ k8s_namespace_name }} app.kubernetes.io/managed-by=autobott-k8s
         quiet: true
-      vars:
-        k8s_namespace_existing: "{{ k8s_namespace_found.results[0].resources }}"
 
-    # An app's namespace: the account could have left rights or pods in it that outlive its binding
+    # With the account: a namespace marked as refused to it (e.g. the shared PostgreSQL's, where admin could exec into
+    # PostgreSQL and read every app's data) is refused, whatever its state: absent would delete the namespace.
+    - name: Fail if the namespace is marked as refused to the autobott account
+      when: k8s_namespace_deployer | bool and k8s_namespace_existing | length > 0
+      ansible.builtin.assert:
+        that:
+          - >-
+            ((k8s_namespace_existing | first).metadata.labels | default({}))['autobott-k8s/deployer'] | default('')
+            != 'refused'
+        fail_msg: >-
+          The namespace {{ k8s_namespace_name }} is marked as one the autobott account must never work in (label
+          autobott-k8s/deployer=refused, e.g. the shared PostgreSQL's): give the app a namespace of its own.
+        quiet: true
+
+    # Without the account: a namespace it already works in (an app's) is refused. The app could have left rights or
+    # pods in it that outlive the account's binding.
     - name: Fail if the autobott account works in the namespace
+      when: not (k8s_namespace_deployer | bool)
       ansible.builtin.assert:
         that:
           - k8s_namespace_found.results[1].resources | length == 0
@@ -99,17 +141,39 @@
   module_defaults:
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   block:
-    - name: Create the namespace, marked as refused to the autobott account
+    - name: Create the namespace
       kubernetes.core.k8s:
         definition:
           apiVersion: v1
           kind: Namespace
           metadata:
             name: "{{ k8s_namespace_name }}"
-            labels:
-              app.kubernetes.io/managed-by: autobott-k8s
-              pod-security.kubernetes.io/enforce: "{{ k8s_namespace_pod_security }}"
-              autobott-k8s/deployer: refused
+            labels: "{{ k8s_namespace_labels }}"
+      vars:
+        # without the account, the mark that refuses the namespace to it (checked above)
+        k8s_namespace_labels: >-
+          {{ {'app.kubernetes.io/managed-by': 'autobott-k8s',
+              'pod-security.kubernetes.io/enforce': k8s_namespace_pod_security}
+             | combine({} if k8s_namespace_deployer | bool else {'autobott-k8s/deployer': 'refused'}) }}
+
+    # Absent without the account: the check above refuses a namespace it works in, this keeps it that way
+    - name: Let the autobott account work in the namespace
+      kubernetes.core.k8s:
+        state: "{{ 'present' if k8s_namespace_deployer | bool else 'absent' }}"
+        definition:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: "{{ k8s_config.deployer.service_account }}"
+            namespace: "{{ k8s_namespace_name }}"
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: admin
+          subjects:
+            - kind: ServiceAccount
+              name: "{{ k8s_config.deployer.service_account }}"
+              namespace: "{{ k8s_config.deployer.namespace }}"
 
     # Pods that don't talk to Kubernetes don't need an API token. Server-side apply: Kubernetes creates the default
     # ServiceAccount right after the namespace, and apply merges into it whichever comes first.
@@ -126,6 +190,31 @@
             name: default
             namespace: "{{ k8s_namespace_name }}"
           automountServiceAccountToken: false
+
+    # The admin ClusterRole must not reach anything that runs as cluster admin. On k3s that is the helm-controller's
+    # HelmChart, which installs charts with full admin: k3s keeps it out of admin, checked here instead of assumed.
+    # A cluster without HelmCharts answers no as well. Also in check mode: asking changes nothing.
+    - name: Ask whether the autobott account can create HelmCharts in {{ k8s_namespace_name }}
+      when: k8s_namespace_deployer | bool
+      ansible.builtin.command: >-
+        {{ k8s_config.kubectl }} --kubeconfig {{ k8s_config.admin_kubeconfig }}
+        auth can-i create helmcharts.helm.cattle.io -n {{ k8s_namespace_name }}
+        --as=system:serviceaccount:{{ k8s_config.deployer.namespace }}:{{ k8s_config.deployer.service_account }}
+      register: k8s_namespace_helmcharts
+      changed_when: false
+      failed_when: k8s_namespace_helmcharts.stdout not in ['yes', 'no']
+      check_mode: false
+
+    - name: Fail if the autobott account can create HelmCharts
+      when: k8s_namespace_deployer | bool
+      ansible.builtin.assert:
+        that:
+          - k8s_namespace_helmcharts.stdout == 'no'
+        fail_msg: >-
+          The autobott account can create HelmCharts in {{ k8s_namespace_name }}: k3s's helm-controller installs them
+          with cluster admin, so the account would be cluster admin too. Find what grants it (kubectl auth can-i
+          --list) and take it away before deploying.
+        quiet: true
 
 - name: Delete with everything in it the namespace {{ k8s_namespace_name }}
   when: k8s_namespace_state == 'absent'

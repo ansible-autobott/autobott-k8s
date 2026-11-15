@@ -15,7 +15,7 @@
     # enrolls the cluster so the other roles can deploy to it (the settings and logins every role reads, checks the
     # host's access, creates the autobott account): first. Other roles also import task files of base/k8s_provision
     # (tasks_from), outside its two entries below: app by every app role (its namespace, the account's key to it, its
-    # host directories), webhooks by cert-manager, sso_guard by the apps whose login is Authelia's.
+    # host directories), core_namespace by core/postgres, sso_guard by the apps whose login is Authelia's.
     - base/enroll
 
     # ===============  Core  =============== #

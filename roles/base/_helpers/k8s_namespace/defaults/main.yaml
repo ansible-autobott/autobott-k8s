@@ -1,13 +1,18 @@
 ---
 # ============================================================================================================
-# Namespace helper: the namespace of a cluster-wide service (shared PostgreSQL, MariaDB, ...)
+# Namespace helper: one namespace, an app's or a cluster-wide service's (shared PostgreSQL, MariaDB, ...)
 # ============================================================================================================
 # Inputs, set in the vars of the import (see tasks/main.yaml). Not inventory settings: the importing role takes them
 # from its own settings.
 
 # The namespace (required)
 k8s_namespace_name: ""
-# Pod Security level enforced on it: restricted or baseline
+# Pod Security level enforced on it: restricted or baseline ("privileged" is refused: it would let the autobott
+# account become root on the node)
 k8s_namespace_pod_security: restricted
 # present, or absent to delete the namespace with everything in it, and its PersistentVolumes
 k8s_namespace_state: present
+# true: the autobott account becomes admin in the namespace (an app's). false: a namespace the account must never work
+# in (a cluster-wide service's, such as the shared PostgreSQL): marked autobott-k8s/deployer=refused, and the role
+# applies its manifests as root
+k8s_namespace_deployer: false

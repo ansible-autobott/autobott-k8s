@@ -8,8 +8,9 @@
 # and Pod Security keeps hostPath out of app pods. Creating the directories is the one thing autobott-k8s does on the
 # host.
 #
-# Inputs (defaults/main.yaml): k8s_volumes_namespace, k8s_volumes_list. Reads k8s_config (base/enroll). Import it only
-# while the namespace is present: a deleted namespace's PVs go with it (helper namespace).
+# Inputs (defaults/main.yaml): k8s_volumes_namespace, k8s_volumes_list. Reads k8s_config and k8s_admin_access
+# (base/enroll). Import it only while the namespace is present: a deleted namespace's PVs go with it (the namespace
+# helper, k8s_namespace).
 #
 # Runs with an empty list too: the PVs of volumes the role dropped get deleted. So only the one role that owns the
 # namespace's volumes imports it.
@@ -19,7 +20,7 @@
 #   - name: Host directories of the shared MariaDB as volumes
 #     when: k8s_mariadb_config.state == 'present'
 #     ansible.builtin.import_role:
-#       name: volumes
+#       name: k8s_volumes
 #     vars:
 #       k8s_volumes_namespace: "{{ k8s_mariadb_config.namespace }}"
 #       k8s_volumes_list:

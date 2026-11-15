@@ -1,7 +1,7 @@
 ---
 # Phase prepare, after core/postgres and before Authelia and the apps. Imported by tasks/main.yaml.
 #   1. the namespaces of the services: absent ones deleted (with their PersistentVolumes), present ones created with
-#      the autobott account's access (tasks/namespace.yaml, once per namespace)
+#      the autobott account's access (the namespace helper, k8s_namespace, once per namespace)
 #   2. the logins and databases of the present services with database: true, next to the shared PostgreSQL (as root:
 #      the autobott account never works there), and what no service renders any more deleted
 #   3. the database Secrets in the services' namespaces, as the deploy user: the apps find them when they start
@@ -18,7 +18,7 @@
       {{ ns.list | selectattr('state', 'equalto', 'absent') | list
          + ns.list | selectattr('state', 'equalto', 'present') | list }}
 
-# tasks/namespace.yaml checks each namespace again, but one at a time: here the run stops before the first one
+# The namespace helper checks each namespace again, but one at a time: here the run stops before the first one
 # is deleted or changed
 - name: Check the namespaces as root
   module_defaults:
@@ -51,9 +51,11 @@
       vars:
         k8s_provision_labels: "{{ (item.resources | first).metadata.labels | default({}) }}"
 
+# With the autobott account (k8s_namespace_deployer): its RoleBinding, and a namespace marked as refused to it fails.
+# apply: the helper's tasks get the role's tag, so that -t role_k8s_provision runs them.
 - name: The namespaces of the services
-  ansible.builtin.include_tasks:
-    file: namespace.yaml
+  ansible.builtin.include_role:
+    name: k8s_namespace
     apply:
       tags:
         - role_k8s_provision
@@ -62,10 +64,10 @@
     loop_var: k8s_provision_namespace
     label: "{{ k8s_provision_namespace.name }}: {{ k8s_provision_namespace.state }}"
   vars:
-    k8s_provision_ns_name: "{{ k8s_provision_namespace.name }}"
-    k8s_provision_ns_state: "{{ k8s_provision_namespace.state }}"
-    k8s_provision_ns_pod_security: "{{ k8s_provision_namespace.pod_security }}"
-    k8s_provision_ns_deployer: true
+    k8s_namespace_name: "{{ k8s_provision_namespace.name }}"
+    k8s_namespace_state: "{{ k8s_provision_namespace.state }}"
+    k8s_namespace_pod_security: "{{ k8s_provision_namespace.pod_security }}"
+    k8s_namespace_deployer: true
 
 # The services with a database: present ones only (an absent one's namespace is gone, its login and database are
 # deleted from the cluster below and stay in PostgreSQL). enabled: false keeps the database.
