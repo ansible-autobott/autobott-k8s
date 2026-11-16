@@ -19,9 +19,13 @@ k8s_zitadel: {}
 
 # Default configuration structure
 k8s_zitadel_defaults:
-  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name zitadel).
+  # The namespace the app deploys into. It must exist before this role runs, made by base/k8s_provision from the
+  # app's service in k8s_provision.services (write the same namespace there: nothing checks that they agree; it is
+  # also the first part of the name of its database, <namespace>-zitadel) or by hand (see
+  # roles/base/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on its service.
   # Removed, its database and its login stay in the shared PostgreSQL: deployed again with the same masterkey, Zitadel
   # finds its instance.
+  namespace: zitadel
 
   # ghcr.io/zitadel/zitadel and ghcr.io/zitadel/zitadel-login image tag: the API and its login UI are released
   # together and run the same version. Zitadel migrates its database when a new version starts. It supports

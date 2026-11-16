@@ -4,11 +4,11 @@
 
 Deploys Authelia (`ghcr.io/authelia/authelia`), the cluster's single sign-on: one login for every app behind it, like
 Caddy's `forward_auth` and Authelia in front of the media apps on autobott's bare-OS hosts
-(`../autobott/roles/web-base/authelia`). It only installs Authelia, in the namespace of its service (`authelia` in
-`k8s_provision.services`): its Deployment, Service and NetworkPolicy. It has no Ingress and no Middleware: both come
-from `base/k8s_provision` (`roles/base/k8s_provision/About.md`), from the services in the inventory. Its database stays in a
-host directory, reserved for the namespace as a local PersistentVolume (`roles/base/k8s_provision/Namespaces.md`, "Host
-directories: local PersistentVolumes"). Users and sessions are its own: nothing is shared with a bare-OS Authelia.
+(`../autobott/roles/web-base/authelia`). It only installs Authelia, in its own namespace (`k8s_authelia.namespace`,
+default `authelia`): its Deployment, Service and NetworkPolicy. It has no Ingress and no Middleware: both come from
+`base/k8s_provision` (`roles/base/k8s_provision/defaults/main.yaml`), from the services in the inventory. Its database
+stays in a host directory, reserved for the namespace as a local PersistentVolume (the volumes helper,
+`roles/base/_helpers/k8s_volumes`). Users and sessions are its own: nothing is shared with a bare-OS Authelia.
 
 ## Decisions
 
@@ -21,11 +21,11 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
   portal's Ingress: the service `authelia` of `k8s_provision.services`, with `https_only: true` and no
   `authelia: true` (the portal can't sit behind itself). Differences between apps (one or two factors, groups) are
   Authelia rules, not more Middlewares.
-- **The namespace is its service's:** Authelia runs in the `namespace` of its service, and `base/k8s_provision` puts the
-  Middleware in the namespace of the same service, and names it after that in the Ingresses
-  (`<namespace>-<name>@kubernetescrd`). One setting says where Authelia runs, so there is nothing to keep in sync: to
-  move Authelia, change its service's `namespace`. Phase routes fails, before it routes anything, if Authelia's
-  Service isn't there.
+- **Its own namespace setting, written again on its service:** Authelia runs in `namespace` (default `authelia`), and
+  never reads `base/k8s_provision`. `base/k8s_provision` puts the Middleware in the namespace of Authelia's service
+  (`authelia` in `k8s_provision.services`), and names it after that in the Ingresses (`<namespace>-<name>@kubernetescrd`).
+  Write the same namespace in both: nothing compares the two, but phase routes fails, before it routes anything, if
+  Authelia's Service isn't in the service's namespace. To move Authelia, change both.
 - **Users from the inventory:** `users`, with the fields of the bare-OS `authelia.users` (`username`, `password`,
   `email`, `displayname`, `groups`, `disabled`, `salt`); the passwords go in the inventory secrets. The role hashes
   them with bcrypt, as on bare-OS, but with a salt that stays the same between runs: the user's `salt` (22
@@ -73,7 +73,7 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
     ConfigMap and the Secret, so a change rolls the pod.
   - NetworkPolicy: only the ingress controller reaches port 9091. That covers the portal and the forwardAuth calls,
     which Traefik makes itself.
-- **Removing it:** set `state: absent` on its service: phase namespaces deletes the namespace, with Authelia and the
+- **Removing it:** turn the role off and set `state: absent` on its service: phase namespaces deletes the namespace, with Authelia and the
   Middleware in it, and its PV (`data_dir` stays). Requests to the protected apps then never reach the app: Traefik
   drops a route whose Middleware is missing, and autobott's host-less catch-all answers. `base/k8s_provision` fails while
   services still say `authelia: true`: take them out, or deploy Authelia again.
@@ -82,6 +82,7 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
 
 | Setting (`k8s_authelia.*`) | Default | Purpose |
 |----------------------------|---------|---------|
+| `namespace` | `authelia` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
 | `version` | `4.39.28` | `ghcr.io/authelia/authelia` image tag |
 | `uid`, `gid` | `568`, `568` | user and group Authelia runs as, owner of `data_dir` |
 | `data_dir` | `/var/lib/autobott-k8s/authelia` | `/data`: the SQLite database and `notification.txt` (claim `data`) |
@@ -98,10 +99,11 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
 `smtp` keeps the bare-OS keys and defaults (`timeout: 5s`, `sender: "Authelia <admin@example.com>"`,
 `identifier: localhost`); its password goes in the inventory secrets.
 
-The namespace, and removing Authelia (`state: absent`: the namespace, the Middleware and the PV go, `data_dir` stays),
-are its service's in `k8s_provision.services`, named `authelia`. The Middleware's name and the name of Authelia's
-service and Service are `k8s_provision.authelia` (`roles/base/k8s_provision/About.md`); see also
-`roles/base/enroll/About.md` ("Single sign-on").
+The namespace is `namespace` (default `authelia`), written again on its service in `k8s_provision.services`, named
+`authelia`. Removing Authelia: turn the role off and set `state: absent` on that service (the namespace, the
+Middleware and the PV go, `data_dir` stays). The Middleware's name and the name of Authelia's service and Service are
+`k8s_provision.authelia` (`roles/base/k8s_provision/defaults/main.yaml`); see also `roles/base/enroll/About.md`
+("Single sign-on").
 
 | File | Purpose |
 |------|---------|

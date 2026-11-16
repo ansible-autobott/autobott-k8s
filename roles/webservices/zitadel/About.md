@@ -3,8 +3,8 @@
 ## Overview
 
 Deploys Zitadel (`ghcr.io/zitadel/zitadel`), an identity provider: users and organizations, with OIDC and SAML for the
-apps that sign in with it. Its login UI (`ghcr.io/zitadel/zitadel-login`) runs next to it, in the namespace of its
-service (`zitadel` in `k8s_provision.services`). A standalone app with its own login: it never sits behind Authelia,
+apps that sign in with it. Its login UI (`ghcr.io/zitadel/zitadel-login`) runs next to it, in its own namespace
+(`k8s_zitadel.namespace`, default `zitadel`). A standalone app with its own login: it never sits behind Authelia,
 which stays the cluster's single sign-on in front of the protected apps. Its data stays in the cluster's shared
 PostgreSQL (`roles/core/postgres`), in a database and with a login of its own, which `base/k8s_provision` makes for its
 service (`name: zitadel`, `database: true`).
@@ -35,8 +35,9 @@ service (`name: zitadel`, `database: true`).
   service there is named `zitadel` and has `database: true`. `base/k8s_provision` makes the login and the database
   `<namespace>-zitadel` (`zitadel-zitadel`) and writes the Secret `zitadel-database` into this namespace:
   `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` (a password
-  `base/k8s_provision` makes once: nobody sets it). The service must be named `zitadel`: the role finds its namespace by
-  that name and reads the Secret by name. The shared PostgreSQL's major version must stay in Zitadel's range: 14 to 18.
+  `base/k8s_provision` makes once: nobody sets it). The service must be named `zitadel` and live in the role's
+  namespace: the role reads the Secret `zitadel-database` there by name, and fails while it is missing. The shared
+  PostgreSQL's major version must stay in Zitadel's range: 14 to 18.
   - **The order of the run:** phase databases of `base/k8s_provision` runs before the apps and writes the Secret, so it
     is there when this role applies Zitadel. The role checks that it is, and fails with a message that says to set
     `database: true` on the service when it isn't (not in a dry run: a dry run of phase databases writes nothing).
@@ -91,7 +92,7 @@ service (`name: zitadel`, `database: true`).
 - **No usage reports:** Zitadel's service ping to zitadel.com is off.
 - **Not set up:** email. Zitadel sends verification and password-reset emails only once an SMTP server is set in the
   console. No Redis cache (Zitadel's default).
-- **Removing it:** set `state: absent` on its service: phase namespaces deletes the namespace, with the pods, the
+- **Removing it:** turn the role off and set `state: absent` on its service: phase namespaces deletes the namespace, with the pods, the
   Secrets and the login UI's key. The database `zitadel-zitadel` and its login stay in the shared PostgreSQL: `base/k8s_provision`
   deletes the login's and the database's objects (they are `retain`, so the data stays). Set back to `present`,
   with the same masterkey, the service gets them again: `base/k8s_provision` takes the database over again (the login gets a new password) and Zitadel finds
@@ -119,6 +120,7 @@ database; not run again since):
 
 | Setting (`k8s_zitadel.*`) | Default | Purpose |
 |---------------------------|---------|---------|
+| `namespace` | `zitadel` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
 | `version` | `v4.20.0` | image tag of Zitadel and of the login UI |
 | `secrets.masterkey` | `""` | required, inventory secrets; exactly 32 characters |
 | `first_instance.org_name` | `ZITADEL` | organization of the first admin |
@@ -128,9 +130,10 @@ database; not run again since):
 | `host` | `zitadel.k3s.localhost` | Zitadel's public host (`ExternalDomain`); write the same host in its service |
 | `resources`, `login_resources` | 50m / 256Mi, 1Gi limit; 10m / 128Mi, 512Mi limit | `resources` also for the init container |
 
-The namespace, and removing the app (`state: absent`: the namespace goes, the database stays in the shared
-PostgreSQL), are its service's in `k8s_provision.services`, named `zitadel` (`roles/base/k8s_provision/About.md`). The
-namespace is also the first part of the name of its login and database there (`<namespace>-zitadel`).
+The namespace is `namespace` (default `zitadel`), written again on its service in `k8s_provision.services`, named
+`zitadel` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+role off and set `state: absent` on that service (the namespace goes, the database stays in the shared PostgreSQL).
+The namespace is also the first part of the name of its login and database there (`<namespace>-zitadel`).
 
 | File | Purpose |
 |------|---------|

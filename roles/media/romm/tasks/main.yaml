@@ -2,9 +2,10 @@
 # ============================================================================================================
 # RomM Role
 # ============================================================================================================
-# RomM with its MariaDB, in the namespace of its service (k8s_provision.services, name romm). Root mints a deployer
-# token and reserves the host directories as PersistentVolumes (base/k8s_provision, tasks_from: app); the manifests
-# are then applied as the unprivileged deploy user with that token. See About.md.
+# RomM with its MariaDB, in its own namespace (k8s_romm.namespace). Root checks the namespace, claims it for this role
+# and mints a deployer token (the deploy-ready helper, k8s_deploy_ready), then reserves the host directories as
+# PersistentVolumes (the volumes helper, k8s_volumes); the manifests are then applied as the unprivileged deploy user
+# with that token. See About.md.
 
 - name: Main romm deployment
   tags:
@@ -45,14 +46,19 @@
           k8s_romm.app_secret
         quiet: true
 
-    - name: Find the app's namespace, reserve its host directories and mint a deployer token
+    - name: Check the app's namespace, claim it and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_provision
-        tasks_from: app
+        name: k8s_deploy_ready
       vars:
-        k8s_provision_app_services:
-          - romm
-        k8s_provision_volumes:
+        k8s_deploy_ready_namespace: "{{ k8s_romm_config.namespace }}"
+        k8s_deploy_ready_owner: romm
+
+    - name: Reserve the host directories of the app as PersistentVolumes
+      ansible.builtin.import_role:
+        name: k8s_volumes
+      vars:
+        k8s_volumes_namespace: "{{ k8s_romm_config.namespace }}"
+        k8s_volumes_list:
           - name: data
             path: "{{ k8s_romm_config.data_dir }}"
             owner: "{{ k8s_romm_config.uid }}"
@@ -66,7 +72,6 @@
             mode: "0750"
 
     - name: Deploy as the deploy user
-      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
@@ -78,7 +83,7 @@
         # does. Same apply as roles/webservices/samplecontent; the Secrets are applied with no_log.
         - name: Apply the romm manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_romm_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

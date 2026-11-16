@@ -15,7 +15,7 @@ spec:
   postgresGID: {{ config.gid }}
   # CloudNativePG's defaults without fsGroup: with it, the kubelet would chown and chmod data_dir at every start (group
   # rwx and setgid on it, group rw on every file), against the uid:gid and 0700 that root keeps it in. PostgreSQL runs
-  # as data_dir's owner instead, like the other apps (base/k8s_provision Namespaces.md, "No fsGroup").
+  # as data_dir's owner instead, like the other apps (e.g. roles/media/jellyfin/About.md, "User and group, no fsGroup").
   podSecurityContext:
     runAsNonRoot: true
     runAsUser: {{ config.uid }}

@@ -19,7 +19,7 @@
     fail_msg: >-
       The inventory still sets {{ k8s_provision_old }}: web-base/vhosts is now base/k8s_provision. Rename run_role_k8s_vhosts
       to run_role_k8s_provision and k8s_vhosts.entries to k8s_provision.services, drop k8s_vhosts.authelia.namespace,
-      and remove the old names (see roles/base/k8s_provision/About.md, "Upgrading").
+      and remove the old names (the fields of a service: roles/base/k8s_provision/defaults/main.yaml).
     quiet: true
 
 # The switches are checked as booleans: a quoted "false" is a string, which reads as true
@@ -68,7 +68,7 @@
   loop_control:
     label: "{{ item.namespace | default('') }}/{{ item.name | default('') }}"
 
-# The app roles find their service by name
+# A service's name is its Ingress's name, and that of its database login and Secret
 - name: Fail if two services have the same name
   vars:
     k8s_provision_names: "{{ k8s_provision_services | map(attribute='name') | list }}"
@@ -76,7 +76,7 @@
     that:
       - k8s_provision_names | length == k8s_provision_names | unique | length
     fail_msg: >-
-      Two services of k8s_provision.services have the same name (the app roles find theirs by name):
+      Two services of k8s_provision.services have the same name (it names their Ingresses and database Secrets):
       {% for n in k8s_provision_names | unique if k8s_provision_names.count(n) > 1 %}{{ n }} {% endfor %}
     quiet: true
 

@@ -2,11 +2,11 @@
 # ============================================================================================================
 # Zitadel Role
 # ============================================================================================================
-# Zitadel with its login UI, in the namespace of its service (k8s_provision.services, name zitadel), and its data in
-# the shared PostgreSQL. Root mints a deployer token (base/k8s_provision, tasks_from: app); the manifests are then
-# applied as the unprivileged deploy user with that token. Its login and its database on the shared PostgreSQL are
-# base/k8s_provision's: its phase databases writes them into the Secret zitadel-database (the service zitadel, with
-# database: true) before this role runs. See About.md.
+# Zitadel with its login UI, in its own namespace (k8s_zitadel.namespace), and its data in the shared PostgreSQL. Root
+# checks the namespace, claims it for this role and mints a deployer token (the deploy-ready helper,
+# k8s_deploy_ready); the manifests are then applied as the unprivileged deploy user with that token. Its login and its
+# database on the shared PostgreSQL are base/k8s_provision's: its phase databases writes them into the Secret
+# zitadel-database of this namespace (the service zitadel, with database: true) before this role runs. See About.md.
 
 - name: Main zitadel deployment
   tags:
@@ -77,16 +77,14 @@
         # lowercase DNS labels joined by dots, as an Ingress host
         k8s_zitadel_host_pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\Z'
 
-    - name: Find the app's namespace and mint a deployer token
+    - name: Check the app's namespace, claim it and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_provision
-        tasks_from: app
+        name: k8s_deploy_ready
       vars:
-        k8s_provision_app_services:
-          - zitadel
+        k8s_deploy_ready_namespace: "{{ k8s_zitadel_config.namespace }}"
+        k8s_deploy_ready_owner: zitadel
 
     - name: Deploy as the deploy user
-      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
@@ -99,7 +97,7 @@
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_zitadel_config.namespace }}"
             name: login
           register: k8s_zitadel_login_secret
           no_log: true
@@ -136,7 +134,7 @@
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_zitadel_config.namespace }}"
             name: zitadel-database
           register: k8s_zitadel_database_secret
           no_log: true
@@ -148,7 +146,7 @@
               - k8s_zitadel_database_secret.resources | length > 0
             fail_msg: >-
               The Secret zitadel-database (Zitadel's database login) is missing in the namespace
-              {{ k8s_provision_app_namespace }}: set database: true on the service zitadel (k8s_provision.services)
+              {{ k8s_zitadel_config.namespace }}: set database: true on the service zitadel (k8s_provision.services)
               and run the play with the tag role_k8s_provision (its phase databases makes it).
             quiet: true
 
@@ -160,7 +158,7 @@
         # roles/webservices/samplecontent.
         - name: Apply the zitadel manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_zitadel_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

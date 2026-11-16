@@ -20,7 +20,8 @@ clusters.
 * dry runs with the diff of every changed resource (`--check --diff`)
 * one list of the services in the inventory (the `base/k8s_provision` role), like AutoBott's vhosts: per service its
   namespace, its addresses (one Ingress per service), and a login and database of its own on the shared PostgreSQL
-  where it asks for one. The app roles only install the apps; `state: absent` on a service removes its app
+  where it asks for one. The app roles only install the apps, each into the namespace of its own setting, which they
+  check first; `state: absent` on a service, with its app role off, removes its app
 * single sign-on: one Authelia per cluster in front of the protected apps, through a Traefik forwardAuth
   Middleware that a service of that list asks for. One login opens them all; an app without a login of its own is not
   routed outside it

@@ -1,4 +1,4 @@
-{# The claim binds the PersistentVolume root reserved for it: <namespace>-data (base/k8s_provision) #}
+{# The claim binds the PersistentVolume root reserved for it: <namespace>-data (the volumes helper, k8s_volumes) #}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -8,7 +8,7 @@ spec:
   accessModes:
     - ReadWriteOnce
   storageClassName: ""
-  volumeName: {{ k8s_provision_app_namespace }}-data
+  volumeName: {{ k8s_authelia_config.namespace }}-data
   resources:
     requests:
       storage: 1Gi

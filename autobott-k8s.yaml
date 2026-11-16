@@ -7,15 +7,19 @@
 # API is not reachable from outside. See roles/base/enroll/About.md.
 #
 # No facts (base/enroll gathers the few it needs): a host with no role enabled is never contacted.
+#
+# The playbook is the one place that wires roles together: a role that needs another role's data declares an input,
+# and its entry here passes it (samplecontent's links). Every role deploys into a namespace of its own setting,
+# checked before it deploys (roles/base/_helpers/k8s_deploy_ready), whoever made it.
 - hosts: all
   become: true
   gather_facts: false
   roles:
     # ===============  Base  =============== #
     # enrolls the cluster so the other roles can deploy to it (the settings and logins every role reads, checks the
-    # host's access, creates the autobott account): first. Other roles also import task files of base/k8s_provision
-    # (tasks_from), outside its three entries below: app by every app role (its namespace, the account's key to it, its
-    # host directories), sso_guard by the apps whose login is Authelia's.
+    # host's access, creates the autobott account): first. The roles then import the helpers of roles/base/_helpers
+    # by their bare names: k8s_deploy_ready (their namespace checked and claimed, the account's key to it),
+    # k8s_volumes (their host directories), k8s_sso_guard (the apps whose login is Authelia's).
     - base/enroll
 
     # ===============  Provision: namespaces  =============== #
@@ -47,9 +51,12 @@
     - web-base/authelia
 
     # ===============  Web  =============== #
-    # the cluster's front page, with links to the apps of the services list: it reads that list from the inventory, so
-    # its place in the play doesn't matter
-    - webservices/samplecontent
+    # the cluster's front page, with links to the apps of the services list: base/k8s_provision computes them from
+    # the inventory (k8s_provision_links), so its place in the play doesn't matter, and it gets them alone by its tag
+    # too
+    - role: webservices/samplecontent
+      vars:
+        k8s_samplecontent_links: "{{ k8s_provision_links }}"
     # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
     - webservices/zitadel
 

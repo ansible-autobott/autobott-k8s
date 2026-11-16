@@ -2,9 +2,9 @@
 # ============================================================================================================
 # Transmission Role Defaults
 # ============================================================================================================
-# Transmission (BitTorrent client) in the namespace of its service, with the flood web UI and a daily cleanup of old
+# Transmission (BitTorrent client) in its own namespace, with the flood web UI and a daily cleanup of old
 # torrents. It shares the download directory with the *arrs (servarr role) through Unix permissions: root turns
-# the host directories into PersistentVolumes reserved for the namespace (base/k8s_provision, tasks_from: app). See
+# the host directories into PersistentVolumes reserved for the namespace (the volumes helper, k8s_volumes). See
 # About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose transmission role uses
@@ -18,8 +18,11 @@ k8s_transmission: {}
 
 # Default configuration structure
 k8s_transmission_defaults:
-  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name
-  # transmission)
+  # The namespace the app deploys into. It must exist before this role runs, made by base/k8s_provision from the
+  # app's service in k8s_provision.services (write the same namespace there: nothing checks that they agree) or by
+  # hand (see roles/base/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on
+  # its service: the namespace and its PersistentVolumes go, the host directories stay.
+  namespace: transmission
 
   # ghcr.io/home-operations/transmission image tag
   version: 4.1.3

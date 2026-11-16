@@ -4,17 +4,16 @@
 A role may read:
 - the names it defines itself: its defaults and vars, the facts it sets, the results it registers, its task vars and
   loop variables;
-- the shared settings: the defaults of base/enroll (k8s_config, the two logins, ...) and of base/k8s_provision (the
-  services list, k8s_provision_services);
-- when it imports base/k8s_provision's task files (tasks_from), what that role defines (the facts and results of
-  those files: the app's namespace, the token, ...);
-- when it imports a helper of base/_helpers (k8s_namespace, k8s_volumes, ...), what that helper defines (a helper may
-  import another helper the same way: k8s_deploy_ready imports k8s_deploy_token);
+- the shared settings: the defaults of base/enroll (k8s_config, the two logins, ...);
+- when it imports a helper of base/_helpers (k8s_deploy_ready, k8s_volumes, ...), what that helper defines (a helper
+  may import another helper the same way: k8s_deploy_ready imports k8s_deploy_token);
 - Ansible's and Jinja's own names (item, omit, lookup, ansible_check_mode, the facts, ...).
 
 Anything else is a hidden dependency: another role's settings, or a variable that only autobott's roles define (e.g.
-k3s.https_port). Those make a role impossible to move or run without the other. The few allowed exceptions are listed
-in EXCEPTIONS below, each with its reason.
+k3s.https_port). Those make a role impossible to move or run without the other. A role that needs another role's data
+declares an input in its defaults, and the playbook passes it (autobott-k8s.yaml, which this check doesn't scan: the
+playbook is where roles are wired together). The few allowed exceptions are listed in EXCEPTIONS below, each with its
+reason.
 
 Usage: role_boundaries.py <roles dir>. Exits 1 and lists every violation, 0 when there is none.
 """
@@ -27,12 +26,11 @@ from jinja2 import Environment, nodes
 from jinja2 import meta
 from jinja2.exceptions import TemplateSyntaxError
 
-# The roles whose defaults are the shared settings every role may read: the cluster settings and logins (enroll), and
-# the services list with their namespaces, addresses and databases (provision)
-SHARED_ROLES = ["base/enroll", "base/k8s_provision"]
-# The roles others may import, by their bare name: base/k8s_provision (tasks_from), and every helper of HELPERS_DIR
-# (added in main). A role that imports one may read what it defines. The helpers are checked like the other roles.
-IMPORTABLE = {"k8s_provision": "base/k8s_provision"}
+# The roles whose defaults are the shared settings every role may read: the cluster settings and logins (enroll)
+SHARED_ROLES = ["base/enroll"]
+# The roles others may import, by their bare name: every helper of HELPERS_DIR (added in main), and any role listed
+# here (none today). A role that imports one may read what it defines. The helpers are checked like the other roles.
+IMPORTABLE = {}
 HELPERS_DIR = "base/_helpers"
 # Upstream files kept as published (excluded from lint too)
 SKIP_DIRS = {"files"}

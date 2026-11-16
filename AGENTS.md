@@ -19,8 +19,8 @@ Ansible playbooks that deploy self-hosted apps to Kubernetes, on the hosts and w
 
 - Role docs: the `About.md` files in the roles. Start with `roles/base/enroll/About.md` (deploy model, what the
   cluster must provide, limits). `base/k8s_provision` has no About.md: its service fields are documented in
-  `defaults/main.yaml`, what each app gets in the headers of `tasks/app.yaml` and of the volumes helper
-  (`roles/base/_helpers/k8s_volumes/tasks/main.yaml`).
+  `defaults/main.yaml`. What an app role gets is in the headers of the helpers it imports
+  (`roles/base/_helpers/*/tasks/main.yaml`: `k8s_deploy_ready`, `k8s_volumes`, `k8s_sso_guard`).
 - The cluster side is documented in autobott: `../autobott/roles/k8s/k3s/About.md`, and the autobott docs
   (https://ansible-autobott.github.io/docs/, locally `../docs`).
 
@@ -77,10 +77,10 @@ contacted; `base/enroll` gathers the few it needs):
 1. **`base/enroll`** — enrolls the cluster that already runs on the host, so the other roles can deploy to it: the
    settings and the two logins every role reads, checks the access the host provides, creates the `autobott` account
    (`run_role_k8s_enroll`, off by default: set it on every host autobott-k8s deploys to; the app roles refuse a host
-   without it). Other roles also import task files of `base/k8s_provision` (by its bare name `k8s_provision`,
-   with `tasks_from`), outside its three entries in the play: `app` (every app role) and `sso_guard` (the apps whose
-   login is Authelia's). Those task files and the phases make namespaces and volumes with the helpers of
-   `roles/base/_helpers` (`k8s_namespace`, `k8s_volumes`)
+   without it). The other roles then work through the helpers of `roles/base/_helpers`, imported by their bare
+   names: `k8s_deploy_ready` (a role's namespace checked and claimed, and the deploy token), `k8s_volumes` (its host
+   directories), `k8s_sso_guard` (the apps whose login is Authelia's), `k8s_namespace` (provision's namespaces). No
+   role imports `base/k8s_provision`: it appears only as its three entries in the play
 2. **`base/k8s_provision`, phase `namespaces`** — every namespace the play deploys into, before any role deploys: those
    of the services (`k8s_provision.services`: per service its namespace, addresses, Authelia, database), with the
    `autobott` account bound to them, and those only root deploys into (`k8s_provision.root_namespaces`: the shared
@@ -92,10 +92,15 @@ contacted; `base/enroll` gathers the few it needs):
    shared PostgreSQL (`database: true`), before the apps that read them
 5. **web base** — `web-base/authelia`: the cluster's single sign-on (only Authelia: its Deployment, Service and
    NetworkPolicy), before the apps that sit behind it
-6. **app roles** — each deploys one app into the namespace of its service (`webservices/`, `servarr/`, `media/`),
-   without an Ingress
+6. **app roles** — each deploys one app into its own namespace (`k8s_<app>.namespace`; `webservices/`, `servarr/`,
+   `media/`), without an Ingress. The front page (`webservices/samplecontent`) gets its links from the playbook:
+   `k8s_samplecontent_links: "{{ k8s_provision_links }}"` on its entry
 7. **`base/k8s_provision`, phase `routes`** — last: Authelia's forwardAuth Middleware and every Ingress of the
    services. The playbook lists the role three times and sets `k8s_provision_phase` on each
+
+The playbook is the one place that wires roles together: a role that needs another role's data declares an input in
+its defaults, and its entry in the playbook passes it (`scripts/role_boundaries.py` checks the roles, not the
+playbook).
 
 ### Deploy model
 
@@ -104,8 +109,11 @@ Ansible connects over SSH like autobott and talks to the API from the host (it i
   - `base/k8s_provision` (phase namespaces) creates the namespace of every service and binds the `autobott` account
     (`autobott-system/autobott`) to it (the namespace helper, `roles/base/_helpers/k8s_namespace`), and creates the
     root namespaces without it;
-  - each app role, through the same role (`tasks_from: app`), finds its namespace from its service, turns its
-    host directories into local PersistentVolumes reserved for it, and mints a 1h token, kept in memory.
+  - each app role checks its own namespace (`k8s_<app>.namespace`) with the deploy-ready helper
+    (`roles/base/_helpers/k8s_deploy_ready`): it exists, autobott-k8s made it, the account works in it, and no other
+    app role owns it (label `autobott-k8s/owner`, which the helper sets on the first run). The helper then mints a
+    1h token, kept in memory, and the volumes helper (`k8s_volumes`) turns the role's host directories into local
+    PersistentVolumes reserved for it. A namespace made by hand with the same labels and RoleBinding works the same.
 - **the app role** then applies its manifests as the unprivileged `kubeans` user with that token
   (`k8s_deploy_access`). An app that keeps its data in the shared PostgreSQL declares nothing for it: its service
   asks for the database.
@@ -133,17 +141,16 @@ roles/
   base/          # enroll: enrolls the cluster so every other role can deploy to it (settings, the two logins,
                  # the autobott account); first in the play. k8s_provision: the services list (namespaces,
                  # addresses, Authelia, databases) and the root namespaces, three times in the play (phase
-                 # namespaces after enroll, phase databases after core, phase routes last). Their defaults (and
-                 # provision's vars) are shared: every role may read them. Other roles also import task files
-                 # of k8s_provision (tasks_from): app (by every app role: its namespace from its service, the
-                 # account's token, its host directories), sso_guard (by the apps whose login is Authelia's:
-                 # deletes the Ingresses that reach them without it); found by bare name, ansible.cfg puts
-                 # roles/base on the role path.
+                 # namespaces after enroll, phase databases after core, phase routes last). enroll's defaults
+                 # are shared: every role may read them; no role reads provision's (the playbook passes its
+                 # front-page links to samplecontent).
                  # _helpers/: small roles imported by bare name (ansible.cfg puts roles/base/_helpers on the role
-                 # path too), their inputs in the vars of the import: k8s_namespace (creates or deletes one
-                 # namespace, with or without the autobott account), k8s_volumes (host directories as local PVs
-                 # reserved for one namespace), k8s_deploy_ready (checks a namespace before a role deploys into
-                 # it, and mints the deploy token; core/postgres), k8s_deploy_token (not used yet)
+                 # path), their inputs in the vars of the import: k8s_deploy_ready (checks a role's namespace,
+                 # claims it for the role and mints the deploy token; every app role and core/postgres),
+                 # k8s_volumes (host directories as local PVs reserved for one namespace), k8s_sso_guard (deletes
+                 # the Ingresses that reach an app without Authelia, before its own login goes off),
+                 # k8s_namespace (creates or deletes one namespace, with or without the autobott account;
+                 # provision), k8s_deploy_token (the one token minter; k8s_deploy_ready and provision)
   core/          # cluster-wide software: certmanager (cert-manager), postgres (the shared PostgreSQL: the
                  # CloudNativePG operator and one cluster for every app)
   web-base/      # what the web apps build on, as in autobott: authelia (single sign-on: only Authelia)
@@ -157,8 +164,8 @@ roles/
 ### Role Conventions
 
 Every app and core role follows this layout (`base/enroll` too, with `run_role_k8s_enroll` and the tag
-`role_k8s_enroll`, but no `k8s_enroll` dict: its settings are the cluster settings `k8s`; the task files of `base/k8s_provision` that other roles import run
-without its switch):
+`role_k8s_enroll`, but no `k8s_enroll` dict: its settings are the cluster settings `k8s`; the helpers of
+`base/_helpers` have no switch and no tag: they run as part of the role that imports them):
 ```
 roles/<category>/<role-name>/
   defaults/main.yaml   # All variables; always includes run_role_k8s_<name>: false
@@ -175,24 +182,29 @@ Key rules:
   `host_vars`, so an unprefixed `run_role_homepage` here would also switch on autobott's bare-OS homepage
 - **Role boundaries** (checked by `make lint`, `scripts/role_boundaries.py`): a role reads only the names it defines
   itself (defaults, facts, registered results, task vars), the shared defaults of `base/enroll` (`k8s_config`,
-  `k8s_admin_access`, `k8s_deploy_access`, ...), the shared defaults and vars of `base/k8s_provision` (the services
-  list; `k8s_provision_services` is in its `vars/`, where the inventory can't override it),
-  and what the task files of `base/k8s_provision` and the helpers of `base/_helpers` it imports define (the helpers are
-  checked too). Never another role's settings, and never autobott's (`k3s.*`,
-  `linux_basic.*`, `run_role_k3s`): a value both need goes in the cluster settings (`k8s.*`) and the inventory sets
-  it. Exceptions are listed in the script with their reason (none today)
+  `k8s_admin_access`, `k8s_deploy_access`, ...), and what the helpers of `base/_helpers` it imports define (the
+  helpers are checked too). Never another role's settings, `base/k8s_provision`'s included, and never autobott's
+  (`k3s.*`, `linux_basic.*`, `run_role_k3s`): a value both need goes in the cluster settings (`k8s.*`) and the
+  inventory sets it. Exceptions are listed in the script with their reason (none today)
+- **A role that needs another role's data declares an input; the playbook passes it.** The input is a top-level
+  default of the role (`k8s_<rolename>_<input>`, not in the `k8s_<rolename>` dict, documented as an input), and the
+  role's entry in `autobott-k8s.yaml` sets it from the other role's variable, e.g. samplecontent's
+  `k8s_samplecontent_links: "{{ k8s_provision_links }}"`. The playbook is the one place that wires roles together
 - Every app role has `run_role_k8s_<name>: false` in defaults (opt-in per host)
 - Tasks always use `block:` with `tags: [role_k8s_<name>]` and `when: run_role_k8s_<name> | bool`
 - Use fully-qualified module names (`ansible.builtin.*`, `kubernetes.core.*`)
 - Variables follow `k8s_<rolename>_<setting>`; the user dict `k8s_<rolename>` is merged into
   `k8s_<rolename>_defaults` with `combine(recursive=true)` into `k8s_<rolename>_config`
 - Sensitive defaults (passwords, keys) use empty string `""` — must be overridden in the inventory secrets
-- An app role has no `namespace` or `state` setting: its namespace (with its Pod Security level, `restricted` unless
-  the app needs `baseline`) and its removal (`state: absent`) are its service's in `k8s_provision.services`, the entry
-  named after the role (servarr: one per app, sharing one namespace). One app role per namespace: `base/k8s_provision`
-  refuses a namespace that holds another app's services. It imports `k8s_provision` with
-  `tasks_from: app` and `k8s_provision_app_services: [<rolename>]`, then deploys into
-  `k8s_provision_app_namespace` only while `k8s_provision_app_state == 'present'`
+- An app role has its own `namespace` setting (`k8s_<rolename>.namespace`, default the role's name; servarr: one for
+  all its apps) and no `state`. The namespace must exist before the role runs: `base/k8s_provision` makes it from the
+  app's service in `k8s_provision.services` (with its Pod Security level, `restricted` unless the app needs
+  `baseline`), and the inventory writes the namespace again there (nothing checks that they agree), or an admin makes
+  it by hand. To remove an app: turn its role off and set `state: absent` on its service (the namespace goes); a role
+  left on fails on its missing namespace. The role imports `k8s_deploy_ready` (`k8s_deploy_ready_namespace`, and
+  `k8s_deploy_ready_owner`: the role's name as a literal), which checks the namespace, claims it (label
+  `autobott-k8s/owner`: one app role per namespace, a second one fails) and mints the deploy token; then, with host
+  directories, `k8s_volumes`; then deploys into its namespace. It never reads `base/k8s_provision`
 - **One template per resource kind**, named after the kind: `configmap.yaml.j2`, `deployment.yaml.j2`,
   `service.yaml.j2`, `ingress.yaml.j2`, and the usual short name for long kinds (`netpol.yaml.j2`, `pvc.yaml.j2`).
   Never mix kinds in one file; several resources of one kind go in its file as `---` documents. The deploy task
@@ -213,15 +225,15 @@ Key rules:
   transmission and xbvr with `sso: true` (their own login goes off), and stash with `sso: true` (it has no login
   until one is set in its own UI, which then stays). `base/k8s_provision` (phase routes) refuses a service that routes
   to such a Service without `authelia: true`: it deletes the service's Ingresses, then fails. The app applies its
-  NetworkPolicy before its workload and, before the workload, imports `k8s_provision` with `tasks_from: sso_guard`,
-  which deletes the
-  Ingresses of its namespace that reach it without the Middleware; phase routes creates them again, behind
-  Authelia, at the end of the play
+  NetworkPolicy before its workload and, before the workload, imports the helper `k8s_sso_guard`
+  (`k8s_sso_guard_namespace`, `k8s_sso_guard_services`), which deletes the Ingresses of its namespace that reach it
+  without the Middleware; phase routes creates them again, behind Authelia, at the end of the play
   (see "Single sign-on" in `roles/base/enroll/About.md`)
-- Host directories (app data, media): pass them to the `tasks_from: app` import as `k8s_provision_volumes`, which
-  turns each into a local PersistentVolume reserved for one claim of the app's namespace, and mount that claim
-  (`volumeName: <namespace>-<claim>`). Never `hostPath`. See the header of the volumes helper
-  (`roles/base/_helpers/k8s_volumes/tasks/main.yaml`)
+- Host directories (app data, media): pass them to the volumes helper (`k8s_volumes`, after `k8s_deploy_ready`) as
+  `k8s_volumes_list`, with `k8s_volumes_namespace` the role's namespace. It turns each into a local
+  PersistentVolume reserved for one claim of that namespace; the role mounts that claim (`volumeName:
+  <namespace>-<claim>`). Never `hostPath`. See the header of `roles/base/_helpers/k8s_volumes/tasks/main.yaml` and
+  `roles/media/kavita`
 - An app that keeps its data in PostgreSQL uses the shared one, never a server of its own, and declares nothing for
   it: its service has `database: true`, and `base/k8s_provision` (phase databases, before the apps) makes the login and
   the database `<namespace>-<name>` and the Secret `<name>-database` in the app's namespace. The app labels its pods
@@ -235,7 +247,7 @@ Key rules:
 - Never spell out the API login. Take it from `base/enroll` as `module_defaults`: `group/kubernetes.core.k8s:
   "{{ k8s_deploy_access }}"` in the deploy block, `"{{ k8s_admin_access }}"` for root's work
 - Change nothing on the host: what it needs belongs in autobott. The one exception is the app data folders that the
-  volumes helper (`k8s_volumes`) creates: from `k8s_provision_volumes` for an app, and the shared PostgreSQL's. Work
+  volumes helper (`k8s_volumes`) creates: an app's (`k8s_volumes_list`), and the shared PostgreSQL's. Work
   that runs locally, such as generating a key, runs on the machine that runs Ansible (`delegate_to: localhost`, `become:
   false`)
 
@@ -252,22 +264,25 @@ inventory vagrant generates.
 ## Adding a New Role
 
 1. Copy `roles/webservices/samplecontent` to `roles/<category>/<rolename>/`, without its service list (`show_services`,
-   `https_port` and the task that lists the apps) and without its Ingress (there is none: see step 7)
-2. In defaults: `run_role_k8s_<rolename>: false`, `k8s_<rolename>: {}` and `k8s_<rolename>_defaults` (no `state`
-   or `namespace`: they are its service's)
-3. In tasks: keep the shape — merge the config, import `k8s_provision` with `tasks_from: app` and
-   `k8s_provision_app_services: [<rolename>]`, then the deploy block as the deploy user, when
-   `k8s_provision_app_state == 'present'`, into `k8s_provision_app_namespace`; tag `role_k8s_<rolename>`
+   `https_port`, the input `k8s_samplecontent_links` and the task that lists the apps) and without its Ingress (there
+   is none: see step 7)
+2. In defaults: `run_role_k8s_<rolename>: false`, `k8s_<rolename>: {}` and `k8s_<rolename>_defaults`, with
+   `namespace: <rolename>` (no `state`: removing the app is its service's `state: absent`, with the role off)
+3. In tasks: keep the shape — merge the config, import `k8s_deploy_ready` (`k8s_deploy_ready_namespace:
+   "{{ k8s_<rolename>_config.namespace }}"`, `k8s_deploy_ready_owner: <rolename>`), then, if it has host
+   directories, `k8s_volumes` (see the comment in samplecontent's tasks, or `roles/media/kavita`), then the deploy
+   block as the deploy user into `k8s_<rolename>_config.namespace`; tag `role_k8s_<rolename>`
 4. Write the manifests in `templates/`, one file per resource kind (`deployment.yaml.j2`, `netpol.yaml.j2`, ...),
    and list them in apply order in `k8s_<rolename>_manifests` of the deploy task
 5. If the app keeps its data in PostgreSQL, set `database: true` on its service (step 7), and copy from
    `roles/webservices/zitadel` the reading of the Secret `<service name>-database` (environment variables, the label
    `autobott-k8s/postgres-client`) and the check that fails while that Secret is missing
 6. Add the role to `autobott-k8s.yaml`, between the `base/k8s_provision` entries of phases `databases` and `routes`
-7. Give it a service in `k8s_provision.services` in the inventory, named after the role (`name`, `namespace`, `hosts`,
-   and `authelia: true` if the app has no login of its own, with the label `autobott-k8s/sso: required` on its
-   Service; `pod_security: baseline` only if the app can't run `restricted`). The front page lists the service by
-   itself (`link: false` keeps it off); there is nothing to add to samplecontent
+7. Give it a service in `k8s_provision.services` in the inventory, named after the role (`name`, `namespace` (the
+   role's namespace setting again), `hosts`, and `authelia: true` if the app has no login of its own, with the label
+   `autobott-k8s/sso: required` on its Service and the `k8s_sso_guard` import before its workload; `pod_security:
+   baseline` only if the app can't run `restricted`). The front page lists the service by itself (`link: false`
+   keeps it off); there is nothing to add to samplecontent
 8. Enable it, and add its service, in `inventory/host_vars/ansible-autobott2-linux-debian-13-k3s/k8s.yaml` and test:
    `make vagrant-run TAG=role_k8s_provision,role_k8s_<rolename>,role_k8s_samplecontent`
 9. Lint: `make lint`
@@ -276,15 +291,15 @@ inventory vagrant generates.
 
 | File | Purpose |
 |------|---------|
-| `autobott-k8s.yaml` | Main playbook — add new roles here |
+| `autobott-k8s.yaml` | Main playbook — add new roles here; the one place that passes one role's data to another (samplecontent's links) |
 | `roles/base/enroll/defaults/main.yaml` | Cluster settings and the logins (`k8s_admin_access`, `k8s_deploy_access`); contains `autobott_k8s_version` — bump before release |
-| `roles/base/k8s_provision` | The services of the cluster, from `k8s_provision.services`: namespaces, Ingresses, Authelia's Middleware and the apps' logins and databases, and the namespaces only root deploys into (`k8s_provision.root_namespaces`), in three phases (`tasks/namespaces.yaml`, `tasks/databases.yaml`, `tasks/routes.yaml`); its `defaults/main.yaml` has the fields, `tasks/services.yaml` the checks |
-| `roles/base/k8s_provision/tasks/app.yaml` | Imported by app roles (`tasks_from: app`): the app's namespace from its service, host directories, token |
+| `roles/base/k8s_provision` | The services of the cluster, from `k8s_provision.services`: namespaces, Ingresses, Authelia's Middleware and the apps' logins and databases, and the namespaces only root deploys into (`k8s_provision.root_namespaces`), in three phases (`tasks/namespaces.yaml`, `tasks/databases.yaml`, `tasks/routes.yaml`); its `defaults/main.yaml` has the fields, `tasks/services.yaml` the checks, `vars/main.yaml` the front page's links (`k8s_provision_links`). No role reads or imports it |
 | `roles/base/_helpers/k8s_namespace` | Namespace helper, included by phase namespaces once per namespace (with the `autobott` account for a service's, `k8s_namespace_deployer: true`; without it for a root namespace): creates or deletes one namespace |
-| `roles/base/_helpers/k8s_volumes` | Volumes helper, imported by `tasks/app.yaml` while the namespace is present, and by `core/postgres`: host directories as local PVs reserved for the app's claims |
-| `roles/base/_helpers/k8s_deploy_ready` | Deploy-ready helper, imported by `core/postgres` (`k8s_deploy_ready_refused: true`, no deploy account): checks that a namespace exists with its labels before a role deploys into it, and mints the deploy account's token when there is one |
+| `roles/base/_helpers/k8s_deploy_ready` | Deploy-ready helper, imported by every app role (`k8s_deploy_ready_namespace`, `k8s_deploy_ready_owner`) and by `core/postgres` (`k8s_deploy_ready_refused: true`, no deploy account): checks that the role's namespace exists with its labels, claims it for the role (`autobott-k8s/owner`), and mints the deploy account's token when there is one |
+| `roles/base/_helpers/k8s_volumes` | Volumes helper, imported after `k8s_deploy_ready` by the app roles with host directories and by `core/postgres`: host directories as local PVs reserved for the role's claims |
+| `roles/base/_helpers/k8s_sso_guard` | SSO guard helper, imported by servarr, and by transmission, stash and xbvr with `sso: true`, before the workload: deletes the Ingresses of the app's namespace that reach it without Authelia's Middleware |
+| `roles/base/_helpers/k8s_deploy_token` | The one token minter, imported by `k8s_deploy_ready` and by provision's phases databases and routes; base/enroll's `k8s_deploy_access` reads its result |
 | `roles/core/certmanager/tasks/webhooks.yaml` | Imported by `core/certmanager`'s `tasks/main.yaml`: spells out the default scope of the rules of cert-manager's webhook registrations before they are applied |
-| `roles/base/k8s_provision/tasks/sso_guard.yaml` | Imported (`tasks_from: sso_guard`) by servarr, and transmission, stash and xbvr with `sso: true`: deletes the Ingresses of the app's namespace that reach it without Authelia's Middleware, before its login goes off |
 | `roles/core/postgres/files/` | CloudNativePG's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
 | `roles/core/certmanager/files/` | cert-manager's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
 | `roles/webservices/samplecontent` | The cluster's front page with links to the apps — the template for new app roles |

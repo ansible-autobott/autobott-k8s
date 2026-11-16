@@ -58,8 +58,8 @@ k8s_defaults:
     # HTTPS port differs, e.g. 8446 on autobott's k3s vagrant VM.
     https_port: 443
 
-  # Node that holds the host directories of the app volumes (base/k8s_provision): their pods run there. Empty: the
-  # cluster's only node. Set it on a multi-node cluster.
+  # Node that holds the host directories of the app volumes (the volumes helper, k8s_volumes): their pods run there.
+  # Empty: the cluster's only node. Set it on a multi-node cluster.
   storage_node: ""
 
   # TZ of the app containers, e.g. Europe/Zurich. Empty: UTC.

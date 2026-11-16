@@ -2,11 +2,9 @@
 
 ## Overview
 
-Deploys RomM (ROM manager and player) with its MariaDB in the namespace of its service (`romm` in
-`k8s_provision.services`), with the official images
+Deploys RomM (ROM manager and player) with its MariaDB in its own namespace (`k8s_romm.namespace`, default `romm`), with the official images
 (`docker.io/rommapp/romm`, `docker.io/library/mariadb`, LTS). RomM's data and the database stay in host directories,
-reserved for the namespace as local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`,
-"Host directories: local PersistentVolumes").
+reserved for the namespace as local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
 
 ## Decisions
 
@@ -50,6 +48,7 @@ the host, MariaDB in the Docker volume `romm_mysql_data`.
 
 | Setting (`k8s_romm.*`) | Default | Purpose |
 |------------------------|---------|---------|
+| `namespace` | `romm` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
 | `version`, `mariadb_version` | `5.4.0`, `11.8.9` | image tags |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/romm/data` | `/romm`: library, assets, resources, config, redis |
@@ -58,5 +57,6 @@ the host, MariaDB in the Docker volume `romm_mysql_data`.
 | `integration` | all `""` | metadata providers' keys, inventory secrets |
 | `resources`, `mariadb_resources` | 50m / 512Mi, 2Gi limit; 10m / 128Mi, 1Gi limit | |
 
-The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
-its service's in `k8s_provision.services`, named `romm` (`roles/base/k8s_provision/About.md`).
+The namespace is `namespace` (default `romm`), written again on its service in `k8s_provision.services`, named
+`romm` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).

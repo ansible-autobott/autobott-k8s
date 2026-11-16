@@ -11,12 +11,15 @@
 #   databases   after core/postgres, before Authelia and the apps: the logins, databases and database Secrets of the
 #               services with database: true
 #   routes      last: Authelia's forwardAuth Middleware and the Ingresses
-# The app roles only install their app in the namespace of the service named after them (they import this role's
-# tasks/app.yaml, tasks_from: app). Like autobott's bare-OS vhosts role: explicit entries only, a service without an
+# The app roles only install their app, in the namespace of their own setting (k8s_<app>.namespace), which the
+# inventory writes again in the app's service here: nothing checks that they agree. They never read this role: they
+# check their namespace with the deploy-ready helper (roles/base/_helpers/k8s_deploy_ready), which works the same on a
+# namespace made here or by hand. Like autobott's bare-OS vhosts role: explicit entries only, a service without an
 # entry has no namespace, no address and no database.
 #
-# Its defaults and vars are shared: every role may read them. What is computed from these settings (the merged config,
-# k8s_provision_services above all) is in vars/main.yaml, where the inventory can't override it.
+# No other role reads these settings. What is computed from them (the merged config, k8s_provision_services, the front
+# page's links) is in vars/main.yaml, where the inventory can't override it; the playbook passes the links to the front
+# page (autobott-k8s.yaml).
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott.
 
@@ -62,17 +65,19 @@ k8s_provision_defaults:
   root_namespaces: []
 
   # One entry per service. Each entry:
-  #   name                   required: unique in the list. The app role whose service it is finds it by this name (the
-  #                          role's name; servarr's apps by their own names). Also the Ingress's name, and the default
-  #                          Service of its paths
-  #   namespace              required: the service's namespace, made by phase namespaces. Several services of one app
-  #                          may share one (servarr's); then they must agree on state and pod_security. Two app roles
-  #                          never share one: the app role refuses it
+  #   name                   required: unique in the list. By convention the app role's name (servarr's apps by their
+  #                          own names); an app with database finds its Secret <name>-database by it. Also the
+  #                          Ingress's name, and the default Service of its paths
+  #   namespace              required: the service's namespace, made by phase namespaces. Write the app role's own
+  #                          namespace setting here again (k8s_<app>.namespace, default the role's name): nothing checks
+  #                          that they agree. Several services of one app may share one (servarr's); then they must
+  #                          agree on state and pod_security. Two app roles never share one: the second fails on the
+  #                          namespace's owner label (autobott-k8s/owner, set by the first)
   #   state                  present (default); absent deletes the namespace with everything in it, and its
-  #                          PersistentVolumes (the host directories stay); the app role then deploys nothing. Only this
-  #                          deletes a namespace: a service taken out of the list leaves its namespace and app alone
-  #                          (its Ingresses and database objects go; the database stays in PostgreSQL). Turn its app
-  #                          role off too: an app role without its service fails
+  #                          PersistentVolumes (the host directories stay). Turn its app role off too: an app role left
+  #                          on fails on its missing namespace. Only this deletes a namespace: a service taken out of
+  #                          the list leaves its namespace and app alone (its Ingresses and database objects go; the
+  #                          database stays in PostgreSQL)
   #   pod_security           restricted (default) or baseline: the Pod Security level of the namespace
   #   enabled                true (default); false: no Ingress, and an existing one is deleted. The namespace and the
   #                          database stay
@@ -100,17 +105,3 @@ k8s_provision_defaults:
   # true). name is at most 63 characters (it is also a label value), and with authelia_except_paths at most 56, so that
   # <name>-bypass is too. With database, <namespace>-<name> is at most 63 characters (PostgreSQL's limit for a name).
   services: []
-
-# --- Inputs of the task files other roles import (tasks_from), set in the vars of their import ------------------
-# Not inventory settings. See the header of each task file.
-
-# tasks_from: app (every app role): the names of the app's services, every service name it may find in its namespace
-# ([]: the services), and the host directories it mounts (see the header of the volumes helper,
-# roles/base/_helpers/k8s_volumes/tasks/main.yaml)
-k8s_provision_app_services: []
-k8s_provision_app_owned: []
-k8s_provision_volumes: []
-
-# tasks_from: sso_guard (the apps whose own login is off): the app's namespace and its Services without a login
-k8s_provision_sso_guard_namespace: ""
-k8s_provision_sso_guard_services: []

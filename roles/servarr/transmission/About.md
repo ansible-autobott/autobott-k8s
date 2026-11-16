@@ -2,10 +2,10 @@
 
 ## Overview
 
-Deploys transmission in the namespace of its service (`transmission` in `k8s_provision.services`), with the
+Deploys transmission in its own namespace (`k8s_transmission.namespace`, default `transmission`), with the
 flood-for-transmission web UI and the daily cleanup of old torrents of autobott's bare-OS `roles/servarr/transmission`. The download directory is shared with the *arrs
 (servarr role) and Samba through Unix permissions: root reserves it, and the config directory, for the namespace as
-local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directories: local PersistentVolumes").
+local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
 
 ## Decisions
 
@@ -39,7 +39,7 @@ local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directo
   `kubectl -n transmission rollout restart deploy/transmission`.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` transmission is protected like the
   *arrs, and its own login is off.
-  - The role has no Ingress: its service in `k8s_provision.services` (`roles/base/k8s_provision/About.md`) must have
+  - The role has no Ingress: its service in `k8s_provision.services` (`roles/base/k8s_provision/defaults/main.yaml`) must have
     `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
     refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
     isn't logged in goes to its portal. The web UI answers over HTTPS, at the service's host and
@@ -57,7 +57,7 @@ local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directo
     reach transmission (the NetworkPolicies, the same with or without `sso`): from `rpc_clients` the RPC needs no
     login, as the *arrs need it. The role applies the NetworkPolicies first, so no pod runs without its login before it
     is isolated. Before the Deployment it deletes the Ingresses of the namespace that reach transmission without
-    Authelia's Middleware (left from a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress
+    Authelia's Middleware (left from a run without `sso`; the helper `k8s_sso_guard`): an Ingress
     comes back only from `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then
     transmission has no address (run `base/k8s_provision` too when you run this role alone). Turning `sso` off (the
     Deployment brings the RPC login back) and then taking `authelia: true` off the service keeps that order, as long as you run the role first;
@@ -92,6 +92,7 @@ local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directo
 
 | Setting (`k8s_transmission.*`) | Default | Purpose |
 |--------------------------------|---------|---------|
+| `namespace` | `transmission` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
 | `version` | `4.1.3` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group, umask of the downloads |
 | `config_dir` | `/var/lib/autobott-k8s/transmission` | `/config`: settings, resume and torrent files, web UI |
@@ -105,8 +106,9 @@ local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directo
 | `autoclean`, `autoclean_schedule` | `[]`, `"0 4 * * *"` | cleanup targets `{name, target, days}` and schedule |
 | `resources` | 10m CPU / 64Mi requested, 1Gi limit | |
 
-The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
-its service's in `k8s_provision.services`, named `transmission` (`roles/base/k8s_provision/About.md`).
+The namespace is `namespace` (default `transmission`), written again on its service in `k8s_provision.services`, named
+`transmission` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).
 
 | File | Purpose |
 |------|---------|

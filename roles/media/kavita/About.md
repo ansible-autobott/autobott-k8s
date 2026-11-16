@@ -2,11 +2,9 @@
 
 ## Overview
 
-Deploys Kavita (books, comics and manga reader) in the namespace of its service (`kavita` in
-`k8s_provision.services`), with the official image
+Deploys Kavita (books, comics and manga reader) in its own namespace (`k8s_kavita.namespace`, default `kavita`), with the official image
 (`docker.io/jvmilazz0/kavita`). Its config directory and the libraries stay in host directories, reserved for the
-namespace as local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directories: local
-PersistentVolumes").
+namespace as local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
 
 ## Decisions
 
@@ -42,11 +40,13 @@ reached through the `latest` link), which it deletes when the version changes.
 
 | Setting (`k8s_kavita.*`) | Default | Purpose |
 |--------------------------|---------|---------|
+| `namespace` | `kavita` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
 | `version` | `"0.9.1"` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `config_dir` | `/var/lib/autobott-k8s/kavita` | `/kavita/config` |
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
 | `resources` | 10m CPU / 128Mi requested, 1Gi limit | |
 
-The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
-its service's in `k8s_provision.services`, named `kavita` (`roles/base/k8s_provision/About.md`).
+The namespace is `namespace` (default `kavita`), written again on its service in `k8s_provision.services`, named
+`kavita` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).

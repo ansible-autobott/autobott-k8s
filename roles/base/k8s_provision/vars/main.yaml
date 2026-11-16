@@ -2,9 +2,9 @@
 # ============================================================================================================
 # Provision Role Vars: computed from the settings in defaults/main.yaml, not settings themselves
 # ============================================================================================================
-# Role vars outrank the inventory, so these can't be overridden there. Like the defaults, every role may read them
-# (k8s_provision_services above all): Ansible computes them when they are read, so an app role run alone sees the
-# same list.
+# Role vars outrank the inventory, so these can't be overridden there. No other role reads them: the one that other
+# roles need, the front page's links (k8s_provision_links), the playbook passes to that role (autobott-k8s.yaml).
+# Ansible computes them when they are read, so a role run alone by its tag gets the same values.
 
 k8s_provision_config: "{{ k8s_provision_defaults | combine(k8s_provision, recursive=true) }}"
 
@@ -63,3 +63,20 @@ k8s_provision_authelia_namespace: >-
 # traefik.ingress.kubernetes.io/router.middlewares (<namespace>-<name>@kubernetescrd)
 k8s_provision_middleware_ref: >-
   {{ k8s_provision_authelia_namespace }}-{{ k8s_provision_config.authelia.middleware }}@kubernetescrd
+
+# The links of the cluster's front page (webservices/samplecontent, which gets them from the playbook as
+# k8s_samplecontent_links): every service that is present and enabled, has link: true and a host, with its title, its
+# first host, the path of its link and whether Authelia stands in front of it. Read from the inventory, not from the
+# cluster, so the list doesn't depend on the order of the roles in the play or on which of them run. The catch-all
+# (hosts: []) has no host to link to. Empty while this role is off.
+k8s_provision_links: >-
+  {%- set ns = namespace(links=[]) -%}
+  {%- if run_role_k8s_provision | bool -%}
+  {%-   for service in k8s_provision_services -%}
+  {%-     if service.state == 'present' and service.enabled | bool and service.link | bool and service.hosts -%}
+  {%-       set ns.links = ns.links + [{'title': service.title, 'host': service.hosts[0], 'path': service.link_path,
+                                       'sso': service.authelia | bool}] -%}
+  {%-     endif -%}
+  {%-   endfor -%}
+  {%- endif -%}
+  {{ ns.links }}

@@ -2,10 +2,10 @@
 # ============================================================================================================
 # Sample Content Role Defaults
 # ============================================================================================================
-# The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service, in the
-# namespace of its service. Its Ingress is its service in k8s_provision (role base/k8s_provision). It shows
-# the stack working and, with show_services, links to the apps of the other roles. Without a login: it never sits
-# behind Authelia. Also the starting point for new app roles. See About.md.
+# The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service, in its own
+# namespace. Its Ingress is its service in k8s_provision (role base/k8s_provision). It shows the stack working and,
+# with show_services, links to the apps of the other roles. Without a login: it never sits behind Authelia. Also the
+# starting point for new app roles. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use
 # run_role_<name> and <name> for their bare-OS installs on the same hosts.
@@ -18,17 +18,24 @@ k8s_samplecontent: {}
 
 # Default configuration structure
 k8s_samplecontent_defaults:
-  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name
-  # samplecontent)
+  # The namespace the page deploys into. It must exist before this role runs, made by base/k8s_provision from the
+  # page's service in k8s_provision.services (write the same namespace there: nothing checks that they agree) or by
+  # hand (see roles/base/_helpers/k8s_deploy_ready). To remove the page, turn this role off and set state: absent on
+  # its service.
+  namespace: samplecontent
 
   # nginx-unprivileged image tag
   nginx_version: 1.30.5-alpine
 
-  # List the apps of the services list (k8s_provision.services; run_role_k8s_provision) that are present, enabled,
-  # have a host and link: true, each with a link to its first host. Read from the inventory, not from the cluster:
-  # see About.md ("Services").
+  # List the links of k8s_samplecontent_links below on the page. See About.md ("Services").
   show_services: true
 
   # Port of those links, which all use HTTPS (the apps behind Authelia only work over HTTPS): the port browsers reach
   # the cluster's ingress on. Default: the cluster setting k8s.ingress.https_port (443 unless set).
   https_port: "{{ k8s_config.ingress.https_port }}"
+
+# --- Input, not an inventory setting: the playbook passes it (autobott-k8s.yaml) ----------------------------------
+# The apps the page links to, each {title, host, path, sso}: the link https://<host>[:<https_port>]<path>, named title,
+# marked "Authelia login" when sso is true. The playbook passes base/k8s_provision's list of them, k8s_provision_links
+# (the services that are present, enabled, have a host and link: true). []: no app to list.
+k8s_samplecontent_links: []

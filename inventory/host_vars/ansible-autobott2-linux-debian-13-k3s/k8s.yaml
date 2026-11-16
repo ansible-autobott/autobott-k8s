@@ -28,8 +28,10 @@ run_role_k8s_postgres: true
 #============================================================================================================
 # Every app below, as a service, see roles/base/k8s_provision: its namespace (state: absent deletes it), its address (one
 # Ingress per service), the forwardAuth Middleware of Authelia for the services with authelia: true, and a login and
-# database on the shared PostgreSQL for the services with database: true. Each app role finds its namespace by its
-# service's name; the *arrs are one service each, in one namespace.
+# database on the shared PostgreSQL for the services with database: true. Each app role deploys into its own
+# namespace setting (k8s_<app>.namespace, default the role's name: samplecontent, authelia, ..., servarr for all the
+# *arrs), written again on its service here; nothing checks that they agree. Every namespace below is its role's
+# default, so no role sets it. The *arrs are one service each, in one namespace.
 run_role_k8s_provision: true
 k8s_provision:
   # the namespaces only root deploys into, refused to the autobott account: the shared PostgreSQL's (core/postgres

@@ -2,18 +2,17 @@
 
 ## Overview
 
-Deploys Stash (media organizer) in the namespace of its service (`stash` in `k8s_provision.services`), with the
+Deploys Stash (media organizer) in its own namespace (`k8s_stash.namespace`, default `stash`), with the
 rootless home-operations image
 (`ghcr.io/home-operations/stash`). Its data directory and the libraries stay in host directories, reserved for the
-namespace as local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directories: local
-PersistentVolumes").
+namespace as local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
 
 ## Decisions
 
 - **Login:** stash has no login until you set one. On the first visit, run the setup wizard and then set a username
   and password in Settings → Security: until then, and without `sso`, stash is open to everyone the ingress reaches.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` stash is protected like the *arrs.
-  - The role has no Ingress: stash's service in `k8s_provision.services` (`roles/base/k8s_provision/About.md`) must have
+  - The role has no Ingress: stash's service in `k8s_provision.services` (`roles/base/k8s_provision/defaults/main.yaml`) must have
     `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
     refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
     isn't logged in goes to its portal. Stash answers over HTTPS, at the service's host (on the vagrant VM
@@ -24,7 +23,7 @@ PersistentVolumes").
   - A stash without a login is safe behind Authelia because only the ingress controller reaches it (the
     NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, so no pod runs before it
     is isolated. With `sso: true` it then deletes the Ingresses of the namespace that reach stash without Authelia's
-    Middleware (left from a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress comes back
+    Middleware (left from a run without `sso`; the helper `k8s_sso_guard`): an Ingress comes back
     only from `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then stash has no
     address (run `base/k8s_provision` too when you run this role alone). Stash's Deployment is the same with or
     without `sso`, and a login set in its own UI stays.
@@ -72,6 +71,7 @@ PersistentVolumes").
 
 | Setting (`k8s_stash.*`) | Default | Purpose |
 |-------------------------|---------|---------|
+| `namespace` | `stash` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
 | `version` | `0.31.1` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/stash` | stash's data, at its host path |
@@ -80,5 +80,6 @@ PersistentVolumes").
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |
 
-The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
-its service's in `k8s_provision.services`, named `stash` (`roles/base/k8s_provision/About.md`).
+The namespace is `namespace` (default `stash`), written again on its service in `k8s_provision.services`, named
+`stash` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).

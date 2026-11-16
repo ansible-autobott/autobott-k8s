@@ -3,8 +3,8 @@
 # Kavita Role Defaults
 # ============================================================================================================
 # Kavita (books, comics and manga reader) in its own namespace. Its config and the libraries stay in host
-# directories: root turns them into PersistentVolumes reserved for the namespace (base/k8s_provision, tasks_from:
-# app). See About.md.
+# directories: root turns them into PersistentVolumes reserved for the namespace (the volumes helper,
+# k8s_volumes). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose kavita role uses
 # run_role_kavita and kavita for its bare-OS install on the same hosts.
@@ -17,7 +17,11 @@ k8s_kavita: {}
 
 # Default configuration structure
 k8s_kavita_defaults:
-  # The namespace, and state: absent to remove the app, are its service's (k8s_provision.services, name kavita)
+  # The namespace the app deploys into. It must exist before this role runs, made by base/k8s_provision from the
+  # app's service in k8s_provision.services (write the same namespace there: nothing checks that they agree) or by
+  # hand (see roles/base/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on
+  # its service: the namespace and its PersistentVolumes go, the host directories stay.
+  namespace: kavita
 
   # docker.io/jvmilazz0/kavita image tag
   version: "0.9.1"

@@ -1,4 +1,4 @@
-{# Each claim binds the PersistentVolume root reserved for it: <namespace>-<claim> (base/k8s_provision) #}
+{# Each claim binds the PersistentVolume root reserved for it: <namespace>-<claim> (the volumes helper, k8s_volumes) #}
 {% for claim in (k8s_servarr_config.volumes | map(attribute='name') | list)
                 + (k8s_servarr_present | map('regex_replace', '$', '-config') | list) %}
 ---
@@ -10,7 +10,7 @@ spec:
   accessModes:
     - ReadWriteOnce
   storageClassName: ""
-  volumeName: {{ k8s_provision_app_namespace }}-{{ claim }}
+  volumeName: {{ k8s_servarr_config.namespace }}-{{ claim }}
   resources:
     requests:
       storage: 1Gi

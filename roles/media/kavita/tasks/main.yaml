@@ -2,9 +2,10 @@
 # ============================================================================================================
 # Kavita Role
 # ============================================================================================================
-# Kavita in the namespace of its service (k8s_provision.services, name kavita). Root mints a deployer token and
-# reserves the host directories as PersistentVolumes (base/k8s_provision, tasks_from: app); the manifests are then
-# applied as the unprivileged deploy user with that token. See About.md.
+# Kavita in its own namespace (k8s_kavita.namespace). Root checks the namespace, claims it for this role and mints a
+# deployer token (the deploy-ready helper, k8s_deploy_ready), then reserves the host directories as PersistentVolumes
+# (the volumes helper, k8s_volumes); the manifests are then applied as the unprivileged deploy user with that token. See
+# About.md.
 
 - name: Main kavita deployment
   tags:
@@ -51,17 +52,21 @@
           {%- endfor -%}
           {{ ns.volumes }}
 
-    - name: Find the app's namespace, reserve its host directories and mint a deployer token
+    - name: Check the app's namespace, claim it and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_provision
-        tasks_from: app
+        name: k8s_deploy_ready
       vars:
-        k8s_provision_app_services:
-          - kavita
-        k8s_provision_volumes: "{{ k8s_kavita_volumes }}"
+        k8s_deploy_ready_namespace: "{{ k8s_kavita_config.namespace }}"
+        k8s_deploy_ready_owner: kavita
+
+    - name: Reserve the host directories of the app as PersistentVolumes
+      ansible.builtin.import_role:
+        name: k8s_volumes
+      vars:
+        k8s_volumes_namespace: "{{ k8s_kavita_config.namespace }}"
+        k8s_volumes_list: "{{ k8s_kavita_volumes }}"
 
     - name: Deploy as the deploy user
-      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
@@ -72,7 +77,7 @@
         # task does. Same apply as roles/webservices/samplecontent.
         - name: Apply the kavita manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_kavita_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

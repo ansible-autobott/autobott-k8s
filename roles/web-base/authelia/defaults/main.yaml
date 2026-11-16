@@ -2,10 +2,10 @@
 # ============================================================================================================
 # Authelia Role Defaults
 # ============================================================================================================
-# The cluster's Authelia: single sign-on for the apps behind it, one instance per cluster. It runs in the namespace of
-# its service (k8s_provision.services, name authelia), where base/k8s_provision puts the Traefik forwardAuth Middleware
-# that the protected apps' Ingresses reference. Its database stays in a host directory that root turns into a
-# PersistentVolume reserved for the namespace (base/k8s_provision, tasks_from: app). See About.md.
+# The cluster's Authelia: single sign-on for the apps behind it, one instance per cluster. It runs in its own
+# namespace, where base/k8s_provision puts the Traefik forwardAuth Middleware that the protected apps' Ingresses
+# reference (in the namespace of Authelia's service there). Its database stays in a host directory that root turns
+# into a PersistentVolume reserved for the namespace (the volumes helper, k8s_volumes). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose authelia role uses
 # run_role_authelia and authelia for its bare-OS install on the same hosts.
@@ -18,10 +18,14 @@ k8s_authelia: {}
 
 # Default configuration structure
 k8s_authelia_defaults:
-  # The namespace, and state: absent to remove Authelia, are its service's (k8s_provision.services, name authelia);
-  # base/k8s_provision creates the Middleware of the protected apps there too. Removed, with the Middleware and
-  # everything in the namespace (data_dir stays), requests to the protected apps never reach the app (autobott's
-  # host-less catch-all answers).
+  # The namespace Authelia deploys into. It must exist before this role runs, made by base/k8s_provision from
+  # Authelia's service in k8s_provision.services (name authelia) or by hand (see roles/base/_helpers/k8s_deploy_ready).
+  # Write the same namespace on that service: base/k8s_provision creates the Middleware of the protected apps in the
+  # service's namespace. Nothing compares the two settings, but its phase routes fails while Authelia's Service is
+  # missing from that namespace. To remove Authelia, turn this role off and set state: absent on its service. Removed,
+  # with the Middleware and everything in the namespace (data_dir stays), requests to the protected apps never reach
+  # the app (autobott's host-less catch-all answers).
+  namespace: authelia
 
   # ghcr.io/authelia/authelia image tag
   version: 4.39.28

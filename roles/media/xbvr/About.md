@@ -2,9 +2,8 @@
 
 ## Overview
 
-Deploys XBVR (VR video organizer) in the namespace of its service (`xbvr` in `k8s_provision.services`), with the
-official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries stay in host directories, reserved for the namespace as local PersistentVolumes
-(`roles/base/k8s_provision/Namespaces.md`, "Host directories: local PersistentVolumes").
+Deploys XBVR (VR video organizer) in its own namespace (`k8s_xbvr.namespace`, default `xbvr`), with the
+official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries stay in host directories, reserved for the namespace as local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
 
 ## Decisions
 
@@ -13,7 +12,7 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
   reaches. The pod reads them at start: new credentials apply after `kubectl -n xbvr rollout restart deploy/xbvr`.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` XBVR is protected like the *arrs, and
   its own login is off.
-  - The role has no Ingress: XBVR's service in `k8s_provision.services` (`roles/base/k8s_provision/About.md`) must have
+  - The role has no Ingress: XBVR's service in `k8s_provision.services` (`roles/base/k8s_provision/defaults/main.yaml`) must have
     `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
     refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
     isn't logged in goes to its portal. XBVR answers over HTTPS, at the service's host (on the vagrant VM
@@ -26,7 +25,7 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
   - This is safe because only the ingress controller reaches XBVR (the NetworkPolicy, the same with or without
     `sso`). The role applies the NetworkPolicy first, so no pod runs without its login before it is isolated. Before
     the Deployment it deletes the Ingresses of the namespace that reach XBVR without Authelia's Middleware (left from
-    a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress comes back only from
+    a run without `sso`; the helper `k8s_sso_guard`): an Ingress comes back only from
     `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then XBVR has no address (run `base/k8s_provision` too when
     you run this role alone). Turning `sso` off applies the Deployment, which brings the UI login back (when `ui` is
     set); take `authelia: true` off the service after that run.
@@ -64,6 +63,7 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
 
 | Setting (`k8s_xbvr.*`) | Default | Purpose |
 |------------------------|---------|---------|
+| `namespace` | `xbvr` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
 | `version` | `0.4.40` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/xbvr` | XBVR's data, at its host path |
@@ -72,5 +72,6 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
 | `volumes` | `[]` | libraries: `{name, path, read_only: false, create: false}` |
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |
 
-The namespace, and removing the app (`state: absent`: the namespace and its PVs go, the host directories stay), are
-its service's in `k8s_provision.services`, named `xbvr` (`roles/base/k8s_provision/About.md`).
+The namespace is `namespace` (default `xbvr`), written again on its service in `k8s_provision.services`, named
+`xbvr` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).

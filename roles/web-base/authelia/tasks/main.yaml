@@ -2,10 +2,11 @@
 # ============================================================================================================
 # Authelia Role
 # ============================================================================================================
-# The cluster's Authelia, in the namespace of its service (k8s_provision.services, name authelia). Root reserves the
-# data directory as a PersistentVolume and mints a deployer token (base/k8s_provision, tasks_from: app); the manifests
-# are then applied as the unprivileged deploy user with that token. The Ingress and the forwardAuth Middleware of the
-# protected apps are base/k8s_provision's (phase routes). See About.md.
+# The cluster's Authelia, in its own namespace (k8s_authelia.namespace). Root checks the namespace, claims it for this
+# role and mints a deployer token (the deploy-ready helper, k8s_deploy_ready), then reserves the data directory as a
+# PersistentVolume (the volumes helper, k8s_volumes); the manifests are then applied as the unprivileged deploy user
+# with that token. The Ingress and the forwardAuth Middleware of the protected apps are base/k8s_provision's (phase
+# routes), which finds Authelia's namespace in its own services list. See About.md.
 
 - name: Main authelia deployment
   tags:
@@ -127,15 +128,19 @@
       loop_control:
         label: "{{ item.domain | default('') }}"
 
-    - name: Find the app's namespace, reserve its host directories and mint a deployer token
+    - name: Check the app's namespace, claim it and mint a deployer token
       ansible.builtin.import_role:
-        name: k8s_provision
-        tasks_from: app
+        name: k8s_deploy_ready
       vars:
-        # the service base/k8s_provision takes the Middleware's namespace from
-        k8s_provision_app_services:
-          - "{{ k8s_provision_config.authelia.service }}"
-        k8s_provision_volumes:
+        k8s_deploy_ready_namespace: "{{ k8s_authelia_config.namespace }}"
+        k8s_deploy_ready_owner: authelia
+
+    - name: Reserve the data directory as a PersistentVolume
+      ansible.builtin.import_role:
+        name: k8s_volumes
+      vars:
+        k8s_volumes_namespace: "{{ k8s_authelia_config.namespace }}"
+        k8s_volumes_list:
           - name: data
             path: "{{ k8s_authelia_config.data_dir }}"
             owner: "{{ k8s_authelia_config.uid }}"
@@ -143,7 +148,6 @@
             mode: "0750"
 
     - name: Deploy as the deploy user
-      when: k8s_provision_app_state == 'present'
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
@@ -155,7 +159,7 @@
         # no_log.
         - name: Apply the authelia manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_authelia_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:

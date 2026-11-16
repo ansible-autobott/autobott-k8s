@@ -2,10 +2,11 @@
 # ============================================================================================================
 # Servarr Role
 # ============================================================================================================
-# sonarr, radarr, lidarr, whisparr and prowlarr in one namespace: the one their services share (k8s_provision.services,
-# one per app, named after it). Root mints a deployer token and reserves the host directories as PersistentVolumes
-# (base/k8s_provision, tasks_from: app); the manifests are then applied as the unprivileged deploy user with that token.
-# Their routing, behind Authelia, is base/k8s_provision's (phase routes). See About.md.
+# sonarr, radarr, lidarr, whisparr and prowlarr in one namespace of their own (k8s_servarr.namespace), each deployed
+# or removed by its own state. Root checks the namespace, claims it for this role and mints a deployer token (the
+# deploy-ready helper, k8s_deploy_ready), then reserves the host directories as PersistentVolumes (the volumes helper,
+# k8s_volumes); the manifests are then applied as the unprivileged deploy user with that token. Their routing, behind
+# Authelia, is base/k8s_provision's (phase routes), from one service per app. See About.md.
 
 - name: Main servarr deployment
   tags:
@@ -103,28 +104,33 @@
           {%- endfor -%}
           {{ ns.volumes }}
 
-    # Each present app has a service of its own, named after it; they share one namespace
-    - name: Find the apps' namespace, reserve its host directories and mint a deployer token
+    # The namespace is the role's, for all its apps: one owner, servarr
+    - name: Check the apps' namespace, claim it and mint a deployer token
       when: k8s_servarr_present | length > 0
       ansible.builtin.import_role:
-        name: k8s_provision
-        tasks_from: app
+        name: k8s_deploy_ready
       vars:
-        k8s_provision_app_services: "{{ k8s_servarr_present }}"
-        k8s_provision_app_owned: "{{ k8s_servarr_config.apps.keys() | list }}"
-        k8s_provision_volumes: "{{ k8s_servarr_volumes }}"
+        k8s_deploy_ready_namespace: "{{ k8s_servarr_config.namespace }}"
+        k8s_deploy_ready_owner: servarr
+
+    # Only the present apps' config directories: the PVs of the absent ones go
+    - name: Reserve the host directories of the apps as PersistentVolumes
+      when: k8s_servarr_present | length > 0
+      ansible.builtin.import_role:
+        name: k8s_volumes
+      vars:
+        k8s_volumes_namespace: "{{ k8s_servarr_config.namespace }}"
+        k8s_volumes_list: "{{ k8s_servarr_volumes }}"
 
     - name: Say that no app is present
       when: k8s_servarr_present | length == 0
       ansible.builtin.debug:
         msg: >-
-          No app of k8s_servarr.apps is present: nothing to deploy. To remove the apps with their namespace, set
-          state: absent on their services (k8s_provision.services).
+          No app of k8s_servarr.apps is present: nothing to deploy. To remove the apps with their namespace, turn this
+          role off and set state: absent on their services (k8s_provision.services).
 
     - name: Deploy as the deploy user
-      when:
-        - k8s_servarr_present | length > 0
-        - k8s_provision_app_state == 'present'
+      when: k8s_servarr_present | length > 0
       become: true
       become_user: "{{ k8s_config.deploy_user }}"
       module_defaults:
@@ -134,7 +140,7 @@
         # dropped the claim's PV, which goes with the claim; the config directory stays on the host.
         - name: Delete the apps set to absent
           kubernetes.core.k8s:
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_servarr_config.namespace }}"
             api_version: "{{ item.1.api_version }}"
             kind: "{{ item.1.kind }}"
             name: "{{ item.0 }}{{ item.1.suffix }}"
@@ -154,11 +160,10 @@
         # of the play, which creates it again behind Authelia. Every app's Service, the absent ones too.
         - name: Close the Ingresses that reach the apps without Authelia
           ansible.builtin.import_role:
-            name: k8s_provision
-            tasks_from: sso_guard
+            name: k8s_sso_guard
           vars:
-            k8s_provision_sso_guard_namespace: "{{ k8s_provision_app_namespace }}"
-            k8s_provision_sso_guard_services: "{{ k8s_servarr_config.apps.keys() | list }}"
+            k8s_sso_guard_namespace: "{{ k8s_servarr_config.namespace }}"
+            k8s_sso_guard_services: "{{ k8s_servarr_config.apps.keys() | list }}"
 
         # One template per resource kind, applied in the order of k8s_servarr_manifests. The apps have no login of
         # their own: the NetworkPolicies go first, so no pod starts unisolated. The claims also go before the
@@ -167,7 +172,7 @@
         # roles/webservices/samplecontent.
         - name: Apply the servarr manifests
           kubernetes.core.k8s:
-            namespace: "{{ k8s_provision_app_namespace }}"
+            namespace: "{{ k8s_servarr_config.namespace }}"
             definition: "{{ item }}"
             apply: true
             server_side_apply:
