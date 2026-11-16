@@ -77,12 +77,13 @@ k8s_config: "{{ k8s_defaults | combine(k8s, recursive=true) }}"
 # the admin kubeconfig.
 k8s_admin_access:
   kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
-# k8s_deploy_access: the apps' manifests, as the deploy user, with the token of the autobott account that
-# base/k8s_provision mints for each app role (tasks_from: app), checking the API server with the CA copy.
+# k8s_deploy_access: the apps' manifests, as the deploy user, with the token of the autobott account that the deploy
+# token helper (roles/base/_helpers/k8s_deploy_token) mints for each role that imports it (directly, or through the
+# deploy-ready helper k8s_deploy_ready), checking the API server with the CA copy.
 k8s_deploy_access:
   host: "{{ k8s_config.api_host }}"
   ca_cert: "{{ k8s_config.ca_cert }}"
-  api_key: "{{ k8s_deployer_token.stdout }}"
+  api_key: "{{ k8s_deploy_token_result.stdout }}"
 
 # Namespace of the CloudNativePG operator, fixed by its release manifest (role core/postgres): don't set it. Its
 # ServiceAccount reaches every namespace's Secrets and pods, so base/k8s_provision refuses it to any app.

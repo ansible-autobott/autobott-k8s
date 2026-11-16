@@ -8,7 +8,8 @@ A role may read:
   services list, k8s_provision_services);
 - when it imports base/k8s_provision's task files (tasks_from), what that role defines (the facts and results of
   those files: the app's namespace, the token, ...);
-- when it imports a helper of base/_helpers (k8s_namespace, k8s_volumes, ...), what that helper defines;
+- when it imports a helper of base/_helpers (k8s_namespace, k8s_volumes, ...), what that helper defines (a helper may
+  import another helper the same way: k8s_deploy_ready imports k8s_deploy_token);
 - Ansible's and Jinja's own names (item, omit, lookup, ansible_check_mode, the facts, ...).
 
 Anything else is a hidden dependency: another role's settings, or a variable that only autobott's roles define (e.g.
@@ -186,8 +187,9 @@ def main(roles_root):
     for name, (defined, imports, templates) in roles.items():
         allowed = defined | shared | BUILTINS
         if name == SHARED_ROLES[0]:
-            # the shared logins use what k8s_provision makes (k8s_deploy_access: the token tasks/token.yaml mints)
-            allowed |= importable["k8s_provision"]
+            # the shared logins use what the token helper makes (k8s_deploy_access reads the token k8s_deploy_token
+            # mints, for the roles that import it directly or through k8s_deploy_ready)
+            allowed |= importable["k8s_deploy_token"]
         for imported in imports:
             if imported in importable:
                 allowed |= importable[imported]

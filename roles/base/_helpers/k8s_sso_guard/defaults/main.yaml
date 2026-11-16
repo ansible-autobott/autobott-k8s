@@ -1,0 +1,10 @@
+---
+# ============================================================================================================
+# SSO guard helper: inputs, set in the vars of the import (see the header of tasks/main.yaml)
+# ============================================================================================================
+
+# The app's namespace (required)
+k8s_sso_guard_namespace: ""
+
+# The names of the app's Services that have no login of their own (a list)
+k8s_sso_guard_services: []

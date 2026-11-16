@@ -2,31 +2,35 @@
 # ============================================================================================================
 # K8s deploy ready: inputs, set in the vars of the import (see the header of tasks/main.yaml)
 # ============================================================================================================
+# An app role passes only its namespace and its owner: the rest defaults to base/enroll's shared settings.
 
 # The app's namespace (required)
 k8s_deploy_ready_namespace: ""
 
-# How to reach the API as admin: the parameters of the kubernetes.core modules (kubeconfig, host, api_key, ca_cert,
-# ...). {}: the modules' own defaults (~/.kube/config of the user that runs the task)
-k8s_deploy_ready_access: {}
+# The role that owns the namespace, a literal role name (e.g. myapp; not role_name, which inside the helper is the
+# helper's own name). The namespace gets the label autobott-k8s/owner=<owner> on the first run, and a namespace another
+# role owns fails the run: one app role per namespace. "": no claim (the label isn't checked or set)
+k8s_deploy_ready_owner: ""
+
+# true: this host's cluster is enrolled (base/enroll). Asserted first: nothing works on a host without it
+k8s_deploy_ready_enrolled: "{{ run_role_k8s_enroll }}"
+
+# How to reach the API as admin: the parameters of the kubernetes.core modules (base/enroll's admin login)
+k8s_deploy_ready_access: "{{ k8s_admin_access }}"
 
 # The value the namespace's label app.kubernetes.io/managed-by must have. "": not checked
 k8s_deploy_ready_managed_by: autobott-k8s
 
-# The deploy account (a ServiceAccount): its name and namespace. "": no deploy account (an app that deploys with the
-# admin login): its RoleBinding isn't checked and no token is minted
-k8s_deploy_ready_service_account: ""
-k8s_deploy_ready_service_account_namespace: ""
+# The deploy account (a ServiceAccount): its name and namespace (base/enroll's autobott account). Its token is minted
+# with the token helper (k8s_deploy_token). "": no deploy account (a role that applies as root, such as core/postgres):
+# its RoleBinding isn't checked and no token is minted
+k8s_deploy_ready_service_account: "{{ k8s_config.deployer.service_account }}"
+k8s_deploy_ready_service_account_namespace: "{{ k8s_config.deployer.namespace }}"
+
+# The RoleBinding that lets the deploy account work in the app's namespace (default: named after the account)
+k8s_deploy_ready_rolebinding: "{{ k8s_deploy_ready_service_account }}"
 
 # true: a namespace only root deploys into (the shared PostgreSQL's), which must carry the mark
 # autobott-k8s/deployer=refused, so that the autobott account never works in it, also when an admin made it by hand.
 # Only without a deploy account (service_account "")
 k8s_deploy_ready_refused: false
-
-# The RoleBinding that lets the deploy account work in the app's namespace (default: named after the account)
-k8s_deploy_ready_rolebinding: "{{ k8s_deploy_ready_service_account }}"
-
-# Minting the token: the kubectl binary, the admin kubeconfig it uses, and how long the token lives
-k8s_deploy_ready_kubectl: kubectl
-k8s_deploy_ready_kubeconfig: ""
-k8s_deploy_ready_token_duration: 1h

@@ -1,31 +1,45 @@
 ---
 # ============================================================================================================
-# Deploy token (draft: not imported by any role yet)
+# Deploy token helper: a short-lived token of the deploy account, run as root
 # ============================================================================================================
 # Mints a short-lived token of a ServiceAccount (the autobott account), as root with the admin kubeconfig. The role
-# that imports it then applies its manifests as the unprivileged deploy user with that token, which is admin only in
-# the namespaces the account is bound to. It reads no other role's settings: everything comes from its inputs.
+# that imports it then applies its manifests as the unprivileged deploy user with that token (base/enroll's
+# k8s_deploy_access reads it), which is admin only in the namespaces the account is bound to. The one place a token is
+# minted: imported by the deploy-ready helper (k8s_deploy_ready, for an app role), and by base/k8s_provision's phases
+# databases and routes, which apply into the namespaces of many services with one token.
 #
 # Each role mints its own token, so a long playbook run never hits an expired one. Also in check mode: the role's dry
 # run needs the token, and minting one changes nothing in the cluster.
 #
-# Inputs (defaults/main.yaml): k8s_deploy_token_kubectl, k8s_deploy_token_kubeconfig, k8s_deploy_token_namespace,
-# k8s_deploy_token_service_account, k8s_deploy_token_duration
+# Inputs (defaults/main.yaml), each defaulting to base/enroll's cluster settings (k8s_config):
+#   k8s_deploy_token_kubectl            kubectl on the host (k8s_config.kubectl)
+#   k8s_deploy_token_kubeconfig         the admin kubeconfig kubectl uses (k8s_config.admin_kubeconfig)
+#   k8s_deploy_token_service_account    the account (k8s_config.deployer.service_account)
+#   k8s_deploy_token_namespace          its namespace (k8s_config.deployer.namespace)
+#   k8s_deploy_token_duration           how long the token lives (k8s_config.deployer.token_duration)
 # Output:
-#   k8s_deployer_token    the token is k8s_deployer_token.stdout, kept in memory only
+#   k8s_deploy_token_result             the token is k8s_deploy_token_result.stdout, kept in memory only; read it
+#                                       through base/enroll's k8s_deploy_access, never directly
 #
 # Usage, in the role's block, before the deploy user's block (it runs as root: keep it out of that block):
 #
 #   - name: Mint a deploy token
 #     ansible.builtin.import_role:
 #       name: k8s_deploy_token
+#
+#   - name: Deploy as the deploy user
+#     become: true
+#     become_user: "{{ k8s_config.deploy_user }}"
+#     module_defaults:
+#       group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+#     block: ...
 
 - name: Mint a short-lived token of the ServiceAccount {{ k8s_deploy_token_service_account }}
   ansible.builtin.command: >-
     {{ k8s_deploy_token_kubectl }} --kubeconfig {{ k8s_deploy_token_kubeconfig }}
     create token {{ k8s_deploy_token_service_account }}
     -n {{ k8s_deploy_token_namespace }} --duration={{ k8s_deploy_token_duration }}
-  register: k8s_deployer_token
+  register: k8s_deploy_token_result
   changed_when: false
   check_mode: false
   no_log: true

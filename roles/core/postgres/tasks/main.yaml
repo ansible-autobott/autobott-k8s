@@ -57,13 +57,14 @@
         k8s_postgres_name_pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z'
 
     # Its namespace, made before this role and refused to the autobott account (a namespace made by hand must carry the
-    # mark too). No deploy account: root applies everything here, so no RoleBinding check and no token.
+    # mark too), and claimed for this role (label autobott-k8s/owner=postgres). No deploy account: root applies
+    # everything here, so no RoleBinding check and no token.
     - name: Check the shared PostgreSQL's namespace
       ansible.builtin.import_role:
         name: k8s_deploy_ready
       vars:
         k8s_deploy_ready_namespace: "{{ k8s_postgres_config.namespace }}"
-        k8s_deploy_ready_access: "{{ k8s_admin_access }}"
+        k8s_deploy_ready_owner: postgres
         k8s_deploy_ready_service_account: ""
         k8s_deploy_ready_refused: true
 

@@ -1,12 +1,14 @@
 ---
-# Inputs of the deploy token helper. The defaults match a k3s host enrolled by base/enroll; a caller passes its own
-# values in the vars of its import when they differ (e.g. from k8s_config).
+# ============================================================================================================
+# Deploy token helper: inputs, set in the vars of the import (see the header of tasks/main.yaml)
+# ============================================================================================================
+# The defaults are base/enroll's cluster settings (k8s_config): a caller passes its own values only when they differ.
 
 # kubectl on the host, and the admin kubeconfig it uses to mint the token
-k8s_deploy_token_kubectl: /usr/local/bin/kubectl
-k8s_deploy_token_kubeconfig: /etc/rancher/k3s/k3s.yaml
+k8s_deploy_token_kubectl: "{{ k8s_config.kubectl }}"
+k8s_deploy_token_kubeconfig: "{{ k8s_config.admin_kubeconfig }}"
 
 # The ServiceAccount whose token is minted (the autobott account), its namespace, and how long the token lives
-k8s_deploy_token_namespace: autobott-system
-k8s_deploy_token_service_account: autobott
-k8s_deploy_token_duration: 1h
+k8s_deploy_token_service_account: "{{ k8s_config.deployer.service_account }}"
+k8s_deploy_token_namespace: "{{ k8s_config.deployer.namespace }}"
+k8s_deploy_token_duration: "{{ k8s_config.deployer.token_duration }}"

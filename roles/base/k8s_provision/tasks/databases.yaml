@@ -189,7 +189,8 @@
 
 - name: Mint a token of the autobott account
   when: k8s_provision_secret_docs | length > 0
-  ansible.builtin.import_tasks: token.yaml
+  ansible.builtin.import_role:
+    name: k8s_deploy_token
 
 # Before the apps: an app with a database finds its Secret when it starts
 - name: Apply the database Secrets as the deploy user

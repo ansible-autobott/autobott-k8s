@@ -5,8 +5,8 @@
 # The app's namespace, state and Pod Security are its services' in base/k8s_provision's list
 # (k8s_provision.services), and phase namespaces of base/k8s_provision created that namespace. This finds them, checks
 # the namespace is there and the autobott account works in it, then, while present, reserves the app's host
-# directories (the volumes helper, k8s_volumes) and mints the account's token (tasks/token.yaml). With absent, phase
-# namespaces deleted the namespace: nothing is left to do, and the app role deploys nothing.
+# directories (the volumes helper, k8s_volumes) and mints the account's token (the token helper, k8s_deploy_token).
+# With absent, phase namespaces deleted the namespace: nothing is left to do, and the app role deploys nothing.
 #
 # Inputs:
 #   k8s_provision_app_services      the names of the app's services (required, at least one); they must share one
@@ -21,7 +21,8 @@
 #   k8s_provision_app_namespace the namespace of the services
 #   k8s_provision_app_state     present, or absent when every service is absent (base/k8s_provision refuses a namespace
 #                                whose services disagree)
-#   k8s_deployer_token           the token (see tasks/token.yaml), while present
+#   k8s_deploy_token_result      the token (see the helper k8s_deploy_token), while present: read it through
+#                                base/enroll's k8s_deploy_access
 
 # Also set by base/enroll, but app roles can run alone (-t role_k8s_<app>)
 - name: Set merged k8s configuration
@@ -139,4 +140,5 @@
         k8s_volumes_list: "{{ k8s_provision_volumes }}"
 
     - name: Mint a token of the autobott account
-      ansible.builtin.import_tasks: token.yaml
+      ansible.builtin.import_role:
+        name: k8s_deploy_token
