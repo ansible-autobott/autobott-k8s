@@ -16,9 +16,9 @@ files of `base/k8s_provision` (by its bare name `k8s_provision`, with `tasks_fro
 | Role or task file | What it does | How it runs |
 |------|--------------|-------------|
 | `base/enroll` (this one) | The cluster settings and the two logins every role reads; checks that the host provides the access autobott-k8s deploys with; creates the `autobott` account the apps are deployed with | First role of the play |
-| `base/k8s_provision` | The services list (`k8s_provision.services`): the apps' namespaces, the account's access to them, their logins and databases on the shared PostgreSQL, Authelia's Middleware and the Ingresses (`roles/base/k8s_provision/About.md`) | Twice: phase `prepare` before Authelia and the apps, phase `finalize` last |
-| `base/k8s_provision`, `tasks_from: app` | For an app, finds its namespace from its service, reserves its host directories and mints a short-lived token (`roles/base/k8s_provision/Namespaces.md`) | Imported by every app role; `tasks_from: core_namespace` does the same for the namespace `core/postgres` names itself |
-| `base/_helpers`: `k8s_namespace`, `k8s_volumes` | The namespace helper creates or deletes one namespace, either with the account's access (an app's) or marked as refused to it (the shared PostgreSQL's); the volumes helper turns host directories into local PersistentVolumes reserved for one namespace. The header of each `tasks/main.yaml` lists its inputs | Imported by bare name by `base/k8s_provision`: phase `prepare` (one namespace at a time), `tasks_from: app` and `tasks_from: core_namespace` |
+| `base/k8s_provision` | The services list (`k8s_provision.services`): the apps' namespaces, the account's access to them, their logins and databases on the shared PostgreSQL, Authelia's Middleware and the Ingresses; and the namespaces only root deploys into (`k8s_provision.root_namespaces`: the shared PostgreSQL's), refused to the account (`roles/base/k8s_provision/defaults/main.yaml`) | Three times: phase `namespaces` right after this role (every namespace), phase `databases` after `core/postgres` (the logins, databases and their Secrets), phase `routes` last (the Middleware and the Ingresses) |
+| `base/k8s_provision`, `tasks_from: app` | For an app, finds its namespace from its service, reserves its host directories and mints a short-lived token (`roles/base/k8s_provision/tasks/app.yaml`) | Imported by every app role |
+| `base/_helpers`: `k8s_namespace`, `k8s_volumes`, `k8s_deploy_ready` | The namespace helper creates or deletes one namespace, either with the account's access (an app's) or marked as refused to it (the shared PostgreSQL's); the volumes helper turns host directories into local PersistentVolumes reserved for one namespace; the deploy-ready helper checks, before a role deploys, that its namespace is there with the right labels. The header of each `tasks/main.yaml` lists its inputs | Imported by bare name: `k8s_namespace` by `base/k8s_provision`'s phase `namespaces` (one namespace at a time), `k8s_volumes` by `tasks_from: app` and `core/postgres`, `k8s_deploy_ready` by `core/postgres` |
 | `base/k8s_provision`, `tasks_from: sso_guard` | Deletes the Ingresses of an app's namespace that reach it without Authelia's Middleware, before the app's own login goes off (see "Single sign-on") | Imported by `servarr/servarr`, and by `servarr/transmission`, `media/stash` and `media/xbvr` with `sso: true` |
 
 The other roles don't declare a dependency on this one: they read its defaults, which Ansible shares with every role
@@ -90,8 +90,8 @@ role hands every role its two logins. Both are defaults derived from the setting
   whole playbook, or `-t role_k8s_enroll` before an app role alone: an app role that runs alone doesn't create the account.
 
 What autobott-k8s still does on the host itself:
-- **One change:** root creates the app data folders behind the apps' local volumes ("Host directories" in
-  `roles/base/k8s_provision/Namespaces.md`).
+- **One change:** root creates the app data folders behind the apps' local volumes (the volumes helper,
+  `roles/base/_helpers/k8s_volumes/tasks/main.yaml`).
 - **A few reads:**
   - the check above;
   - the shared PostgreSQL's check for old data in its folder;
@@ -110,10 +110,10 @@ cluster's endpoint and CA with the same token. Still open for that:
 ## App deployment: the `autobott` account
 
 Ansible never deploys apps with the admin kubeconfig. This role creates the `autobott` account; for each service,
-`base/k8s_provision` (phase prepare) creates the namespace and binds the account to it. The app role then finds its
+`base/k8s_provision` (phase namespaces) creates the namespace and binds the account to it. The app role then finds its
 namespace with the same role (`tasks_from: app`), which mints a 1h token of the account, and applies its manifests as
 the deploy user with that token (`k8s_deploy_access`). What keeps the account from being root on the node, and how that
-was checked: `roles/base/k8s_provision/Namespaces.md`.
+was checked: the header of the namespace helper, `roles/base/_helpers/k8s_namespace/tasks/main.yaml`.
 
 ## App manifests
 
@@ -155,9 +155,9 @@ their own configuration have their own setting for it: Authelia's `cookies` (the
 The cluster's single sign-on is split in two. `web-base/authelia` installs Authelia (its About.md covers users, rules
 and cookies), in the namespace of its service (`authelia` in `k8s_provision.services`). `base/k8s_provision` puts the
 apps behind it: a service with `authelia: true` gets the Traefik forwardAuth Middleware, which that role creates in
-Authelia's namespace in its phase finalize (`roles/base/k8s_provision/About.md`). The app roles know nothing about it.
-There is no cluster setting for it any more (`k8s.sso` and `k8s_sso_middleware_ref` are gone): where Authelia runs is
-the `namespace` of its service.
+Authelia's namespace in its phase routes (`roles/base/k8s_provision/tasks/routes.yaml`). The app roles know nothing
+about it. There is no cluster setting for it any more (`k8s.sso` and `k8s_sso_middleware_ref` are gone): where Authelia
+runs is the `namespace` of its service.
 
 - **Root creates the Middleware:** the `autobott` account can't create Traefik Middlewares (Traefik's chart doesn't add
   its resources to the `admin` ClusterRole: `rbac.aggregateTo: []`), so `base/k8s_provision` applies it with the admin
@@ -167,7 +167,7 @@ the `namespace` of its service.
   domain.
 - **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
   requests go to whatever else answers the host (a catch-all such as the front page without a host, or Traefik's
-  404): the app is unreachable, and nothing says why. So `base/k8s_provision` (phase finalize) checks that Authelia's
+  404): the app is unreachable, and nothing says why. So `base/k8s_provision` (phase routes) checks that Authelia's
   Service exists before it routes anything, and fails the run when it doesn't: deploy Authelia first (`run_role_k8s_authelia: true`,
   tag `role_k8s_authelia`).
 - **No app without a login left open:** an app with no login of its own (the *arrs always; transmission, xbvr and
@@ -177,7 +177,7 @@ the `namespace` of its service.
   namespace has no NetworkPolicy) never answer any pod of the cluster. Before it applies the workload without its
   login, the app role deletes the Ingresses of its namespace that route to it without the Middleware (left from a run
   before its `sso` was on; `base/k8s_provision`, `tasks_from: sso_guard`). Its Ingress comes back last, from
-  `base/k8s_provision`'s phase finalize, behind Authelia: until then the app has no address, and the check above
+  `base/k8s_provision`'s phase routes, behind Authelia: until then the app has no address, and the check above
   refuses a service without `authelia: true`.
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<host>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
@@ -194,19 +194,21 @@ The `core/postgres` role deploys the cluster's shared PostgreSQL, in its own nam
 About.md covers the operator, the server, its limits and how apps reach it. An app that keeps its data in PostgreSQL
 gets a login and a database there, instead of a server of its own, from its service, like its address.
 
-- **The app's service asks for it:** `database: true` on the service (`roles/base/k8s_provision/About.md`,
-  "Databases"). `base/k8s_provision` makes, as root, a login and a database on the server, both named
-  `<namespace>-<name>`, as CloudNativePG objects next to it, and writes the connection details into the Secret
-  `<name>-database` in the app's namespace. The app role declares nothing. See `roles/webservices/zitadel` for the
-  pattern.
-- **The order of the run:** `base/k8s_provision`'s phase prepare runs after `core/postgres` and before the apps, and
-  waits until CloudNativePG has made the login and the database: the Secret is there when the app role runs.
+- **The app's service asks for it:** `database: true` on the service (`roles/base/k8s_provision/defaults/main.yaml`, and
+  the phase that makes them, `tasks/databases.yaml`). `base/k8s_provision` makes, as root, a login and a database on the
+  server, both named `<namespace>-<name>`, as CloudNativePG objects next to it, and writes the connection details into
+  the Secret `<name>-database` in the app's namespace. The app role declares nothing. See `roles/webservices/zitadel`
+  for the pattern.
+- **The order of the run:** `base/k8s_provision`'s phase namespaces makes the shared PostgreSQL's namespace before
+  `core/postgres`; its phase databases runs after `core/postgres` and before the apps, and waits until CloudNativePG
+  has made the login and the database: the Secret is there when the app role runs.
 - **The app connects** with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`
   from that Secret, over TLS (`sslmode=require`; the server's certificate isn't checked: the traffic never leaves the
   node). The server refuses a connection without TLS. The host is `<cluster>-rw.<namespace>.svc` on 5432. The app must
   support the server's PostgreSQL major version.
-- **What a new host needs:** `run_role_k8s_postgres: true`, and `database: true` on the app's service. No
-  password to set: `base/k8s_provision` makes one per login and keeps it next to the server.
+- **What a new host needs:** `run_role_k8s_postgres: true`, the shared PostgreSQL's namespace in
+  `k8s_provision.root_namespaces` (`- name: postgres`), and `database: true` on the app's service. No password to set:
+  `base/k8s_provision` makes one per login and keeps it next to the server.
 - **Each app reaches only its own database:** the login only gets into the database with its own name (`pg_hba`). The
   shared PostgreSQL's NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, and
   the app labels its pods with it. Anyone who can create pods can set that label, the `autobott` account too, so on the
@@ -215,11 +217,12 @@ gets a login and a database there, instead of a server of its own, from its serv
 - **Removing the app** (`state: absent` on its service) deletes the namespace with its Secret, and the objects of
   its login and database, but the login and the database stay in PostgreSQL (`retain`): deploying the app again
   takes them over, and the app finds its data.
-- **The `autobott` account never works in the shared PostgreSQL's namespace:** its role passes
-  `k8s_provision_ns_deployer: false`, so root doesn't bind the account there, mints no token and marks the namespace
-  (label `autobott-k8s/deployer=refused`), and the role applies its manifests as root. `base/k8s_provision`
+- **The `autobott` account never works in the shared PostgreSQL's namespace:** it is an entry of
+  `k8s_provision.root_namespaces`, so `base/k8s_provision` (phase namespaces) doesn't bind the account there and marks
+  the namespace (label `autobott-k8s/deployer=refused`). `core/postgres` checks that mark before it deploys (a
+  namespace made by hand must carry it too), mints no token and applies its manifests as root. `base/k8s_provision`
   refuses a marked namespace to every role that wants the account, and refuses the mark on a namespace the account
-  already works in. `base/k8s_provision` applies the logins and databases there as root for the same reason.
+  already works in. It applies the logins and databases there as root for the same reason.
 
 ## Limits
 

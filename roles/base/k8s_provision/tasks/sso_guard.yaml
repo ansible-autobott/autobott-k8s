@@ -6,14 +6,14 @@
 # Closes the way in to an app that is about to lose its own login: deletes the Ingresses of its namespace that route
 # to its Services without Authelia's Middleware, before the role applies the workload without the login. Such an
 # Ingress is left from a run before the app's sso was on, and it would route to the app without any login until
-# base/k8s_provision's phase finalize runs at the end of the play (or forever, if a role in between fails). Phase
-# finalize creates it again, with the Middleware, from the app's service (authelia: true); until then the app has no
+# base/k8s_provision's phase routes runs at the end of the play (or forever, if a role in between fails). Phase
+# routes creates it again, with the Middleware, from the app's service (authelia: true); until then the app has no
 # address.
 #
 # An Ingress counts as open when it routes to one of the Services and has no annotation
 # traefik.ingress.kubernetes.io/router.middlewares. Kept: the <name>-bypass Ingress of a service whose Ingress <name>
 # has that annotation: base/k8s_provision's bypass paths skip Authelia on purpose (authelia_except_paths), and deleting
-# them on every run would only take them down until phase finalize runs.
+# them on every run would only take them down until phase routes runs.
 #
 # Runs as whoever runs the role: the deploy user with the autobott account's token, which can list and delete the
 # Ingresses of the app's namespace. Also in check mode: there the deletes are only reported.

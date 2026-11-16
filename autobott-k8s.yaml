@@ -14,25 +14,33 @@
     # ===============  Base  =============== #
     # enrolls the cluster so the other roles can deploy to it (the settings and logins every role reads, checks the
     # host's access, creates the autobott account): first. Other roles also import task files of base/k8s_provision
-    # (tasks_from), outside its two entries below: app by every app role (its namespace, the account's key to it, its
-    # host directories), core_namespace by core/postgres, sso_guard by the apps whose login is Authelia's.
+    # (tasks_from), outside its three entries below: app by every app role (its namespace, the account's key to it, its
+    # host directories), sso_guard by the apps whose login is Authelia's.
     - base/enroll
+
+    # ===============  Provision: namespaces  =============== #
+    # every namespace the play deploys into, before any role deploys: those of the services (k8s_provision.services),
+    # with the autobott account's access to them, and those only root deploys into (k8s_provision.root_namespaces:
+    # the shared PostgreSQL's), refused to the account. Absent ones are deleted.
+    - role: base/k8s_provision
+      vars:
+        k8s_provision_phase: namespaces
 
     # ===============  Core  =============== #
     # cluster-wide software that other roles build on, installed by root; cert-manager makes the TLS certificates they
     # ask for
     - core/certmanager
-    # shared PostgreSQL (the CloudNativePG operator and its cluster): before the apps that keep their data in it, and
-    # before base/k8s_provision, which makes their logins and databases on it
+    # shared PostgreSQL (the CloudNativePG operator and its cluster), in the namespace made above: before the apps that
+    # keep their data in it, and before base/k8s_provision's databases phase, which makes their logins and databases on
+    # it
     - core/postgres
 
-    # ===============  Provision: prepare  =============== #
-    # the services of the inventory (k8s_provision.services), first phase: their namespaces (absent ones deleted), the
-    # autobott account's access to them, and the logins, databases and database Secrets of the apps on the shared
-    # PostgreSQL. Before Authelia and the apps, which deploy into those namespaces.
+    # ===============  Provision: databases  =============== #
+    # the logins, databases and database Secrets of the services with database: true, on the shared PostgreSQL. Before
+    # the apps: an app finds its Secret when it starts.
     - role: base/k8s_provision
       vars:
-        k8s_provision_phase: prepare
+        k8s_provision_phase: databases
 
     # ===============  Web Base  =============== #
     # single sign-on (Authelia only; its Middleware is base/k8s_provision's): before the apps that sit behind it
@@ -58,9 +66,9 @@
     - media/xbvr
     - media/romm
 
-    # ===============  Provision: finalize  =============== #
-    # the services of the inventory, second phase: Authelia's forwardAuth Middleware and the apps' addresses
-    # (Ingresses). Last, after the roles that install the apps: every Service an address routes to must exist.
+    # ===============  Provision: routes  =============== #
+    # Authelia's forwardAuth Middleware and the apps' addresses (Ingresses). Last, after the roles that install the
+    # apps: every Service an address routes to must exist.
     - role: base/k8s_provision
       vars:
-        k8s_provision_phase: finalize
+        k8s_provision_phase: routes

@@ -37,9 +37,9 @@ service (`name: zitadel`, `database: true`).
   `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` (a password
   `base/k8s_provision` makes once: nobody sets it). The service must be named `zitadel`: the role finds its namespace by
   that name and reads the Secret by name. The shared PostgreSQL's major version must stay in Zitadel's range: 14 to 18.
-  - **The order of the run:** phase prepare of `base/k8s_provision` runs before the apps and writes the Secret, so it is
-    there when this role applies Zitadel. The role checks that it is, and fails with a message that says to set
-    `database: true` on the service when it isn't (not in a dry run: a dry run of phase prepare writes nothing).
+  - **The order of the run:** phase databases of `base/k8s_provision` runs before the apps and writes the Secret, so it
+    is there when this role applies Zitadel. The role checks that it is, and fails with a message that says to set
+    `database: true` on the service when it isn't (not in a dry run: a dry run of phase databases writes nothing).
   - **How Zitadel gets it:** as environment variables, on the init container and on Zitadel itself, from one list in
     `templates/deployment.yaml.j2` (`ZITADEL_DATABASE_POSTGRES_HOST`, `_PORT`, `_DATABASE`, `_USER_USERNAME`,
     `_USER_PASSWORD`). They win over the configuration file, which keeps only the TLS mode of the login
@@ -91,8 +91,8 @@ service (`name: zitadel`, `database: true`).
 - **No usage reports:** Zitadel's service ping to zitadel.com is off.
 - **Not set up:** email. Zitadel sends verification and password-reset emails only once an SMTP server is set in the
   console. No Redis cache (Zitadel's default).
-- **Removing it:** set `state: absent` on its service: phase prepare deletes the namespace, with the pods, the Secrets
-  and the login UI's key. The database `zitadel-zitadel` and its login stay in the shared PostgreSQL: `base/k8s_provision`
+- **Removing it:** set `state: absent` on its service: phase namespaces deletes the namespace, with the pods, the
+  Secrets and the login UI's key. The database `zitadel-zitadel` and its login stay in the shared PostgreSQL: `base/k8s_provision`
   deletes the login's and the database's objects (they are `retain`, so the data stays). Set back to `present`,
   with the same masterkey, the service gets them again: `base/k8s_provision` takes the database over again (the login gets a new password) and Zitadel finds
   its instance. To give the database up for good, drop it by hand.

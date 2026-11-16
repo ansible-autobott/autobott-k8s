@@ -1,5 +1,5 @@
 ---
-# Phase finalize, last in the play, after the apps. Imported by tasks/main.yaml. The Ingresses of the enabled present
+# Phase routes, last in the play, after the apps. Imported by tasks/main.yaml. The Ingresses of the enabled present
 # services, and Authelia's forwardAuth Middleware for those behind it. Root looks at the cluster, deletes the Ingresses
 # no service renders any more and applies the Middleware (the autobott account can't create Traefik Middlewares); the
 # Ingresses are applied as the deploy user with the autobott account's token.
@@ -8,7 +8,7 @@
   module_defaults:
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   block:
-    # Phase prepare bound the account in every namespace of the list. Checked again: it applies the Ingresses, and
+    # Phase namespaces bound the account in every namespace of the list. Checked again: it applies the Ingresses, and
     # without the binding the run would fail after the prune.
     - name: Find the autobott account's binding in the namespaces of the services
       kubernetes.core.k8s_info:
@@ -32,7 +32,7 @@
         fail_msg: >-
           The autobott account isn't bound to admin in the namespace {{ item.item }} (RoleBinding
           {{ k8s_config.deployer.service_account }}), and the role applies the Ingresses as that account: run phase
-          prepare first (the play with the tag role_k8s_provision runs both phases).
+          namespaces first (the play with the tag role_k8s_provision runs every phase).
         quiet: true
       loop: "{{ k8s_provision_bindings.results }}"
       loop_control:
@@ -179,8 +179,6 @@
 - name: Mint a token of the autobott account
   when: k8s_provision_ingress_docs | length > 0
   ansible.builtin.import_tasks: token.yaml
-  vars:
-    k8s_provision_ns_deployer: true
 
 - name: Apply the Ingresses as the deploy user
   when: k8s_provision_ingress_docs | length > 0

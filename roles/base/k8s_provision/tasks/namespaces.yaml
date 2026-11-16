@@ -1,0 +1,153 @@
+---
+# Phase namespaces, right after base/enroll and before core: every namespace the play deploys into. Imported by
+# tasks/main.yaml.
+#   1. the namespaces of the services, with the autobott account's access to them (the apps deploy there as the deploy
+#      user), and the root namespaces (k8s_provision.root_namespaces, e.g. the shared PostgreSQL's), marked as refused
+#      to the account: only root deploys there
+#   2. absent ones deleted first, with everything in them and their PersistentVolumes (the host directories stay)
+# Nothing else: the logins and databases come in phase databases, after core/postgres, the Ingresses in phase routes.
+
+# One per namespace of the list: services of one namespace agree on state and pod_security (tasks/services.yaml), and
+# no service lives in a root namespace. Absent ones first: a namespace that goes frees its name and its host
+# directories before the others are made.
+- name: Set the namespaces to make or delete
+  ansible.builtin.set_fact:
+    k8s_provision_namespaces: >-
+      {%- set ns = namespace(list=[]) -%}
+      {%- for name in k8s_provision_services | map(attribute='namespace') | unique -%}
+      {%-   set first = k8s_provision_services | selectattr('namespace', 'equalto', name) | first -%}
+      {%-   set ns.list = ns.list + [{'name': name, 'state': first.state, 'pod_security': first.pod_security,
+                                      'deployer': true}] -%}
+      {%- endfor -%}
+      {%- for root in k8s_provision_root_namespaces -%}
+      {%-   set ns.list = ns.list + [{'name': root.name, 'state': root.state, 'pod_security': root.pod_security,
+                                      'deployer': false}] -%}
+      {%- endfor -%}
+      {{ ns.list | selectattr('state', 'equalto', 'absent') | list
+         + ns.list | selectattr('state', 'equalto', 'present') | list }}
+
+# The namespace helper checks each namespace again, but one at a time: here the run stops before the first one is
+# deleted or changed
+- name: Check the namespaces as root
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  block:
+    # Removing the shared PostgreSQL deletes its namespace with everything in it: not while a service still has a
+    # database on it. Its data stays in core/postgres's data_dir either way, which then keeps the PostgreSQL from being
+    # deployed again (core/postgres's check). First what the inventory says, then what the cluster holds: a
+    # CloudNativePG Database object with the label autobott-k8s/vhost next to the server, left by a service that lost
+    # its database in this run (phase databases deletes it later, after this phase has deleted the namespace) or that
+    # is gone from the list. A cluster without CloudNativePG has no Database type, and finds nothing.
+    - name: Before the shared PostgreSQL's namespace goes
+      when: >-
+        k8s_provision_root_namespaces | selectattr('name', 'equalto', k8s_provision_config.postgres.namespace)
+        | selectattr('state', 'equalto', 'absent') | list | length > 0
+      block:
+        - name: Fail if services still ask for a database on the shared PostgreSQL
+          ansible.builtin.assert:
+            that:
+              - k8s_provision_present | selectattr('database') | list | length == 0
+            fail_msg: >-
+              k8s_provision.root_namespaces deletes the shared PostgreSQL's namespace
+              {{ k8s_provision_config.postgres.namespace }} (state: absent), but these services still have
+              database: true: {{ k8s_provision_present | selectattr('database') | map(attribute='name') | join(', ') }}.
+              Take database: true off those services (or remove them from the list) first, in an earlier run (tag
+              role_k8s_provision), then remove the shared PostgreSQL.
+            quiet: true
+
+        - name: Find the databases that base/k8s_provision keeps on the shared PostgreSQL
+          kubernetes.core.k8s_info:
+            api_version: postgresql.cnpg.io/v1
+            kind: Database
+            namespace: "{{ k8s_provision_config.postgres.namespace }}"
+            label_selectors:
+              - autobott-k8s/vhost
+          register: k8s_provision_postgres_databases
+
+        - name: Fail if apps still have a database on the shared PostgreSQL
+          ansible.builtin.assert:
+            that:
+              - k8s_provision_postgres_databases.resources | length == 0
+            fail_msg: >-
+              k8s_provision.root_namespaces deletes the shared PostgreSQL's namespace
+              {{ k8s_provision_config.postgres.namespace }} (state: absent), but services still have a database on it:
+              {{ k8s_provision_postgres_databases.resources | map(attribute='metadata.name') | join(', ') }}. Take
+              database: true off those services (or remove them from the list) in an earlier run (tag
+              role_k8s_provision), which deletes these, then remove the shared PostgreSQL.
+            quiet: true
+
+    - name: Find the namespaces
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ item.name }}"
+      loop: "{{ k8s_provision_namespaces }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: k8s_provision_found
+
+    # Absent deletes everything in a namespace, and present gives it to the account or to root: never one someone else
+    # made. A service's namespace marked as refused to the account is a root namespace (the shared PostgreSQL's) that
+    # has no entry in root_namespaces, e.g. one made by hand.
+    - name: Fail if a namespace exists and autobott-k8s didn't create it, or a service's is refused to the account
+      ansible.builtin.assert:
+        that:
+          - k8s_provision_labels['app.kubernetes.io/managed-by'] | default('') == 'autobott-k8s'
+          - not item.item.deployer or k8s_provision_labels['autobott-k8s/deployer'] | default('') != 'refused'
+        fail_msg: >-
+          The namespace {{ item.item.name }} of k8s_provision.{{ 'services' if item.item.deployer else
+          'root_namespaces' }} already exists, and autobott-k8s didn't create it (no label
+          app.kubernetes.io/managed-by=autobott-k8s){{ ', or the autobott account must never work in it (label
+          autobott-k8s/deployer=refused)' if item.item.deployer else '' }}. Use another namespace or, if it really is
+          this one, label it: kubectl label namespace {{ item.item.name }} app.kubernetes.io/managed-by=autobott-k8s
+        quiet: true
+      loop: "{{ k8s_provision_found.results | selectattr('resources') | list }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      vars:
+        k8s_provision_labels: "{{ (item.resources | first).metadata.labels | default({}) }}"
+
+    - name: Find the autobott account's binding in the root namespaces
+      kubernetes.core.k8s_info:
+        api_version: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        namespace: "{{ item.name }}"
+        name: "{{ k8s_config.deployer.service_account }}"
+      loop: "{{ k8s_provision_namespaces | rejectattr('deployer') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: k8s_provision_root_bindings
+
+    # An app's namespace can't become a root namespace: the app could have left rights or pods in it that outlive the
+    # account's binding
+    - name: Fail if the autobott account works in a root namespace
+      ansible.builtin.assert:
+        that:
+          - item.resources | length == 0
+        fail_msg: >-
+          The autobott account works in the namespace {{ item.item.name }} of k8s_provision.root_namespaces (its
+          RoleBinding {{ k8s_config.deployer.service_account }} is there: an app's namespace?). Only root deploys into a
+          root namespace: use another one, or remove the app and its namespace first.
+        quiet: true
+      loop: "{{ k8s_provision_root_bindings.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+# deployer true: the autobott account's RoleBinding, and a namespace marked as refused to it fails. false: the mark
+# autobott-k8s/deployer=refused, no binding. apply: the helper's tasks get the role's tag, so that -t role_k8s_provision
+# runs them.
+- name: The namespaces
+  ansible.builtin.include_role:
+    name: k8s_namespace
+    apply:
+      tags:
+        - role_k8s_provision
+  loop: "{{ k8s_provision_namespaces }}"
+  loop_control:
+    loop_var: k8s_provision_namespace
+    label: "{{ k8s_provision_namespace.name }}: {{ k8s_provision_namespace.state }}"
+  vars:
+    k8s_namespace_name: "{{ k8s_provision_namespace.name }}"
+    k8s_namespace_state: "{{ k8s_provision_namespace.state }}"
+    k8s_namespace_pod_security: "{{ k8s_provision_namespace.pod_security }}"
+    k8s_namespace_deployer: "{{ k8s_provision_namespace.deployer }}"

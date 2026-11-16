@@ -14,17 +14,17 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
 
 - **One Authelia per cluster:** every protected app of the cluster shares it, so one login and one session cookie
   cover all the apps under the cookie's domain. On with `run_role_k8s_authelia` (default `false`). In
-  `autobott-k8s.yaml` it runs after `base/k8s_provision`'s phase prepare and before the apps.
+  `autobott-k8s.yaml` it runs after `base/k8s_provision`'s phases namespaces and databases, and before the apps.
 - **The Middleware and the Ingresses are `base/k8s_provision`'s:** the forwardAuth Middleware (it sends every request of
   a protected route to Authelia's Service, `http://authelia.<namespace>.svc.cluster.local:9091/api/authz/forward-auth`)
-  is created by that role (phase finalize), in this role's namespace, when a service has `authelia: true`. So is the
+  is created by that role (phase routes), in this role's namespace, when a service has `authelia: true`. So is the
   portal's Ingress: the service `authelia` of `k8s_provision.services`, with `https_only: true` and no
   `authelia: true` (the portal can't sit behind itself). Differences between apps (one or two factors, groups) are
   Authelia rules, not more Middlewares.
 - **The namespace is its service's:** Authelia runs in the `namespace` of its service, and `base/k8s_provision` puts the
   Middleware in the namespace of the same service, and names it after that in the Ingresses
   (`<namespace>-<name>@kubernetescrd`). One setting says where Authelia runs, so there is nothing to keep in sync: to
-  move Authelia, change its service's `namespace`. Phase finalize fails, before it routes anything, if Authelia's
+  move Authelia, change its service's `namespace`. Phase routes fails, before it routes anything, if Authelia's
   Service isn't there.
 - **Users from the inventory:** `users`, with the fields of the bare-OS `authelia.users` (`username`, `password`,
   `email`, `displayname`, `groups`, `disabled`, `salt`); the passwords go in the inventory secrets. The role hashes
@@ -73,7 +73,7 @@ directories: local PersistentVolumes"). Users and sessions are its own: nothing 
     ConfigMap and the Secret, so a change rolls the pod.
   - NetworkPolicy: only the ingress controller reaches port 9091. That covers the portal and the forwardAuth calls,
     which Traefik makes itself.
-- **Removing it:** set `state: absent` on its service: phase prepare deletes the namespace, with Authelia and the
+- **Removing it:** set `state: absent` on its service: phase namespaces deletes the namespace, with Authelia and the
   Middleware in it, and its PV (`data_dir` stays). Requests to the protected apps then never reach the app: Traefik
   drops a route whose Middleware is missing, and autobott's host-less catch-all answers. `base/k8s_provision` fails while
   services still say `authelia: true`: take them out, or deploy Authelia again.

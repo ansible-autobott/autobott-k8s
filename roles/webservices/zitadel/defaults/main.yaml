@@ -5,7 +5,7 @@
 # Zitadel (identity provider: users, organizations, OIDC and SAML) with its login UI, in its own namespace. A
 # standalone app with its own login, never behind Authelia: other apps sign in with it over OIDC or SAML. Its data
 # stays in the shared PostgreSQL (role core/postgres), in a database of its own that base/k8s_provision makes for its
-# service (name zitadel, database: true) in phase prepare, with the Secret zitadel-database that Zitadel reads. See
+# service (name zitadel, database: true) in phase databases, with the Secret zitadel-database that Zitadel reads. See
 # About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>

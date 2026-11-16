@@ -40,6 +40,20 @@ k8s_provision_services: >-
   {%- endfor -%}
   {{ ns.services }}
 
+# The defaults of the fields of a root namespace (see root_namespaces in defaults/main.yaml)
+k8s_provision_root_namespace_defaults:
+  state: present
+  pod_security: restricted
+
+# Every root namespace with its defaults filled in. A missing name stays empty here, and fails the checks of the role
+# (tasks/services.yaml).
+k8s_provision_root_namespaces: >-
+  {%- set ns = namespace(list=[]) -%}
+  {%- for root in k8s_provision_config.root_namespaces -%}
+  {%-   set ns.list = ns.list + [k8s_provision_root_namespace_defaults | combine({'name': ''}, root)] -%}
+  {%- endfor -%}
+  {{ ns.list }}
+
 # Authelia's namespace: the one of its service (authelia.service); empty while the list has no such service
 k8s_provision_authelia_namespace: >-
   {{ k8s_provision_services | selectattr('name', 'equalto', k8s_provision_config.authelia.service)

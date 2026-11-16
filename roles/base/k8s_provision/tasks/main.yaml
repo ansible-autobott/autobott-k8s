@@ -2,38 +2,45 @@
 # ============================================================================================================
 # Provision Role
 # ============================================================================================================
-# The services of the cluster, from one list in the inventory (k8s_provision.services), in two phases. The playbook
-# lists the role twice and sets k8s_provision_phase on each:
-#   prepare   (after core/postgres, before Authelia and the apps, tasks/prepare.yaml) the namespaces of the services,
-#             absent ones deleted, the autobott account's access to them, and the logins, databases and database
-#             Secrets of the services with database: true
-#   finalize  (last, tasks/finalize.yaml) Authelia's forwardAuth Middleware and the Ingresses of the services
+# The services of the cluster, from one list in the inventory (k8s_provision.services), and the namespaces only root
+# deploys into (k8s_provision.root_namespaces), in three phases. The playbook lists the role three times and sets
+# k8s_provision_phase on each:
+#   namespaces  (right after base/enroll, before core, tasks/namespaces.yaml) every namespace: the services' with the
+#               autobott account's access to them, the root namespaces (the shared PostgreSQL's) refused to it; absent
+#               ones deleted
+#   databases   (after core/postgres, before Authelia and the apps, tasks/databases.yaml) the logins, databases and
+#               database Secrets of the services with database: true
+#   routes      (last, tasks/routes.yaml) Authelia's forwardAuth Middleware and the Ingresses of the services
 # Every run checks the whole list first (tasks/services.yaml). Everything it makes in the apps' namespaces and next to
 # the shared PostgreSQL is owned by label (autobott-k8s/vhost: the name the role had before, kept so that existing
-# clusters keep their objects) and field manager (autobott-k8s): what no service renders any more is deleted. See
-# About.md.
+# clusters keep their objects) and field manager (autobott-k8s): what no service renders any more is deleted.
 
 - name: Provision the services
   tags:
     - role_k8s_provision
   when: run_role_k8s_provision | bool
   block:
-    - name: Fail if the phase is not prepare or finalize
+    - name: Fail if the phase is not namespaces, databases or routes
       ansible.builtin.assert:
         that:
-          - k8s_provision_phase in ['prepare', 'finalize']
+          - k8s_provision_phase in ['namespaces', 'databases', 'routes']
         fail_msg: >-
-          base/k8s_provision runs in two phases: list it in the playbook with vars k8s_provision_phase: prepare (after
-          core/postgres) and k8s_provision_phase: finalize (last), got '{{ k8s_provision_phase }}'.
+          base/k8s_provision runs in three phases: list it in the playbook three times, with vars k8s_provision_phase:
+          namespaces (right after base/enroll, before core), databases (after core/postgres, before Authelia and the
+          apps) and routes (last), got '{{ k8s_provision_phase }}'.
         quiet: true
 
     - name: The services, checked
       ansible.builtin.import_tasks: services.yaml
 
-    - name: Phase prepare
-      when: k8s_provision_phase == 'prepare'
-      ansible.builtin.import_tasks: prepare.yaml
+    - name: Phase namespaces
+      when: k8s_provision_phase == 'namespaces'
+      ansible.builtin.import_tasks: namespaces.yaml
 
-    - name: Phase finalize
-      when: k8s_provision_phase == 'finalize'
-      ansible.builtin.import_tasks: finalize.yaml
+    - name: Phase databases
+      when: k8s_provision_phase == 'databases'
+      ansible.builtin.import_tasks: databases.yaml
+
+    - name: Phase routes
+      when: k8s_provision_phase == 'routes'
+      ansible.builtin.import_tasks: routes.yaml

@@ -25,7 +25,7 @@ PersistentVolumes").
     NetworkPolicy, the same with or without `sso`). The role applies the NetworkPolicy first, so no pod runs before it
     is isolated. With `sso: true` it then deletes the Ingresses of the namespace that reach stash without Authelia's
     Middleware (left from a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress comes back
-    only from `base/k8s_provision` (phase finalize), at the end of the play, behind Authelia. Until then stash has no
+    only from `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then stash has no
     address (run `base/k8s_provision` too when you run this role alone). Stash's Deployment is the same with or
     without `sso`, and a login set in its own UI stays.
   - Clients that can't log in at the portal stop working: stash API clients (scripts and apps that call `/graphql`

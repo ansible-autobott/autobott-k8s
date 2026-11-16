@@ -3,11 +3,14 @@
 # Provision Role Defaults
 # ============================================================================================================
 # One list in the inventory says, for each service of the cluster, where it lives and what it gets: its namespace, its
-# addresses, whether Authelia stands in front of it, whether it has a database on the shared PostgreSQL. The role runs
-# twice in the play, in two phases (the playbook sets k8s_provision_phase):
-#   prepare   after core, before Authelia and the apps: the namespaces (absent ones deleted), the autobott account's
-#             access to them, and the logins, databases and database Secrets of the services with database: true
-#   finalize  last: Authelia's forwardAuth Middleware and the Ingresses
+# addresses, whether Authelia stands in front of it, whether it has a database on the shared PostgreSQL. A second list
+# names the namespaces only root deploys into (root_namespaces: the shared PostgreSQL's). The role runs three times in
+# the play, in three phases (the playbook sets k8s_provision_phase):
+#   namespaces  right after base/enroll, before core: every namespace of both lists (absent ones deleted), with the
+#               autobott account's access to the services' ones, the root ones refused to it
+#   databases   after core/postgres, before Authelia and the apps: the logins, databases and database Secrets of the
+#               services with database: true
+#   routes      last: Authelia's forwardAuth Middleware and the Ingresses
 # The app roles only install their app in the namespace of the service named after them (they import this role's
 # tasks/app.yaml, tasks_from: app). Like autobott's bare-OS vhosts role: explicit entries only, a service without an
 # entry has no namespace, no address and no database.
@@ -20,7 +23,7 @@
 # Role execution control
 run_role_k8s_provision: false
 
-# Set by the playbook on each of the role's two entries: prepare or finalize
+# Set by the playbook on each of the role's three entries: namespaces, databases or routes
 k8s_provision_phase: ""
 
 # User configuration override (will be merged with k8s_provision_defaults)
@@ -37,16 +40,32 @@ k8s_provision_defaults:
     middleware: forwardauth
 
   # Where the shared PostgreSQL runs (role core/postgres: its namespace and cluster settings), for the services with
-  # database: true
+  # database: true. Its namespace is made by phase namespaces from an entry of root_namespaces below, or by hand.
   postgres:
     namespace: postgres
     cluster: postgres
-  # Service: []
+
+  # The namespaces only root deploys into, with no service: a cluster-wide service's, such as the shared PostgreSQL's
+  # (core/postgres, which then finds its namespace ready). The autobott account never works in them: admin there could
+  # read every app's data. Phase namespaces makes each one, marked as refused to the account (label
+  # autobott-k8s/deployer=refused) and without its RoleBinding, before the roles that deploy into it. Each entry:
+  #   name          required: a DNS label (lowercase letters, digits and -) of at most 63 characters, unique, never a
+  #                 service's namespace, default, kube-*, the autobott account's, CloudNativePG's or cert-manager's
+  #   state         present (default); absent deletes the namespace with everything in it, and its PersistentVolumes
+  #                 (the host directories stay). Turn off the role that deploys into it too. Absent on the shared
+  #                 PostgreSQL's (postgres.namespace) is refused while a service has a database on it: take database:
+  #                 true off in an earlier run. An entry taken out of the list leaves its namespace alone
+  #   pod_security  restricted (default) or baseline: the Pod Security level of the namespace
+  # A role that deploys into a root namespace keeps its own namespace setting (k8s_postgres.namespace): write the same
+  # name in both, nothing checks that they agree. A namespace made by hand works too, with the labels
+  # app.kubernetes.io/managed-by=autobott-k8s and autobott-k8s/deployer=refused.
+  root_namespaces: []
+
   # One entry per service. Each entry:
   #   name                   required: unique in the list. The app role whose service it is finds it by this name (the
   #                          role's name; servarr's apps by their own names). Also the Ingress's name, and the default
   #                          Service of its paths
-  #   namespace              required: the service's namespace, made by phase prepare. Several services of one app
+  #   namespace              required: the service's namespace, made by phase namespaces. Several services of one app
   #                          may share one (servarr's); then they must agree on state and pod_security. Two app roles
   #                          never share one: the app role refuses it
   #   state                  present (default); absent deletes the namespace with everything in it, and its
@@ -86,20 +105,11 @@ k8s_provision_defaults:
 # Not inventory settings. See the header of each task file.
 
 # tasks_from: app (every app role): the names of the app's services, every service name it may find in its namespace
-# ([]: the services), and the host directories it mounts (see tasks/core_namespace.yaml)
+# ([]: the services), and the host directories it mounts (see the header of the volumes helper,
+# roles/base/_helpers/k8s_volumes/tasks/main.yaml)
 k8s_provision_app_services: []
 k8s_provision_app_owned: []
 k8s_provision_volumes: []
-
-# tasks_from: core_namespace (core/postgres), passed on to the namespace helper (k8s_namespace): the namespace, its Pod
-# Security level (baseline or restricted: "privileged" is refused, it would let the autobott account become root on the
-# node), present or absent, and false for a namespace the autobott account must never work in (the shared
-# PostgreSQL's): root doesn't bind the account to it and mints no token, so the role applies its manifests as root. The
-# phases set k8s_provision_ns_deployer: true for the token they mint (tasks/token.yaml).
-k8s_provision_ns_name: ""
-k8s_provision_ns_pod_security: baseline
-k8s_provision_ns_state: present
-k8s_provision_ns_deployer: true
 
 # tasks_from: sso_guard (the apps whose own login is off): the app's namespace and its Services without a login
 k8s_provision_sso_guard_namespace: ""

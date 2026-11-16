@@ -100,7 +100,7 @@
         group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
       block:
         # With sso the UI login goes off when the Deployment is applied: an Ingress left from a run without sso would
-        # route to it without any login until base/k8s_provision's phase finalize runs at the end of the play, which
+        # route to it without any login until base/k8s_provision's phase routes runs at the end of the play, which
         # creates it again behind Authelia
         - name: Close the Ingresses that reach xbvr without Authelia
           when: k8s_xbvr_config.sso

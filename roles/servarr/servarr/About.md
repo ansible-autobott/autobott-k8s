@@ -41,7 +41,7 @@ PersistentVolumes"). The apps sit behind the cluster's Authelia, without a login
     without `authelia: true`, so an app with no login can't be left open by a missing line. Before the Deployments,
     the role also deletes the Ingresses of the namespace that reach an app without Authelia's Middleware (left from
     before the role ran behind Authelia, or made by hand; `base/k8s_provision`, `tasks_from: sso_guard`).
-    `base/k8s_provision` (phase finalize) creates those of its services again, behind Authelia, at the end of the play. A `<name>-bypass` of a
+    `base/k8s_provision` (phase routes) creates those of its services again, behind Authelia, at the end of the play. A `<name>-bypass` of a
     service behind Authelia stays.
   - The apps' own login is off: `<APP>__AUTH__METHOD=External` (an auth proxy in front of the app) and
     `<APP>__AUTH__REQUIRED=Enabled`, from the environment. Everything else is set in the app's UI and stored in its
@@ -51,7 +51,7 @@ PersistentVolumes"). The apps sit behind the cluster's Authelia, without a login
     Authelia's Service exists before it routes anything, and fails the run otherwise.
   - `External` is safe because only Traefik reaches the apps from outside their namespace: the NetworkPolicies let
     in the ingress controller and the namespace's own pods, nothing else. The role applies them first. The Ingresses
-    come last, from `base/k8s_provision` (phase finalize), so no app is reachable before it is isolated and its service
+    come last, from `base/k8s_provision` (phase routes), so no app is reachable before it is isolated and its service
     puts it behind Authelia.
 - **Bypass paths:** the tools that call an app's API (scripts, other apps) send its API key and can't log in at
   Authelia's portal. They are the `authelia_except_paths` of the app's service, as in autobott's Caddy vhosts:

@@ -78,7 +78,7 @@
       block:
         # With sso stash counts as an app without a login of its own (it has none until one is set in its own UI): an
         # Ingress left from a run without sso would route to it without Authelia until base/k8s_provision's phase
-        # finalize runs at the end of the play, which creates it again behind Authelia
+        # routes runs at the end of the play, which creates it again behind Authelia
         - name: Close the Ingresses that reach stash without Authelia
           when: k8s_stash_config.sso
           ansible.builtin.import_role:

@@ -27,7 +27,7 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
     `sso`). The role applies the NetworkPolicy first, so no pod runs without its login before it is isolated. Before
     the Deployment it deletes the Ingresses of the namespace that reach XBVR without Authelia's Middleware (left from
     a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress comes back only from
-    `base/k8s_provision` (phase finalize), at the end of the play, behind Authelia. Until then XBVR has no address (run `base/k8s_provision` too when
+    `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then XBVR has no address (run `base/k8s_provision` too when
     you run this role alone). Turning `sso` off applies the Deployment, which brings the UI login back (when `ui` is
     set); take `authelia: true` off the service after that run.
   - Clients that can't log in at the portal stop working: the VR players on xbvr's `/deovr` and `/heresphere`

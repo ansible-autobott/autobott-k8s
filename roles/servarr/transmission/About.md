@@ -58,7 +58,7 @@ local PersistentVolumes (`roles/base/k8s_provision/Namespaces.md`, "Host directo
     login, as the *arrs need it. The role applies the NetworkPolicies first, so no pod runs without its login before it
     is isolated. Before the Deployment it deletes the Ingresses of the namespace that reach transmission without
     Authelia's Middleware (left from a run without `sso`; `base/k8s_provision`, `tasks_from: sso_guard`): an Ingress
-    comes back only from `base/k8s_provision` (phase finalize), at the end of the play, behind Authelia. Until then
+    comes back only from `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then
     transmission has no address (run `base/k8s_provision` too when you run this role alone). Turning `sso` off (the
     Deployment brings the RPC login back) and then taking `authelia: true` off the service keeps that order, as long as you run the role first;
     with the label gone, `base/k8s_provision` no longer insists on Authelia.

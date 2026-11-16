@@ -3,15 +3,16 @@
 # Provision: an app's namespace from its services (tasks_from: app, imported by every app role)
 # ============================================================================================================
 # The app's namespace, state and Pod Security are its services' in base/k8s_provision's list
-# (k8s_provision.services), and phase prepare of base/k8s_provision created that namespace. This finds them, checks
+# (k8s_provision.services), and phase namespaces of base/k8s_provision created that namespace. This finds them, checks
 # the namespace is there and the autobott account works in it, then, while present, reserves the app's host
 # directories (the volumes helper, k8s_volumes) and mints the account's token (tasks/token.yaml). With absent, phase
-# prepare deleted the namespace: nothing is left to do, and the app role deploys nothing.
+# namespaces deleted the namespace: nothing is left to do, and the app role deploys nothing.
 #
 # Inputs:
 #   k8s_provision_app_services      the names of the app's services (required, at least one); they must share one
 #                                namespace
-#   k8s_provision_volumes       host directories the app mounts (see the header of tasks/core_namespace.yaml)
+#   k8s_provision_volumes       host directories the app mounts (see the header of the volumes helper,
+#                                roles/base/_helpers/k8s_volumes/tasks/main.yaml)
 #   k8s_provision_app_owned         every service name the role may find in its namespace (default: the services above);
 #                                servarr passes all its apps, the absent ones too. A service of another app in the
 #                                namespace fails the run: one app role per namespace
@@ -112,9 +113,9 @@
         label: "{{ item.kind }}/{{ item.name }}"
       register: k8s_provision_app_provisioned
 
-    # Phase prepare of base/k8s_provision makes the namespace and the account's RoleBinding: without them the app can't
-    # deploy. In a dry run (--check) on a cluster that doesn't have the namespace yet, phase prepare only said it would
-    # create it, so the dry run stops here too.
+    # Phase namespaces of base/k8s_provision makes the namespace and the account's RoleBinding: without them the app
+    # can't deploy. In a dry run (--check) on a cluster that doesn't have the namespace yet, that phase only said it
+    # would create it, so the dry run stops here too.
     - name: Fail if base/k8s_provision didn't provision the namespace {{ k8s_provision_app_namespace }}
       ansible.builtin.assert:
         that:
@@ -126,7 +127,7 @@
         fail_msg: >-
           The namespace {{ k8s_provision_app_namespace }} of {{ k8s_provision_app_services | join(', ') }} is missing,
           or autobott-k8s didn't make it, or the autobott account doesn't work in it: run the play with the tag
-          role_k8s_provision first (its phase prepare provisions the namespaces of k8s_provision.services). A dry run
+          role_k8s_provision first (its phase namespaces provisions the namespaces of k8s_provision.services). A dry run
           (--check) can't go further while the namespace doesn't exist yet.
         quiet: true
 

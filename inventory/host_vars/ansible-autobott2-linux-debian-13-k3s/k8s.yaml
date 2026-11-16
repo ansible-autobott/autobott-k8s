@@ -19,8 +19,8 @@ k8s:
 # roles/core/certmanager.
 run_role_k8s_certmanager: true
 # One PostgreSQL for the apps that keep their data in it (Zitadel), run by the CloudNativePG operator, see
-# roles/core/postgres. Its data: /var/lib/autobott-k8s/postgres. The apps' logins and databases come from their
-# services below (database: true).
+# roles/core/postgres. Its namespace, postgres, comes from root_namespaces below. Its data:
+# /var/lib/autobott-k8s/postgres. The apps' logins and databases come from their services below (database: true).
 run_role_k8s_postgres: true
 
 #============================================================================================================
@@ -32,6 +32,10 @@ run_role_k8s_postgres: true
 # service's name; the *arrs are one service each, in one namespace.
 run_role_k8s_provision: true
 k8s_provision:
+  # the namespaces only root deploys into, refused to the autobott account: the shared PostgreSQL's (core/postgres
+  # above, k8s_postgres.namespace)
+  root_namespaces:
+    - name: postgres
   services:
     - name: samplecontent
       namespace: samplecontent

@@ -5,7 +5,7 @@
 # Zitadel with its login UI, in the namespace of its service (k8s_provision.services, name zitadel), and its data in
 # the shared PostgreSQL. Root mints a deployer token (base/k8s_provision, tasks_from: app); the manifests are then
 # applied as the unprivileged deploy user with that token. Its login and its database on the shared PostgreSQL are
-# base/k8s_provision's: its phase prepare writes them into the Secret zitadel-database (the service zitadel, with
+# base/k8s_provision's: its phase databases writes them into the Secret zitadel-database (the service zitadel, with
 # database: true) before this role runs. See About.md.
 
 - name: Main zitadel deployment
@@ -129,9 +129,9 @@
             k8s_zitadel_login_key: "{{ k8s_zitadel_login_key_new.stdout }}"
           no_log: true
 
-        # The Secret zitadel-database is base/k8s_provision's: its phase prepare writes it before the apps run, for the
-        # service zitadel with database: true. Without it Zitadel's pod would never start. no_log: the Secret holds the
-        # database password. Not in check mode: a dry run of phase prepare doesn't write it.
+        # The Secret zitadel-database is base/k8s_provision's: its phase databases writes it before the apps run, for
+        # the service zitadel with database: true. Without it Zitadel's pod would never start. no_log: the Secret holds
+        # the database password. Not in check mode: a dry run of phase databases doesn't write it.
         - name: Find the Secret with Zitadel's database login
           kubernetes.core.k8s_info:
             api_version: v1
@@ -149,7 +149,7 @@
             fail_msg: >-
               The Secret zitadel-database (Zitadel's database login) is missing in the namespace
               {{ k8s_provision_app_namespace }}: set database: true on the service zitadel (k8s_provision.services)
-              and run the play with the tag role_k8s_provision (its phase prepare makes it).
+              and run the play with the tag role_k8s_provision (its phase databases makes it).
             quiet: true
 
         # One template per resource kind, applied in the order of k8s_zitadel_manifests: the NetworkPolicies first, so

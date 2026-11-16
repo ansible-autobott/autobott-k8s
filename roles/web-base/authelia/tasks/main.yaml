@@ -5,7 +5,7 @@
 # The cluster's Authelia, in the namespace of its service (k8s_provision.services, name authelia). Root reserves the
 # data directory as a PersistentVolume and mints a deployer token (base/k8s_provision, tasks_from: app); the manifests
 # are then applied as the unprivileged deploy user with that token. The Ingress and the forwardAuth Middleware of the
-# protected apps are base/k8s_provision's (phase finalize). See About.md.
+# protected apps are base/k8s_provision's (phase routes). See About.md.
 
 - name: Main authelia deployment
   tags:

@@ -33,7 +33,7 @@ point for new ones: copy it without its service list (`show_services`, `https_po
   service (`hosts: []`) has no host: not listed.
 - **A new app is listed by its service:** nothing to add here; `link: false` keeps it off the page.
 - **The page reads the services, not the apps' switches:** a service whose app role is off still gets its namespace,
-  but `base/k8s_provision` (phase finalize) then fails on its missing Service. When you turn an app off, set
+  but `base/k8s_provision` (phase routes) then fails on its missing Service. When you turn an app off, set
   `enabled: false` on its service (its link goes too), or `state: absent` to remove the app.
 - **The list is the inventory's, as of this role's last run:** it shows the services, whether or not their apps'
   deployments went through. After adding a service and deploying its app alone (`-t role_k8s_<app>`), run this role
