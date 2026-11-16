@@ -7,9 +7,7 @@
 # databases), for the services with database: true, and each app gets a Secret that says how to reach its own.
 # PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
 #
-# The namespace is made before this role, by base/k8s_provision (phase namespaces) from an entry of
-# k8s_provision.root_namespaces, or by hand. Removing the PostgreSQL: state: absent on that entry, and
-# run_role_k8s_postgres: false (About.md, "Removing it"). This role has no state setting.
+# The role makes its own namespace, marked as refused to the autobott account, and with state: absent deletes it.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.
@@ -22,12 +20,17 @@ k8s_postgres: {}
 
 # Default configuration structure
 k8s_postgres_defaults:
+  # present, or absent to delete the shared PostgreSQL with its namespace and its PersistentVolume: refused while an
+  # app still has a database on it (take database: true off its service in an earlier run). data_dir stays, with the
+  # data of the apps, and so does the operator; deploying the PostgreSQL again is then refused while data_dir holds
+  # that data (About.md).
+  state: present
+
   # Namespace of the PostgreSQL, and its name (a CloudNativePG Cluster, which derives its Services and the data claim
-  # <cluster>-1 from it). Lowercase names of up to 50 letters, digits and '-'. The namespace must exist before this
-  # role runs, marked so that the autobott account never works in it (label autobott-k8s/deployer=refused): admin
-  # there could read every app's data. Write the same namespace in k8s_provision.root_namespaces (which makes it) and
-  # k8s_provision.postgres (where the databases go), and the same cluster in k8s_provision.postgres: nothing carries
-  # one setting to the others.
+  # <cluster>-1 from it). Lowercase names of up to 50 letters, digits and '-'. The role makes the namespace, marked so
+  # that the autobott account never works in it (label autobott-k8s/deployer=refused): admin there could read every
+  # app's data. Write the same namespace and cluster in k8s_provision.postgres (where the databases go): nothing
+  # carries one setting to the other.
   namespace: postgres
   cluster: postgres
 

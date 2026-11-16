@@ -12,9 +12,9 @@
 #          becomes admin in it, so the app role can deploy there as the unprivileged deploy user. Refused when the
 #          namespace is marked as refused to the account (label autobott-k8s/deployer=refused).
 #   false  the namespace of a cluster-wide service that applies everything as root, such as the shared PostgreSQL
-#          (default; base/k8s_provision, phase namespaces, from k8s_provision.root_namespaces). The autobott account
-#          never works in it: admin there could read every app's data. So the namespace gets the mark
-#          autobott-k8s/deployer=refused, and is refused when the account already works in it.
+#          (default; core/postgres, for its own namespace). The autobott account never works in it: admin there could
+#          read every app's data. So the namespace gets the mark autobott-k8s/deployer=refused, and is refused when the
+#          account already works in it.
 #
 # Inputs (defaults/main.yaml): k8s_namespace_name, k8s_namespace_pod_security, k8s_namespace_state,
 # k8s_namespace_deployer. Reads the cluster settings and the admin login of base/enroll. No token and no volumes: the

@@ -33,19 +33,17 @@ directory, reserved for the server as a local PersistentVolume.
 - **Root deploys all of it; the autobott account never works in the namespace:**
   - An admin of `k8s_postgres.namespace` could exec into PostgreSQL and read every app's data, and a token of the
     autobott account is admin in every namespace the account is bound to.
-  - So the namespace is a root namespace: `base/k8s_provision` makes it in its phase namespaces, before this role,
-    from an entry of `k8s_provision.root_namespaces` (not the services list). It marks the namespace (label
-    `autobott-k8s/deployer=refused`), doesn't bind the account to it, and refuses it to every role that wants the
-    account. The other way round, it refuses to make a root namespace of one the account already works in (an app's),
-    so whichever comes second fails. A namespace from before the mark gets it on the phase's next run.
-  - This role only checks the namespace before it changes anything (the `k8s_deploy_ready` helper, with
-    `k8s_deploy_ready_refused: true`): it must exist, carry `app.kubernetes.io/managed-by=autobott-k8s` and the mark.
-    A namespace made by hand works the same way, with those two labels (and `pod-security.kubernetes.io/enforce:
-    restricted`). Then it reserves its data directory (the `k8s_volumes` helper) and applies its manifests with the
-    admin kubeconfig (`k8s_admin_access`).
-  - Its namespace is written three times in the inventory: `k8s_postgres.namespace` (this role),
-    `k8s_provision.root_namespaces` (which makes it) and `k8s_provision.postgres.namespace` (where the logins and
-    databases go). Nothing checks that they agree, like Zitadel's `host` and its service.
+  - So the role makes its namespace itself, with the namespace helper (`roles/base/_helpers/k8s_namespace`) and
+    without the account (`k8s_namespace_deployer: false`). The helper marks the namespace (label
+    `autobott-k8s/deployer=refused`) and doesn't bind the account to it; with the account, it refuses a marked namespace
+    to every role. The other way round, it refuses this role a namespace the account already works in (an app's), so
+    whichever comes second fails. `base/k8s_provision` also refuses a service in `k8s_provision.postgres.namespace`,
+    before it changes anything. A namespace from before the mark gets it on this role's next run.
+  - Then it reserves its data directory (the `k8s_volumes` helper) and applies its manifests with the admin kubeconfig
+    (`k8s_admin_access`).
+  - Its namespace is written twice in the inventory: `k8s_postgres.namespace` (this role) and
+    `k8s_provision.postgres.namespace` (where the logins and databases go). Nothing checks that they agree, like
+    Zitadel's `host` and its service.
   - `base/k8s_provision` also refuses `cnpg-system` to every app by name (`k8s_postgres_operator_namespace`): the
     operator's ServiceAccount reaches every namespace's Secrets and pods. It does the same for `cert-manager`.
   - CNPG's resource types aren't in the `admin` ClusterRole either: its manifest adds none of them to it.
@@ -84,24 +82,18 @@ directory, reserved for the server as a local PersistentVolume.
   - A new major version upgrades the data in place (pg_upgrade), for every app at once.
 - **Settings:** `parameters` are postgresql.conf settings on top of CNPG's. The role passes them as strings, which is
   how CNPG takes them. Some restart PostgreSQL, and with it every app's connections.
-- **Removing it:** set `state: absent` on its entry of `k8s_provision.root_namespaces`, and
-  `run_role_k8s_postgres: false`. This role has no `state` setting any more, and fails while the inventory still sets
-  `k8s_postgres.state`: ignoring `absent` there would leave the PostgreSQL running.
-  - `base/k8s_provision` refuses it, in its phase namespaces and before it deletes anything, while a present service
-    still has `database: true`, or while the cluster still holds a CNPG `Database` object with the label
-    `autobott-k8s/vhost` in the namespace (left by a service that lost its database or left the list); the message
-    names them. Take `database: true` off those services first, in an earlier run: phase databases, which deletes those
-    objects, runs after the namespaces phase, so the change in the same run would come too late.
+- **Removing it:** `k8s_postgres.state: absent`.
+  - Refused, before anything changes, while the cluster still holds a CNPG `Database` object with the label
+    `autobott-k8s/vhost` in the namespace (one per service of `base/k8s_provision` with a database on it); the message
+    names them. Take `database: true` off those services first, in an earlier run: `base/k8s_provision`'s phase
+    databases, which deletes those objects, runs after this role, so the change in the same run would come too late.
+    Once the PostgreSQL is gone, a service with `database: true` fails that phase: it finds no server to put it on.
   - Otherwise it deletes the namespace, with the Cluster and its Secrets, and the PV. `data_dir` stays, and so does the
     operator: deleting CNPG's resource types would delete every CNPG object of the cluster. To remove the operator by
     hand, once no Cluster is left: `kubectl delete -f files/cnpg-1.30.1.yaml`.
   - Deploying it again is refused while `data_dir` holds the old data (next point).
-- **Upgrading from `k8s_postgres.state`:** before this change the role made its own namespace and had a `state`
-  setting. Remove `k8s_postgres.state` from the inventory and add the namespace to `k8s_provision.root_namespaces`
-  (`- name: postgres`). The namespace this role made before already carries both labels, so the role keeps working on
-  it even before the entry is added; the entry is what makes it on a new host.
 - **Refused, not handled: a new cluster over existing data.** This happens after a k3s reset, on a reinstalled host, or
-  when deploying again after its namespace was deleted. CNPG has no supported way to adopt a data directory: a new
+  when deploying again after `state: absent`. CNPG has no supported way to adopt a data directory: a new
   Cluster moves `data_dir/pgdata` aside (`pgdata_<time>`) and starts an empty server, so every app would come back to an
   empty database (checked on the VM). So when the Cluster doesn't exist but `data_dir/pgdata` does, the role fails the
   run before it changes anything, and the data stays where it is. The apps on it stay down until someone brings the data
@@ -158,7 +150,8 @@ refused, and a second run changes nothing.
 
 | Setting (`k8s_postgres.*`) | Default | Purpose |
 |----------------------------|---------|---------|
-| `namespace`, `cluster` | `postgres`, `postgres` | the server's namespace (made before this role: `k8s_provision.root_namespaces`, or by hand) and name; `base/k8s_provision` has its own copy (`k8s_provision.postgres`) |
+| `state` | `present` | `absent` deletes the server's namespace and PV (`data_dir` and the operator stay); refused while apps still have a database on it |
+| `namespace`, `cluster` | `postgres`, `postgres` | the server's namespace (made by this role) and name; `base/k8s_provision` has its own copy (`k8s_provision.postgres`) |
 | `version` | `18.6-standard-trixie` | image tag of `ghcr.io/cloudnative-pg/postgresql` |
 | `uid`, `gid` | `26`, `26` | user and group of PostgreSQL, owner of `data_dir` |
 | `data_dir` | `/var/lib/autobott-k8s/postgres` | PostgreSQL's data (the claim `<cluster>-1`) |

@@ -17,11 +17,11 @@ imports or reads `base/k8s_provision`:
 | Role or task file | What it does | How it runs |
 |------|--------------|-------------|
 | `base/enroll` (this one) | The cluster settings and the two logins every role reads; checks that the host provides the access autobott-k8s deploys with; creates the `autobott` account the apps are deployed with | First role of the play |
-| `base/k8s_provision` | The services list (`k8s_provision.services`): the apps' namespaces, the account's access to them, their logins and databases on the shared PostgreSQL, Authelia's Middleware and the Ingresses; and the namespaces only root deploys into (`k8s_provision.root_namespaces`: the shared PostgreSQL's), refused to the account (`roles/base/k8s_provision/defaults/main.yaml`) | Three times: phase `namespaces` right after this role (every namespace), phase `databases` after `core/postgres` (the logins, databases and their Secrets), phase `routes` last (the Middleware and the Ingresses) |
-| `base/_helpers/k8s_deploy_ready` | Before a role deploys: checks that its namespace (the role's own setting) is there with the right labels and the account's access, claims it for the role (label `autobott-k8s/owner`: one app role per namespace) and mints a short-lived token | Imported by every app role, and by `core/postgres` (no account, namespace refused to it) |
+| `base/k8s_provision` | The services list (`k8s_provision.services`): the apps' namespaces, the account's access to them, their logins and databases on the shared PostgreSQL, Authelia's Middleware and the Ingresses (`roles/base/k8s_provision/defaults/main.yaml`) | Three times: phase `namespaces` right after this role (the services' namespaces), phase `databases` after `core/postgres` (the logins, databases and their Secrets), phase `routes` last (the Middleware and the Ingresses) |
+| `base/_helpers/k8s_deploy_ready` | Before a role deploys: checks that its namespace (the role's own setting) is there with the right labels and the account's access, claims it for the role (label `autobott-k8s/owner`: one app role per namespace) and mints a short-lived token | Imported by every app role |
 | `base/_helpers/k8s_volumes` | Turns a role's host directories into local PersistentVolumes reserved for its namespace | Imported after `k8s_deploy_ready` by the app roles with host directories, and by `core/postgres` |
 | `base/_helpers/k8s_sso_guard` | Deletes the Ingresses of an app's namespace that reach it without Authelia's Middleware, before the app's own login goes off (see "Single sign-on") | Imported by `servarr/servarr`, and by `servarr/transmission`, `media/stash` and `media/xbvr` with `sso: true` |
-| `base/_helpers/k8s_namespace` | Creates or deletes one namespace, either with the account's access (an app's) or marked as refused to it (the shared PostgreSQL's) | Included by `base/k8s_provision`'s phase `namespaces`, once per namespace |
+| `base/_helpers/k8s_namespace` | Creates or deletes one namespace, either with the account's access (an app's) or marked as refused to it (the shared PostgreSQL's) | Included by `base/k8s_provision`'s phase `namespaces`, once per namespace; imported by `core/postgres` for its own |
 | `base/_helpers/k8s_deploy_token` | Mints the account's short-lived token, read through this role's `k8s_deploy_access` | Imported by `k8s_deploy_ready`, and by `base/k8s_provision`'s phases `databases` and `routes` |
 
 The header of each helper's `tasks/main.yaml` lists its inputs.
@@ -211,16 +211,15 @@ gets a login and a database there, instead of a server of its own, from its serv
   server, both named `<namespace>-<name>`, as CloudNativePG objects next to it, and writes the connection details into
   the Secret `<name>-database` in the app's namespace. The app role declares nothing. See `roles/webservices/zitadel`
   for the pattern.
-- **The order of the run:** `base/k8s_provision`'s phase namespaces makes the shared PostgreSQL's namespace before
-  `core/postgres`; its phase databases runs after `core/postgres` and before the apps, and waits until CloudNativePG
-  has made the login and the database: the Secret is there when the app role runs.
+- **The order of the run:** `core/postgres` makes its own namespace; `base/k8s_provision`'s phase databases runs
+  after it and before the apps, and waits until CloudNativePG has made the login and the database: the Secret is there
+  when the app role runs.
 - **The app connects** with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`
   from that Secret, over TLS (`sslmode=require`; the server's certificate isn't checked: the traffic never leaves the
   node). The server refuses a connection without TLS. The host is `<cluster>-rw.<namespace>.svc` on 5432. The app must
   support the server's PostgreSQL major version.
-- **What a new host needs:** `run_role_k8s_postgres: true`, the shared PostgreSQL's namespace in
-  `k8s_provision.root_namespaces` (`- name: postgres`), and `database: true` on the app's service. No password to set:
-  `base/k8s_provision` makes one per login and keeps it next to the server.
+- **What a new host needs:** `run_role_k8s_postgres: true`, and `database: true` on the app's service. No password to
+  set: `base/k8s_provision` makes one per login and keeps it next to the server.
 - **Each app reaches only its own database:** the login only gets into the database with its own name (`pg_hba`). The
   shared PostgreSQL's NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, and
   the app labels its pods with it. Anyone who can create pods can set that label, the `autobott` account too, so on the
@@ -229,12 +228,12 @@ gets a login and a database there, instead of a server of its own, from its serv
 - **Removing the app** (`state: absent` on its service) deletes the namespace with its Secret, and the objects of
   its login and database, but the login and the database stay in PostgreSQL (`retain`): deploying the app again
   takes them over, and the app finds its data.
-- **The `autobott` account never works in the shared PostgreSQL's namespace:** it is an entry of
-  `k8s_provision.root_namespaces`, so `base/k8s_provision` (phase namespaces) doesn't bind the account there and marks
-  the namespace (label `autobott-k8s/deployer=refused`). `core/postgres` checks that mark before it deploys (a
-  namespace made by hand must carry it too), mints no token and applies its manifests as root. `base/k8s_provision`
-  refuses a marked namespace to every role that wants the account, and refuses the mark on a namespace the account
-  already works in. It applies the logins and databases there as root for the same reason.
+- **The `autobott` account never works in the shared PostgreSQL's namespace:** `core/postgres` makes that namespace
+  itself with the namespace helper, without the account: it doesn't bind the account there and marks the namespace
+  (label `autobott-k8s/deployer=refused`), mints no token and applies its manifests as root. The helper refuses a
+  marked namespace to every role that wants the account, and refuses the mark on a namespace the account already works
+  in; `base/k8s_provision` refuses a service in that namespace (`k8s_provision.postgres.namespace`) before it changes
+  anything. It applies the logins and databases there as root for the same reason.
 
 ## Limits
 

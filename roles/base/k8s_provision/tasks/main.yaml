@@ -2,12 +2,10 @@
 # ============================================================================================================
 # Provision Role
 # ============================================================================================================
-# The services of the cluster, from one list in the inventory (k8s_provision.services), and the namespaces only root
-# deploys into (k8s_provision.root_namespaces), in three phases. The playbook lists the role three times and sets
-# k8s_provision_phase on each:
-#   namespaces  (right after base/enroll, before core, tasks/namespaces.yaml) every namespace: the services' with the
-#               autobott account's access to them, the root namespaces (the shared PostgreSQL's) refused to it; absent
-#               ones deleted
+# The services of the cluster, from one list in the inventory (k8s_provision.services), in three phases. The playbook
+# lists the role three times and sets k8s_provision_phase on each:
+#   namespaces  (right after base/enroll, before core, tasks/namespaces.yaml) the services' namespaces, with the
+#               autobott account's access to them; absent ones deleted
 #   databases   (after core/postgres, before Authelia and the apps, tasks/databases.yaml) the logins, databases and
 #               database Secrets of the services with database: true
 #   routes      (last, tasks/routes.yaml) Authelia's forwardAuth Middleware and the Ingresses of the services

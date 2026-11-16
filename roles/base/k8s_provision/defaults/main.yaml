@@ -3,11 +3,10 @@
 # Provision Role Defaults
 # ============================================================================================================
 # One list in the inventory says, for each service of the cluster, where it lives and what it gets: its namespace, its
-# addresses, whether Authelia stands in front of it, whether it has a database on the shared PostgreSQL. A second list
-# names the namespaces only root deploys into (root_namespaces: the shared PostgreSQL's). The role runs three times in
-# the play, in three phases (the playbook sets k8s_provision_phase):
-#   namespaces  right after base/enroll, before core: every namespace of both lists (absent ones deleted), with the
-#               autobott account's access to the services' ones, the root ones refused to it
+# addresses, whether Authelia stands in front of it, whether it has a database on the shared PostgreSQL. The role runs
+# three times in the play, in three phases (the playbook sets k8s_provision_phase):
+#   namespaces  right after base/enroll, before core: the services' namespaces (absent ones deleted), with the autobott
+#               account's access to them
 #   databases   after core/postgres, before Authelia and the apps: the logins, databases and database Secrets of the
 #               services with database: true
 #   routes      last: Authelia's forwardAuth Middleware and the Ingresses
@@ -43,26 +42,11 @@ k8s_provision_defaults:
     middleware: forwardauth
 
   # Where the shared PostgreSQL runs (role core/postgres: its namespace and cluster settings), for the services with
-  # database: true. Its namespace is made by phase namespaces from an entry of root_namespaces below, or by hand.
+  # database: true. core/postgres makes that namespace itself; no service may live in it (the autobott account never
+  # works there: admin in it could read every app's data).
   postgres:
     namespace: postgres
     cluster: postgres
-
-  # The namespaces only root deploys into, with no service: a cluster-wide service's, such as the shared PostgreSQL's
-  # (core/postgres, which then finds its namespace ready). The autobott account never works in them: admin there could
-  # read every app's data. Phase namespaces makes each one, marked as refused to the account (label
-  # autobott-k8s/deployer=refused) and without its RoleBinding, before the roles that deploy into it. Each entry:
-  #   name          required: a DNS label (lowercase letters, digits and -) of at most 63 characters, unique, never a
-  #                 service's namespace, default, kube-*, the autobott account's, CloudNativePG's or cert-manager's
-  #   state         present (default); absent deletes the namespace with everything in it, and its PersistentVolumes
-  #                 (the host directories stay). Turn off the role that deploys into it too. Absent on the shared
-  #                 PostgreSQL's (postgres.namespace) is refused while a service has a database on it: take database:
-  #                 true off in an earlier run. An entry taken out of the list leaves its namespace alone
-  #   pod_security  restricted (default) or baseline: the Pod Security level of the namespace
-  # A role that deploys into a root namespace keeps its own namespace setting (k8s_postgres.namespace): write the same
-  # name in both, nothing checks that they agree. A namespace made by hand works too, with the labels
-  # app.kubernetes.io/managed-by=autobott-k8s and autobott-k8s/deployer=refused.
-  root_namespaces: []
 
   # One entry per service. Each entry:
   #   name                   required: unique in the list. By convention the app role's name (servarr's apps by their

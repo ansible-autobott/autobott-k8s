@@ -22,15 +22,10 @@ k8s_deploy_ready_access: "{{ k8s_admin_access }}"
 k8s_deploy_ready_managed_by: autobott-k8s
 
 # The deploy account (a ServiceAccount): its name and namespace (base/enroll's autobott account). Its token is minted
-# with the token helper (k8s_deploy_token). "": no deploy account (a role that applies as root, such as core/postgres):
-# its RoleBinding isn't checked and no token is minted
+# with the token helper (k8s_deploy_token). "": no deploy account (a role that applies as root): its RoleBinding isn't
+# checked and no token is minted
 k8s_deploy_ready_service_account: "{{ k8s_config.deployer.service_account }}"
 k8s_deploy_ready_service_account_namespace: "{{ k8s_config.deployer.namespace }}"
 
 # The RoleBinding that lets the deploy account work in the app's namespace (default: named after the account)
 k8s_deploy_ready_rolebinding: "{{ k8s_deploy_ready_service_account }}"
-
-# true: a namespace only root deploys into (the shared PostgreSQL's), which must carry the mark
-# autobott-k8s/deployer=refused, so that the autobott account never works in it, also when an admin made it by hand.
-# Only without a deploy account (service_account "")
-k8s_deploy_ready_refused: false

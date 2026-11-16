@@ -9,7 +9,7 @@
 # No facts (base/enroll gathers the few it needs): a host with no role enabled is never contacted.
 #
 # The playbook is the one place that wires roles together: a role that needs another role's data declares an input,
-# and its entry here passes it (samplecontent's links). Every role deploys into a namespace of its own setting,
+# and its entry here passes it (samplecontent's links). Every app role deploys into a namespace of its own setting,
 # checked before it deploys (roles/base/_helpers/k8s_deploy_ready), whoever made it.
 - hosts: all
   become: true
@@ -19,13 +19,13 @@
     # enrolls the cluster so the other roles can deploy to it (the settings and logins every role reads, checks the
     # host's access, creates the autobott account): first. The roles then import the helpers of roles/base/_helpers
     # by their bare names: k8s_deploy_ready (their namespace checked and claimed, the account's key to it),
-    # k8s_volumes (their host directories), k8s_sso_guard (the apps whose login is Authelia's).
+    # k8s_volumes (their host directories), k8s_sso_guard (the apps whose login is Authelia's), k8s_namespace
+    # (provision's namespaces, and the shared PostgreSQL's own).
     - base/enroll
 
     # ===============  Provision: namespaces  =============== #
-    # every namespace the play deploys into, before any role deploys: those of the services (k8s_provision.services),
-    # with the autobott account's access to them, and those only root deploys into (k8s_provision.root_namespaces:
-    # the shared PostgreSQL's), refused to the account. Absent ones are deleted.
+    # the namespaces of the services (k8s_provision.services), before the apps deploy into them, with the autobott
+    # account's access to them. Absent ones are deleted.
     - role: base/k8s_provision
       vars:
         k8s_provision_phase: namespaces
@@ -34,9 +34,9 @@
     # cluster-wide software that other roles build on, installed by root; cert-manager makes the TLS certificates they
     # ask for
     - core/certmanager
-    # shared PostgreSQL (the CloudNativePG operator and its cluster), in the namespace made above: before the apps that
-    # keep their data in it, and before base/k8s_provision's databases phase, which makes their logins and databases on
-    # it
+    # shared PostgreSQL (the CloudNativePG operator and its cluster), in a namespace it makes itself, refused to the
+    # autobott account: before the apps that keep their data in it, and before base/k8s_provision's databases phase,
+    # which makes their logins and databases on it
     - core/postgres
 
     # ===============  Provision: databases  =============== #

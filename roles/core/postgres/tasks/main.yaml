@@ -4,10 +4,10 @@
 # ============================================================================================================
 # The CloudNativePG operator, and one PostgreSQL for every app that keeps its data there. All of it as root with the
 # admin kubeconfig (k8s_admin_access): the operator is cluster-wide, and the autobott account must never work in the
-# PostgreSQL's namespace (admin there could read every app's data). The namespace is made before this role, marked as
-# refused to the account: by base/k8s_provision (phase namespaces, from k8s_provision.root_namespaces) or by hand. The
-# apps' logins and databases are made after it by base/k8s_provision (phase databases), for its services with
-# database: true, as CloudNativePG objects next to the server. See About.md.
+# PostgreSQL's namespace (admin there could read every app's data). So the role makes that namespace itself, marked
+# as refused to the account (the namespace helper, without the account), and with state: absent deletes it. Every
+# check comes first, before anything changes. The apps' logins and databases are made after it by base/k8s_provision
+# (phase databases), for its services with database: true, as CloudNativePG objects next to the server. See About.md.
 
 - name: Main postgres deployment
   tags:
@@ -23,24 +23,12 @@
       ansible.builtin.set_fact:
         k8s_postgres_config: "{{ k8s_postgres_defaults | combine(k8s_postgres, recursive=true) }}"
 
-    # state is gone: the namespace, and with it the PostgreSQL, is base/k8s_provision's (k8s_provision.root_namespaces).
-    # Left in the inventory, state: absent would be ignored and the PostgreSQL would keep running.
-    - name: Fail if the inventory still sets k8s_postgres.state
-      ansible.builtin.assert:
-        that:
-          - k8s_postgres.state is not defined
-        fail_msg: >-
-          k8s_postgres.state is gone: the shared PostgreSQL's namespace now comes from base/k8s_provision. Remove
-          k8s_postgres.state, and add the namespace to k8s_provision.root_namespaces (name:
-          {{ k8s_postgres_config.namespace }}). To remove the shared PostgreSQL, set state: absent on that entry and
-          run_role_k8s_postgres: false (see roles/core/postgres/About.md, "Removing it").
-        quiet: true
-
     # The namespace and the cluster name are settings of this role; CloudNativePG derives longer names from the cluster's
     # (its Services, the data claim <cluster>-1).
     - name: Fail if a setting is not valid
       ansible.builtin.assert:
         that:
+          - k8s_postgres_config.state in ['present', 'absent']
           - k8s_postgres_config.namespace | string is match(k8s_postgres_name_pattern)
           - k8s_postgres_config.cluster | string is match(k8s_postgres_name_pattern)
           - k8s_postgres_config.version | default('', true) | string | length > 0
@@ -49,30 +37,50 @@
           - k8s_postgres_config.data_dir | string is match('/')
           - k8s_postgres_config.parameters is mapping
         fail_msg: >-
-          Check the shared PostgreSQL's settings: k8s_postgres.namespace and
+          Check the shared PostgreSQL's settings: k8s_postgres.state is present or absent; k8s_postgres.namespace and
           k8s_postgres.cluster are lowercase names of up to 50 letters, digits and '-'; k8s_postgres.version is an image
           tag; uid and gid are numbers; data_dir is an absolute path; parameters is a mapping.
         quiet: true
       vars:
         k8s_postgres_name_pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z'
 
-    # Its namespace, made before this role and refused to the autobott account (a namespace made by hand must carry the
-    # mark too), and claimed for this role (label autobott-k8s/owner=postgres). No deploy account: root applies
-    # everything here, so no RoleBinding check and no token.
-    - name: Check the shared PostgreSQL's namespace
-      ansible.builtin.import_role:
-        name: k8s_deploy_ready
-      vars:
-        k8s_deploy_ready_namespace: "{{ k8s_postgres_config.namespace }}"
-        k8s_deploy_ready_owner: postgres
-        k8s_deploy_ready_service_account: ""
-        k8s_deploy_ready_refused: true
+    # Removing the PostgreSQL deletes its namespace with everything in it: not while an app still has a database on it
+    # (a CloudNativePG Database object with the label autobott-k8s/vhost next to the server, made by base/k8s_provision
+    # for a service with database: true). The data of the databases stays in data_dir, which then keeps the
+    # PostgreSQL from being deployed again (the check below). A cluster without CloudNativePG has no Database type, and
+    # finds nothing.
+    - name: Find the databases that base/k8s_provision keeps on the shared PostgreSQL
+      when: k8s_postgres_config.state == 'absent'
+      module_defaults:
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+      kubernetes.core.k8s_info:
+        api_version: postgresql.cnpg.io/v1
+        kind: Database
+        namespace: "{{ k8s_postgres_config.namespace }}"
+        label_selectors:
+          - autobott-k8s/vhost
+      register: k8s_postgres_databases
+
+    # This role runs before base/k8s_provision's phase databases, which deletes those objects: taking the databases off
+    # in the same run would come too late
+    - name: Fail if apps still have a database on the shared PostgreSQL
+      when: k8s_postgres_config.state == 'absent'
+      ansible.builtin.assert:
+        that:
+          - k8s_postgres_databases.resources | length == 0
+        fail_msg: >-
+          k8s_postgres.state is absent, but apps still have a database on the shared PostgreSQL:
+          {{ k8s_postgres_databases.resources | map(attribute='metadata.name') | join(', ') }}. Take database: true off
+          their services in k8s_provision.services (or remove them from the list) first, in an earlier run (tag
+          role_k8s_provision), which deletes these, then remove the shared PostgreSQL.
+        quiet: true
 
     # A new Cluster on a data_dir that already holds PostgreSQL's data (after a k3s reset, on a reinstalled host, or
-    # deployed again after its namespace was deleted): CloudNativePG would move that data aside (pgdata_<time>) and
-    # start an empty server, and every app would come back to an empty database. Refused instead, before anything
-    # changes: the data stays where it is. A cluster without CloudNativePG finds no Cluster either.
+    # deployed again after state: absent): CloudNativePG would move that data aside (pgdata_<time>) and start an empty
+    # server, and every app would come back to an empty database. Refused instead, before anything changes: the data
+    # stays where it is. A cluster without CloudNativePG finds no Cluster either.
     - name: Find the shared PostgreSQL's cluster and the data it would start on
+      when: k8s_postgres_config.state == 'present'
       block:
         - name: Find the shared PostgreSQL's cluster
           module_defaults:
@@ -96,13 +104,27 @@
             fail_msg: >-
               {{ k8s_postgres_config.data_dir }}/pgdata holds the data of an earlier shared PostgreSQL, but its cluster
               {{ k8s_postgres_config.namespace }}/{{ k8s_postgres_config.cluster }} doesn't exist (a k3s reset, a
-              reinstalled host, or its namespace deleted before): CloudNativePG would move that data aside and start an
+              reinstalled host, or state: absent before): CloudNativePG would move that data aside and start an
               empty server. Bring the data back by hand (see About.md), or move it out of data_dir to start empty.
             quiet: true
+
+    # Without the autobott account: the namespace gets the mark autobott-k8s/deployer=refused and no RoleBinding, and
+    # the helper refuses a namespace the account already works in (an app's). Its checks come before it changes
+    # anything. absent deletes the namespace with the Cluster and its Secrets, then its PersistentVolume; data_dir and
+    # the operator stay.
+    - name: The shared PostgreSQL's namespace, without the autobott account
+      ansible.builtin.import_role:
+        name: k8s_namespace
+      vars:
+        k8s_namespace_name: "{{ k8s_postgres_config.namespace }}"
+        k8s_namespace_state: "{{ k8s_postgres_config.state }}"
+        k8s_namespace_pod_security: restricted
+        k8s_namespace_deployer: false
 
     # The claim that CloudNativePG creates for the instance, as a local PersistentVolume reserved for it. 0700, the mode
     # PostgreSQL's initdb gives its directories.
     - name: The shared PostgreSQL's data directory as a PersistentVolume
+      when: k8s_postgres_config.state == 'present'
       ansible.builtin.import_role:
         name: k8s_volumes
       vars:
@@ -115,6 +137,7 @@
             mode: "0700"
 
     - name: Install the CloudNativePG operator
+      when: k8s_postgres_config.state == 'present'
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
@@ -169,6 +192,7 @@
     # kind, the NetworkPolicies first, so no other pod ever reaches PostgreSQL. Retried: right after its install the
     # operator's webhook, which checks every Cluster, may not answer yet.
     - name: Deploy the shared PostgreSQL as root
+      when: k8s_postgres_config.state == 'present'
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:

@@ -1,7 +1,6 @@
 ---
-# The services and the root namespaces of the inventory, checked before anything touches the cluster, in every phase.
-# Imported by tasks/main.yaml. The services with their defaults filled in are k8s_provision_services, the root
-# namespaces k8s_provision_root_namespaces (vars/main.yaml).
+# The services of the inventory, checked before anything touches the cluster, in every phase. Imported by
+# tasks/main.yaml. The services with their defaults filled in are k8s_provision_services (vars/main.yaml).
 
 # Also set by base/enroll, but the role can run alone (-t role_k8s_provision)
 - name: Set merged k8s configuration
@@ -81,8 +80,10 @@
     quiet: true
 
 # The autobott account becomes admin in every namespace of the list, and absent deletes it: never a system namespace,
-# the account's own, CloudNativePG's, cert-manager's or the shared PostgreSQL's. The namespace helper (k8s_namespace)
-# refuses them too, but one namespace at a time: here the run stops before it changes anything.
+# the account's own, CloudNativePG's, cert-manager's or the shared PostgreSQL's (core/postgres makes that one itself,
+# refused to the account: admin there could read every app's data). The namespace helper (k8s_namespace) refuses them
+# too, but one namespace at a time, and the shared PostgreSQL's only once it exists: here the run stops before it
+# changes anything.
 - name: Fail if a service names a reserved namespace
   vars:
     k8s_provision_reserved: >-
@@ -97,64 +98,8 @@
       A service can't live in {{ k8s_provision_reserved | unique | join(', ') }}: not default, kube-*, the autobott
       account's namespace {{ k8s_config.deployer.namespace }}, CloudNativePG's {{ k8s_postgres_operator_namespace }},
       cert-manager's {{ k8s_certmanager_namespace }} or the shared PostgreSQL's
-      {{ k8s_provision_config.postgres.namespace }}. Give it a namespace of its own.
-    quiet: true
-
-# Root deploys into a root namespace, and absent deletes it: never a system namespace, the account's own,
-# CloudNativePG's or cert-manager's. The namespace helper (k8s_namespace) refuses them too, one namespace at a time.
-- name: Fail if a root namespace is malformed or reserved
-  ansible.builtin.assert:
-    that:
-      - k8s_provision_config.root_namespaces is sequence
-      - k8s_provision_config.root_namespaces is not string
-      - k8s_provision_config.root_namespaces is not mapping
-      - k8s_provision_root_malformed | length == 0
-    fail_msg: >-
-      k8s_provision.root_namespaces is a list of entries, each with a name (a DNS label: lowercase letters, digits and
-      -, at most 63 characters; not default, kube-*, the autobott account's namespace
-      {{ k8s_config.deployer.namespace }}, CloudNativePG's {{ k8s_postgres_operator_namespace }} or cert-manager's
-      {{ k8s_certmanager_namespace }}), a state (present or absent) and a pod_security (restricted or baseline). Got
-      {{ k8s_provision_config.root_namespaces | to_json }}.
-    quiet: true
-  vars:
-    k8s_provision_root_malformed: >-
-      {%- set ns = namespace(bad=[]) -%}
-      {%- for root in k8s_provision_root_namespaces -%}
-      {%-   if not (root.name is string and root.name is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
-                    and root.name | length <= 63 and root.name is not match('kube-')
-                    and root.name not in ['default', k8s_config.deployer.namespace, k8s_postgres_operator_namespace,
-                                          k8s_certmanager_namespace]
-                    and root.state in ['present', 'absent'] and root.pod_security in ['baseline', 'restricted']) -%}
-      {%-     set ns.bad = ns.bad + [root] -%}
-      {%-   endif -%}
-      {%- endfor -%}
-      {{ ns.bad }}
-
-- name: Fail if two root namespaces have the same name
-  vars:
-    k8s_provision_root_names: "{{ k8s_provision_root_namespaces | map(attribute='name') | list }}"
-  ansible.builtin.assert:
-    that:
-      - k8s_provision_root_names | length == k8s_provision_root_names | unique | length
-    fail_msg: >-
-      k8s_provision.root_namespaces names a namespace twice:
-      {% for n in k8s_provision_root_names | unique if k8s_provision_root_names.count(n) > 1 %}{{ n }} {% endfor %}
-    quiet: true
-
-# The autobott account becomes admin in a service's namespace; a root namespace is refused to it
-- name: Fail if a service lives in a root namespace
-  vars:
-    k8s_provision_in_root: >-
-      {{ k8s_provision_services | selectattr('namespace', 'in', k8s_provision_root_namespaces | map(attribute='name'))
-         | list }}
-  ansible.builtin.assert:
-    that:
-      - k8s_provision_in_root | length == 0
-    fail_msg: >-
-      These services live in a namespace of k8s_provision.root_namespaces, which only root deploys into (the autobott
-      account never works there):
-      {{ k8s_provision_in_root | map(attribute='name') | zip(k8s_provision_in_root | map(attribute='namespace'))
-         | map('join', ' in ') | join(', ') }}. Give each service a namespace of its own.
+      {{ k8s_provision_config.postgres.namespace }} (k8s_provision.postgres.namespace: only root deploys there, the
+      autobott account never works in it). Give it a namespace of its own.
     quiet: true
 
 # One namespace, one state and one Pod Security level: absent on one service would delete the others' too

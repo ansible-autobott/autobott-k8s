@@ -5,9 +5,7 @@
 # Before an app deploys, as root with the admin login: checks that the host's cluster is enrolled, that the app's
 # namespace exists and is active and was made by autobott-k8s (its label app.kubernetes.io/managed-by), and, with a
 # deploy account, that the account may work in it (its RoleBinding is there, and the namespace isn't marked
-# autobott-k8s/deployer=refused). Without a deploy account (a role that applies as root), with k8s_deploy_ready_refused
-# it checks the other way round: the namespace carries that mark, so the account never works in it. Fails with a
-# message that says what is missing.
+# autobott-k8s/deployer=refused). Fails with a message that says what is missing.
 #
 # One app role per namespace: with an owner (k8s_deploy_ready_owner, the role's name), the namespace carries the label
 # autobott-k8s/owner=<owner>. Two app roles in one namespace would wipe each other's PersistentVolumes (the volumes
@@ -36,8 +34,6 @@
 #                                               "": none, no RoleBinding check, no token)
 #   k8s_deploy_ready_service_account_namespace  its namespace (default k8s_config.deployer.namespace)
 #   k8s_deploy_ready_rolebinding                its RoleBinding in the app's namespace (default: the account's name)
-#   k8s_deploy_ready_refused                    true: the namespace must carry autobott-k8s/deployer=refused (default
-#                                               false; only without a deploy account)
 # Output:
 #   k8s_deploy_ready_found                      the k8s_info results: the Namespace, then the RoleBinding
 #   k8s_deploy_ready_claim                      the result of the claim (skipped when the owner already has it)
@@ -75,8 +71,7 @@
 #           namespace: "{{ k8s_myapp_config.namespace }}"
 #           ...
 #
-# A role that applies as root (core/postgres) passes k8s_deploy_ready_service_account: "" and, for a namespace the
-# account must never work in, k8s_deploy_ready_refused: true.
+# A role that applies as root passes k8s_deploy_ready_service_account: "": no RoleBinding check and no token.
 
 - name: Fail if this host's cluster is not enrolled
   ansible.builtin.assert:
@@ -91,12 +86,10 @@
   ansible.builtin.assert:
     that:
       - k8s_deploy_ready_namespace | length > 0
-      - not (k8s_deploy_ready_refused | bool and k8s_deploy_ready_service_account | length > 0)
       - k8s_deploy_ready_owner is match('^([A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)?\Z')
     fail_msg: >-
-      k8s_deploy_ready_namespace must name the app's namespace (got '{{ k8s_deploy_ready_namespace }}'),
-      k8s_deploy_ready_refused (a namespace no deploy account works in) goes with k8s_deploy_ready_service_account: "",
-      and k8s_deploy_ready_owner is a role name usable as a label value (got '{{ k8s_deploy_ready_owner }}').
+      k8s_deploy_ready_namespace must name the app's namespace (got '{{ k8s_deploy_ready_namespace }}'), and
+      k8s_deploy_ready_owner is a role name usable as a label value (got '{{ k8s_deploy_ready_owner }}').
     quiet: true
 
 - name: Check the namespace {{ k8s_deploy_ready_namespace }}
@@ -130,29 +123,24 @@
           - >-
             k8s_deploy_ready_managed_by | length == 0
             or k8s_deploy_ready_labels['app.kubernetes.io/managed-by'] | default('') == k8s_deploy_ready_managed_by
-          - >-
-            not k8s_deploy_ready_refused | bool
-            or k8s_deploy_ready_labels['autobott-k8s/deployer'] | default('') == 'refused'
         fail_msg: >-
           The namespace {{ k8s_deploy_ready_namespace }}
           {% if k8s_deploy_ready_ns | length == 0 %}doesn't exist{% elif k8s_deploy_ready_ns.status.phase | default('')
           != 'Active' %}is {{ k8s_deploy_ready_ns.status.phase | default('not active') }}{% else %}lacks the label(s)
           {{ k8s_deploy_ready_wanted | reject('in', k8s_deploy_ready_have) | join(', ') }}{% endif %}. Make it with
-          base/k8s_provision: add it to {{ k8s_deploy_ready_list }} and run its namespaces phase (tag
+          base/k8s_provision: add it to k8s_provision.services and run its namespaces phase (tag
           role_k8s_provision), before this role; or create or label it by hand{{ (' with the labels '
           ~ k8s_deploy_ready_wanted | join(' and ')) if k8s_deploy_ready_wanted else '' }}.{% if k8s_deploy_ready_ns
-          | length == 0 %} Or, if its {{ 'entry' if k8s_deploy_ready_refused | bool else 'service' }} in
-          {{ k8s_deploy_ready_list }} is state: absent, turn this role off (run_role_k8s_{{ k8s_deploy_ready_owner
-          or '<role>' }}: false). A dry run (--check) can't go further while the namespace doesn't exist yet.{% endif %}
+          | length == 0 %} Or, if its service in k8s_provision.services is state: absent, turn this role off
+          (run_role_k8s_{{ k8s_deploy_ready_owner or '<role>' }}: false). A dry run (--check) can't go further while
+          the namespace doesn't exist yet.{% endif %}
         quiet: true
       vars:
-        k8s_deploy_ready_list: >-
-          {{ 'k8s_provision.root_namespaces' if k8s_deploy_ready_refused | bool else 'k8s_provision.services' }}
         # The labels the checks want, and those the namespace has, as key=value, for the message
         k8s_deploy_ready_have: "{{ k8s_deploy_ready_labels.items() | map('join', '=') | list }}"
         k8s_deploy_ready_wanted: >-
-          {{ (['app.kubernetes.io/managed-by=' ~ k8s_deploy_ready_managed_by] if k8s_deploy_ready_managed_by | length > 0
-              else []) + (['autobott-k8s/deployer=refused'] if k8s_deploy_ready_refused | bool else []) }}
+          {{ ['app.kubernetes.io/managed-by=' ~ k8s_deploy_ready_managed_by] if k8s_deploy_ready_managed_by | length > 0
+             else [] }}
 
     - name: Fail if the deploy account can't work in the namespace
       when: k8s_deploy_ready_service_account | length > 0
