@@ -17,7 +17,7 @@ clusters.
 * per app: its own namespace, with Pod Security enforced and no API tokens in its pods
 * deployments as root with the cluster's admin kubeconfig, each app into its own namespace, claimed for its role
 * dry runs with the diff of every changed resource (`--check --diff`)
-* one list of the services in the inventory (the `foundation/provision` role), like AutoBott's vhosts: per service its
+* one list of the services in the inventory (the `provisioning` roles), like AutoBott's vhosts: per service its
   namespace, its addresses (one Ingress per service), and a login and database of its own on the shared PostgreSQL
   where it asks for one. The app roles only install the apps, each into the namespace of its own setting, which they
   check first; `state: absent` on a service, with its app role off, removes its app
@@ -31,7 +31,7 @@ clusters.
 * Zitadel, an identity provider (OIDC, SAML) with its own login, its data in the shared PostgreSQL, for the apps that
   sign in with it
 * the media apps of AutoBott's servarr roles: the *arrs (sonarr, radarr, lidarr, whisparr, prowlarr) together in the
-  `servarr` namespace, and transmission, jellyfin, kavita, stash, xbvr and romm each in a namespace of its own. Their
+  `servarr` namespace, and transmission and jellyfin each in a namespace of its own. Their
   data stays in host directories, shared with Samba and between the apps through Unix permissions
 
 ### This is for you if:

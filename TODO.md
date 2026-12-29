@@ -77,7 +77,7 @@ and `todo list --json` cover the common actions — run `todo --help`.
 # Parked one-liners
 
 - [ ] Write \\Z instead of \Z in two Jinja regex literals
-  roles/foundation/provision/tasks/services.yaml (the name, host and path checks of a service) and roles/foundation/authelia/tasks/main.yaml:75 (salts). Works today; a stricter future Python or Jinja would make the checks refuse valid input (fails closed).
+  roles/foundation/_helpers/k8s_services/tasks/main.yaml (the name, host and path checks of a service) and roles/foundation/authelia/tasks/main.yaml:75 (salts). Works today; a stricter future Python or Jinja would make the checks refuse valid input (fails closed).
 
 # Servarr
 
@@ -90,17 +90,17 @@ and `todo list --json` cover the common actions — run `todo --help`.
 - [x] Merge k8s_config in one place
   Done 2026-12-28: k8s_config lives only in group_vars/all/k8s.yaml next to the playbook; the "Set merged k8s configuration" set_facts are gone.
 - [ ] Use \Z in the other $-anchored asserts
-  $ also matches before a trailing newline: the umask checks of the servarr and media roles, transmission's cleanup name and days, romm's db_pass, the volume names (roles/foundation/provision/tasks/volumes.yaml:34). The authelia_except_paths regex of foundation/provision also accepts // and /./ (harmless: the API server rejects them, or Traefik's path cleaning means they never match).
+  $ also matches before a trailing newline: the umask checks of servarr, transmission and jellyfin, transmission's cleanup name and days, the volume names (roles/provisioning/ (before the split) tasks/volumes.yaml:34). The authelia_except_paths regex of provisioning also accepts // and /./ (harmless: the API server rejects them, or Traefik's path cleaning means they never match).
 - [ ] Skip the required-setting asserts when the app's service is absent
-  Authelia's (secrets, users, cookies, rules), romm's db_pass and app_secret, zitadel's secrets and first admin's password, and transmission's RPC password are checked before the app role finds its service's state (k8s_provision_app_state), so an app's settings must stay in the inventory, and its role on, while its service is absent. The namespace itself goes in foundation/provision's phase prepare, without the app role.
+  Authelia's (secrets, users, cookies, rules), zitadel's secrets and first admin's password, and transmission's RPC password are checked before the app role finds its service's state (k8s_provision_app_state), so an app's settings must stay in the inventory, and its role on, while its service is absent. The namespace itself goes in `provisioning/databases`, without the app role.
 - [ ] Apply the NetworkPolicy first in the roles without SSO
-  jellyfin, kavita, romm and samplecontent apply it last, after their workload (their Ingress comes from foundation/provision's phase finalize, at the end of the run), so their first pods are not isolated for a moment. The usage example in the roles/foundation/provision/tasks/core_namespace.yaml header has the same order, which an app without a login of its own must not copy.
+  jellyfin and samplecontent apply it last, after their workload (their Ingress comes from provisioning/routes, at the end of the run), so their first pods are not isolated for a moment. The usage example in the roles/provisioning/ (before the split) tasks/core_namespace.yaml header has the same order, which an app without a login of its own must not copy.
 - [ ] Make the first --check on a fresh host work
-  Pre-existing, every role: the dry runs are server-side and reject objects in a namespace that doesn't exist yet (Authelia's first enablement too), and shared directories that another role would create fail the check. Since foundation/provision (2026-11-14) an app role's dry run stops at its tasks_from: app import (roles/foundation/provision/tasks/app.yaml) when its namespace doesn't exist yet, with a message that says so.
+  Pre-existing, every role: the dry runs are server-side and reject objects in a namespace that doesn't exist yet (Authelia's first enablement too), and shared directories that another role would create fail the check. Since provisioning (2026-11-14) an app role's dry run stops at its tasks_from: app import (roles/provisioning/ (before the split) tasks/app.yaml) when its namespace doesn't exist yet, with a message that says so.
 - [ ] Restart the pods when a Secret changes
-  Only authelia, samplecontent and zitadel have a checksum annotation. Transmission, romm and xbvr need a manual restart, and until then transmission's cleanup silently finds nothing to clean.
+  Only authelia, samplecontent and zitadel have a checksum annotation. Transmission needs a manual restart, and until then transmission's cleanup silently finds nothing to clean.
 - [ ] Keep app namespaces from publishing host ports
-  From the k3s review in autobott (its TODO [5]): an app template can create NodePort and LoadBalancer Services, which ServiceLB and kube-proxy publish on the node before UFW sees the traffic. Since 2026-12-28 every role deploys as root, so nothing in the cluster stops it. A ResourceQuota per app namespace with services.loadbalancers: "0" and services.nodeports: "0" (the namespace helper, roles/core/_helpers/k8s_namespace) still catches it by mistake. The other half (spec.externalIPs, the DenyServiceExternalIPs admission plugin) belongs to the k3s role.
+  From the k3s review in autobott (its TODO [5]): an app template can create NodePort and LoadBalancer Services, which ServiceLB and kube-proxy publish on the node before UFW sees the traffic. Since 2026-12-28 every role deploys as root, so nothing in the cluster stops it. A ResourceQuota per app namespace with services.loadbalancers: "0" and services.nodeports: "0" (the namespace helper, roles/foundation/_helpers/k8s_namespace) still catches it by mistake. The other half (spec.externalIPs, the DenyServiceExternalIPs admission plugin) belongs to the k3s role.
 - [ ] Drop the one-time cleanups of the access split
   In the release after next: in autobott's k3s role the two tasks that remove kubeops and /etc/autobott-k8s.
 - [ ] autobott's k3s role: drop what only the deploy token needed
@@ -122,26 +122,24 @@ and `todo list --json` cover the common actions — run `todo --help`.
 - [ ] Transmission cleanup: stop hiding RPC errors
   files/transmission-cleanup.sh:31: the || true turns a failed RPC call (e.g. a wrong password) into nothing to clean. Pre-existing, from autobott's script.
 - [ ] whisparr config-xml init script: handle self-closing and multi-line elements
-  Its sed only rewrites <Key>value</Key> on one line (roles/servarr/servarr/templates/deployment.yaml.j2:36-50). Whisparr never writes the other forms, only a hand-edited config.xml has them, and the app stays behind Authelia either way.
+  Its sed only rewrites <Key>value</Key> on one line (roles/services/servarr/templates/deployment.yaml.j2:36-50). Whisparr never writes the other forms, only a hand-edited config.xml has them, and the app stays behind Authelia either way.
 - [ ] The *arrs can't hardlink between the downloads and media claims
   Separate mounts. It doesn't matter on athena, where they're on different pools.
-- [ ] Jellyfin and kavita: a migrated config with a non-default port won't match the fixed ports
-  containerPort 8096 (jellyfin) and 5000 (kavita).
-- [ ] romm: the media group can't write at the library's top level
-  Root creates the data directory and its subdirectories mode 0750 (roles/media/romm/tasks/main.yaml:61).
+- [ ] Jellyfin: a migrated config with a non-default port won't match the fixed port
+  containerPort 8096.
 
 ## Shared PostgreSQL
 
 - [ ] Backup and restore strategy for the shared PostgreSQL
   Nothing backs it up yet (roles/foundation/postgres/About.md; design D4 in docs/superpowers/specs/2026-11-02-shared-postgres-design.md), and a copy of a running PostgreSQL's data folder may not restore. Options: CNPG's backups to S3-style storage (Barman Cloud plugin), or a nightly dump into a host folder that goback picks up. The restore must also cover autobott's k3s-reset.sh, a reinstalled host with the data disks kept, and deploying the shared PostgreSQL again after state: absent: CNPG can't adopt an existing data folder (a new cluster moves data_dir/pgdata aside and starts empty, checked on the VM), so the role refuses to deploy while data_dir/pgdata exists without its cluster. The Postgres apps then stay down with their data intact, and the run stops at the shared server's role (turn it and its apps off to bring the other apps back). Recovery by hand until then, outlined in the role's About.md: move pgdata away, deploy the server alone, load the old databases from a temporary PostgreSQL on the moved folder (pg_dumpall), then deploy the apps. Ignored for now (2026-11-03).
 - [ ] Shared PostgreSQL: a connection limit per app
-  Each app's login has no connection limit, so an app that leaks connections can use up the server's max_connections (CNPG's default: 100) and cut every other app off. The logins are CNPG DatabaseRole objects now (foundation/provision makes them), and that type has a connectionLimit field: add it to the service (e.g. database_connection_limit) or set one default for all. From the review of 2026-11-03.
-- [ ] Run foundation/provision's databases on the VM (replaced db-operator, 2026-11-14)
-  Never run on a cluster yet. On the VM, which still has db-operator: deploy, check that phase prepare takes zitadel-zitadel over (DatabaseRole and Database applied, the database's owner is the login), Zitadel starts, pg_stat_ssl shows TLS and a connection without TLS is refused (hostssl), a second run and --check --diff change nothing. Then remove db-operator by hand (roles/foundation/postgres/About.md, "Upgrading a cluster that ran db-operator"). Also: a fresh Zitadel deploy (phase prepare writes its Secret before Zitadel runs), a service turning database off (objects and Secrets pruned, data kept), and foundation/postgres state: absent refused while a service has a database.
-- [ ] Verify foundation/provision on the VM (2026-11-14, replaced web-base/vhosts)
-  The steps of Task 6 of docs/superpowers/plans/2026-11-14-base-provision.md: --check --diff on the VM as deployed by vhosts, then the real run twice (second changed=0), state: absent on jellyfin's service and back, an app role alone before phase prepare (the message of tasks/app.yaml), two services of one namespace that disagree, a service taken out of the list.
+  Each app's login has no connection limit, so an app that leaks connections can use up the server's max_connections (CNPG's default: 100) and cut every other app off. The logins are CNPG DatabaseRole objects now (provisioning makes them), and that type has a connectionLimit field: add it to the service (e.g. database_connection_limit) or set one default for all. From the review of 2026-11-03.
+- [ ] Run provisioning/databases on the VM (replaced db-operator, 2026-11-14)
+  Never run on a cluster yet. On the VM, which still has db-operator: deploy, check that `provisioning/databases` takes zitadel-zitadel over (DatabaseRole and Database applied, the database's owner is the login), Zitadel starts, pg_stat_ssl shows TLS and a connection without TLS is refused (hostssl), a second run and --check --diff change nothing. Then remove db-operator by hand (roles/foundation/postgres/About.md, "Upgrading a cluster that ran db-operator"). Also: a fresh Zitadel deploy (`provisioning/databases` writes its Secret before Zitadel runs), a service turning database off (objects and Secrets pruned, data kept), and foundation/postgres state: absent refused while a service has a database.
+- [ ] Verify the provisioning roles on the VM (2026-11-14, replaced web-base/vhosts)
+  The steps of Task 6 of docs/superpowers/plans/2026-11-14-base-provision.md: --check --diff on the VM as deployed by vhosts, then the real run twice (second changed=0), state: absent on jellyfin's service and back, an app role alone before `provisioning/namespaces` (the message of tasks/app.yaml), two services of one namespace that disagree, a service taken out of the list.
 
 # NEXT
 
-- [/] Move the sso_guard into k8s_provision's phase prepare
-  NEEDS ANDRÉS (2026-11-16): not moved. Provision now runs in three phases (namespaces, databases, routes), and none of them can close the two gaps: an app role run alone by its tag skips every provision phase, and the app's autobott-k8s/sso label doesn't exist yet the first time its sso goes on. So the guard moved unchanged into a helper, roles/core/_helpers/k8s_sso_guard, which servarr, transmission, stash and xbvr import before their workload. They no longer reference k8s_provision, and the routes phase stays the backstop (it deletes and refuses routes to an sso-required Service without Authelia). Decide: keep it like this (then mark done), or move the guard into phase namespaces/databases and accept both gaps.
+- [/] Move the sso_guard into k8s_provision's `provisioning/databases`
+  NEEDS ANDRÉS (2026-11-16): not moved. Provision now runs in three phases (namespaces, databases, routes), and none of them can close the two gaps: an app role run alone by its tag skips every provision phase, and the app's autobott-k8s/sso label doesn't exist yet the first time its sso goes on. So the guard moved unchanged into a helper, roles/foundation/_helpers/k8s_sso_guard, which servarr and transmission import before their workload. They no longer reference k8s_provision, and the `provisioning/routes` stays the backstop (it deletes and refuses routes to an sso-required Service without Authelia). Decide: keep it like this (then mark done), or move the guard into phase namespaces/databases and accept both gaps.

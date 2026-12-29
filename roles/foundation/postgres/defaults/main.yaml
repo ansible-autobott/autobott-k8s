@@ -4,7 +4,7 @@
 # ============================================================================================================
 # One PostgreSQL for every app that keeps its data there, in its own namespace, run by the CloudNativePG operator
 # (core/cnpg, which must run first). The
-# apps never read these settings: the logins and databases of the apps are made by foundation/provision (phase prepare),
+# apps never read these settings: the logins and databases of the apps are made by provisioning/databases,
 # for the services with database: true, and each app gets a Secret that says how to reach its own.
 # PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
 #
@@ -33,7 +33,7 @@ k8s_postgres_defaults:
 
   # Namespace of the PostgreSQL, and its name (a CloudNativePG Cluster, which derives its Services and the data claim
   # <cluster>-1 from it). Lowercase names of up to 50 letters, digits and '-'. The role makes the namespace; no app may
-  # live in it (foundation/provision refuses it by name). Write the same namespace and cluster in k8s_provision.postgres
+  # live in it (the provisioning roles refuse it by name). Write the same namespace and cluster in k8s_provision.postgres
   # (where the databases go): nothing carries one setting to the other.
   namespace: postgres
   cluster: postgres

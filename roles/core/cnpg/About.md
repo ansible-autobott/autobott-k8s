@@ -5,7 +5,7 @@
 Installs the CloudNativePG operator (CNPG, `ghcr.io/cloudnative-pg/cloudnative-pg`) in `cnpg-system`
 (`k8s_cnpg_namespace`, a default of this role). The operator runs PostgreSQL servers from CNPG objects: the shared
 PostgreSQL of `foundation/postgres` (a `Cluster`), and the apps' logins and databases on it (`DatabaseRole`, `Database`), which
-`foundation/provision` declares in its phase prepare. This role runs before both.
+`provisioning/databases` declares. This role runs before both.
 
 ## Decisions
 
@@ -20,7 +20,7 @@ PostgreSQL of `foundation/postgres` (a `Cluster`), and the apps' logins and data
   The resource types wait until the API serves them, the operator until it is available.
 - The configuration turns on in-place instance manager updates. An operator upgrade then replaces the instance manager
   inside the running PostgreSQL pod instead of restarting PostgreSQL.
-- `foundation/provision` refuses `cnpg-system` to every app by name: the operator's ServiceAccount reaches every
+- the provisioning roles refuse `cnpg-system` to every app by name: the operator's ServiceAccount reaches every
   namespace's Secrets and pods.
 - **No state:** the role only installs. Removing CNPG's resource types would delete every CNPG object of the cluster,
   the shared PostgreSQL included. To remove the operator by hand, once no `Cluster` is left:

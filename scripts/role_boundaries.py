@@ -6,7 +6,7 @@ A role may read:
   loop variables;
 - the shared settings: the top-level names of group_vars/all/k8s.yaml next to the playbook (k8s_config, the admin
   login k8s_admin_access, ...);
-- when it imports a helper of core/_helpers (k8s_deploy_ready, k8s_volumes, ...), what that helper defines (a helper
+- when it imports a helper of foundation/_helpers (k8s_deploy_ready, k8s_volumes, ...), what that helper defines (a helper
   may import another helper the same way);
 - Ansible's and Jinja's own names (item, omit, lookup, ansible_check_mode, the facts, ...).
 
@@ -33,7 +33,7 @@ SHARED_FILES = ["../group_vars/all/k8s.yaml"]
 # The roles others may import, by their bare name: every helper of HELPERS_DIR (added in main), and any role listed
 # here (none today). A role that imports one may read what it defines. The helpers are checked like the other roles.
 IMPORTABLE = {}
-HELPERS_DIR = "core/_helpers"
+HELPERS_DIR = "foundation/_helpers"
 # Upstream files kept as published (excluded from lint too)
 SKIP_DIRS = {"files"}
 

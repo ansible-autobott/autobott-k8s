@@ -7,7 +7,7 @@
 # API is not reachable from outside. See docs/deploy-model.md.
 #
 # The settings every role reads (the cluster settings and the admin login) are in group_vars/all/k8s.yaml, next to
-# this playbook; the inventory overrides them. The roles import the helpers of roles/core/_helpers by their bare names:
+# this playbook; the inventory overrides them. The roles import the helpers of roles/foundation/_helpers by their bare names:
 # k8s_deploy_ready (their namespace checked and claimed), k8s_volumes (their host directories), k8s_sso_guard (the apps
 # whose login is Authelia's), k8s_namespace (provision's namespaces, and the shared PostgreSQL's own).
 #
@@ -15,7 +15,7 @@
 #
 # The playbook is the one place that wires roles together: a role that needs another role's data declares an input,
 # and its entry here passes it (samplecontent's links, the namespaces of cnpg and cert-manager). Every app role deploys
-# into a namespace of its own setting, checked before it deploys (roles/core/_helpers/k8s_deploy_ready), whoever made
+# into a namespace of its own setting, checked before it deploys (roles/foundation/_helpers/k8s_deploy_ready), whoever made
 # it.
 - hosts: all
   become: true
@@ -30,53 +30,47 @@
 
     # ===============  Foundation: shared PostgreSQL  =============== #
     # one CloudNativePG cluster for every app, in a namespace it makes itself, refused to the apps: after core/cnpg,
-    # before the apps that keep their data in it, and before foundation/provision's prepare phase, which makes their logins
-    # and databases on it
+    # before the apps that keep their data in it, and before provisioning/databases, which makes their logins and
+    # databases on it
     - role: foundation/postgres
       vars:
         k8s_postgres_cnpg_namespace: "{{ k8s_cnpg_namespace }}"
 
-    # ===============  Provision: prepare  =============== #
+    # ===============  Provisioning: namespaces and databases  =============== #
     # the namespaces of the services (k8s_provision.services), absent ones deleted; then the logins, databases and
     # database Secrets of the services with database: true, on the shared PostgreSQL. Before the apps: an app finds its
-    # namespace, and its Secret, when it deploys.
-    - role: foundation/provision
+    # namespace, and its Secret, when it deploys. The tag role_k8s_provision runs all three provisioning roles.
+    - role: provisioning/namespaces
       vars:
-        k8s_provision_phase: prepare
+        k8s_provision_reserved_namespaces: ["{{ k8s_cnpg_namespace }}", "{{ k8s_certmanager_namespace }}"]
+    - role: provisioning/databases
+      vars:
         k8s_provision_reserved_namespaces: ["{{ k8s_cnpg_namespace }}", "{{ k8s_certmanager_namespace }}"]
 
     # ===============  Foundation: single sign-on and identity  =============== #
     # single sign-on (Authelia and the forwardAuth Middleware the protected apps' Ingresses name): before the apps that
-    # sit behind it, and before foundation/provision's routes phase, which checks the Middleware
+    # sit behind it, and before provisioning/routes, which checks the Middleware
     - foundation/authelia
     # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
     - foundation/zitadel
 
-    # ===============  Web services  =============== #
-    # the cluster's front page, with links to the apps of the services list: foundation/provision computes them from
+    # ===============  Services: front page  =============== #
+    # the cluster's front page, with links to the apps of the services list: the helper k8s_services computes them from
     # the inventory (k8s_provision_links), so its place in the play doesn't matter, and it gets them alone by its tag
     # too
-    - role: webservices/samplecontent
+    - role: services/samplecontent
       vars:
         k8s_samplecontent_links: "{{ k8s_provision_links }}"
 
-    # ===============  Servarr  =============== #
-    # the apps that find and download media
-    - servarr/servarr
-    - servarr/transmission
+    # ===============  Services: media  =============== #
+    # the apps that find and download media, and the library people watch
+    - services/servarr
+    - services/transmission
+    - services/jellyfin
 
-    # ===============  Media  =============== #
-    # the libraries people browse, read and watch
-    - media/jellyfin
-    - media/kavita
-    - media/stash
-    - media/xbvr
-    - media/romm
-
-    # ===============  Provision: routes  =============== #
+    # ===============  Provisioning: routes  =============== #
     # the apps' addresses (Ingresses), the protected ones behind Authelia's Middleware. Last, after the roles that
     # install the apps: every Service an address routes to must exist.
-    - role: foundation/provision
+    - role: provisioning/routes
       vars:
-        k8s_provision_phase: routes
         k8s_provision_reserved_namespaces: ["{{ k8s_cnpg_namespace }}", "{{ k8s_certmanager_namespace }}"]

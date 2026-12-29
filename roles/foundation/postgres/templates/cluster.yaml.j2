@@ -3,7 +3,7 @@
 {% set parameters = dict(config.parameters.keys() | zip(config.parameters.values() | map('string'))) %}
 ---
 # One PostgreSQL for every app that keeps its data here, without a standby: on a single node a standby would only cost
-# memory. Each app gets a login and a database of its own from foundation/provision (its service's database: true).
+# memory. Each app gets a login and a database of its own from provisioning/databases (its service's database: true).
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -15,7 +15,7 @@ spec:
   postgresGID: {{ config.gid }}
   # CloudNativePG's defaults without fsGroup: with it, the kubelet would chown and chmod data_dir at every start (group
   # rwx and setgid on it, group rw on every file), against the uid:gid and 0700 that root keeps it in. PostgreSQL runs
-  # as data_dir's owner instead, like the other apps (e.g. roles/media/jellyfin/About.md, "User and group, no fsGroup").
+  # as data_dir's owner instead, like the other apps (e.g. roles/services/jellyfin/About.md, "User and group, no fsGroup").
   podSecurityContext:
     runAsNonRoot: true
     runAsUser: {{ config.uid }}
@@ -43,7 +43,7 @@ spec:
     parameters: {{ parameters | to_json }}
     # An app's login reaches only the database with its own name, and only over TLS. These rules come after
     # CloudNativePG's own (its local socket and replication logins), before its default, which they make unreachable.
-    # The logins and databases themselves are made by CloudNativePG over the local socket (foundation/provision declares
+    # The logins and databases themselves are made by CloudNativePG over the local socket (provisioning/databases declares
     # them), so nothing else needs a way in.
     pg_hba:
       - hostssl sameuser all all scram-sha-256

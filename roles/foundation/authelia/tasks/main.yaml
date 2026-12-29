@@ -5,7 +5,7 @@
 # The cluster's Authelia, in its own namespace (k8s_authelia.namespace). Root checks the namespace and claims it for
 # this role (the deploy-ready helper, k8s_deploy_ready), reserves the data directory as a PersistentVolume (the volumes
 # helper, k8s_volumes), then applies the manifests into it, with the forwardAuth Middleware of the protected apps.
-# Their Ingresses, and Authelia's own, are foundation/provision's (phase routes), which finds Authelia's namespace in its
+# Their Ingresses, and Authelia's own, are provisioning/routes', which finds Authelia's namespace in its
 # own services list. See About.md.
 
 - name: Main authelia deployment
@@ -153,7 +153,7 @@
       block:
         # One template per resource kind, applied in the order of k8s_authelia_manifests: the ConfigMap, the Secret
         # and the claim before the Deployment that uses them (wait: true waits for the pod). The manifests don't set
-        # the namespace: the task does. Same apply as roles/webservices/samplecontent; the Secret is applied with
+        # the namespace: the task does. Same apply as roles/services/samplecontent; the Secret is applied with
         # no_log. The forwardAuth Middleware comes last, once its Service exists.
         - name: Apply the authelia manifests
           kubernetes.core.k8s:

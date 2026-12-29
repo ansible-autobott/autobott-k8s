@@ -16,7 +16,7 @@ run_role_k8s_certmanager: false
 k8s_certmanager: {}
 
 # Namespace of cert-manager, fixed by its release manifest: don't set it. Its ServiceAccount reads and writes every
-# namespace's Secrets, so the playbook passes it to foundation/provision, which refuses it to any app.
+# namespace's Secrets, so the playbook passes it to the provisioning roles, which refuse it to any app.
 k8s_certmanager_namespace: cert-manager
 
 # Default configuration structure

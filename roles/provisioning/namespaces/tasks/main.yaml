@@ -1,0 +1,22 @@
+---
+# ============================================================================================================
+# Provisioning: namespaces
+# ============================================================================================================
+# The namespaces of the services of k8s_provision.services, the ones the app roles deploy into; absent ones deleted.
+# After foundation/postgres, before provisioning/databases (its Secrets go into these namespaces) and the apps. As root.
+# The services list, its defaults and its checks are the helper k8s_services' (roles/foundation/_helpers/k8s_services),
+# shared with provisioning/databases and provisioning/routes; the switch run_role_k8s_provision and the tag
+# role_k8s_provision run all three.
+
+- name: Provision the namespaces of the services
+  tags:
+    - role_k8s_provision
+    - role_k8s_provision_namespaces
+  when: run_role_k8s_provision | bool
+  block:
+    - name: The services, checked
+      ansible.builtin.import_role:
+        name: k8s_services
+
+    - name: The namespaces
+      ansible.builtin.import_tasks: namespaces.yaml

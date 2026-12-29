@@ -26,7 +26,7 @@ run_role_k8s_postgres: true
 #============================================================================================================
 # Services
 #============================================================================================================
-# Every app below, as a service, see roles/foundation/provision: its namespace (state: absent deletes it), its address (one
+# Every app below, as a service, see roles/provisioning (fields: roles/foundation/_helpers/k8s_services): its namespace (state: absent deletes it), its address (one
 # Ingress per service), the forwardAuth Middleware of Authelia for the services with authelia: true, and a login and
 # database on the shared PostgreSQL for the services with database: true. Each app role deploys into its own
 # namespace setting (k8s_<app>.namespace, default the role's name: samplecontent, authelia, ..., servarr for all the
@@ -98,26 +98,6 @@ k8s_provision:
       namespace: jellyfin
       hosts:
         - jellyfin.k3s.localhost
-    - name: kavita
-      namespace: kavita
-      hosts:
-        - kavita.k3s.localhost
-    - name: stash
-      namespace: stash
-      hosts:
-        - stash.k3s.localhost
-      authelia: true
-    - name: xbvr
-      namespace: xbvr
-      hosts:
-        - xbvr.k3s.localhost
-      authelia: true
-      title: XBVR
-    - name: romm
-      namespace: romm
-      hosts:
-        - romm.k3s.localhost
-      title: RomM
 
 #============================================================================================================
 # Authelia
@@ -146,7 +126,7 @@ k8s_authelia:
 #============================================================================================================
 # Sample content
 #============================================================================================================
-# The cluster's front page, with links to the apps below, see roles/webservices/samplecontent. On the domain itself,
+# The cluster's front page, with links to the apps below, see roles/services/samplecontent. On the domain itself,
 # without a login: http://k3s.localhost:8083/, which redirects to https://k3s.localhost:8446/ (vagrant forwards both
 # ports to the same ports on the VM, where Traefik listens). The links use Traefik's HTTPS port, 8446 here (autobott's
 # k3s.https_port).
@@ -158,7 +138,7 @@ run_role_k8s_samplecontent: true
 # Zitadel, an identity provider with its own login, see roles/foundation/zitadel. HTTPS only:
 # https://zitadel.k3s.localhost:8446/ui/console/ (user zitadel-admin@zitadel.zitadel.k3s.localhost, password
 # Vagrant-only1). Accept Traefik's self-signed certificate once. Its data stays in the shared PostgreSQL above, in a
-# database that foundation/provision makes for its service above (database: true).
+# database that provisioning/databases makes for its service above (database: true).
 run_role_k8s_zitadel: true
 k8s_zitadel:
   # test VM only; on a real host they go in the inventory secrets
@@ -171,7 +151,7 @@ k8s_zitadel:
 #============================================================================================================
 # Servarr
 #============================================================================================================
-# The *arr apps in the servarr namespace, see roles/servarr/servarr. Behind Authelia, without a login of their own:
+# The *arr apps in the servarr namespace, see roles/services/servarr. Behind Authelia, without a login of their own:
 # https://<app>.k3s.localhost:8446/
 # The VM has no media disks: root creates /srv/media and /srv/downloads, which the roles below reuse.
 run_role_k8s_servarr: true
@@ -208,7 +188,7 @@ k8s_servarr:
     prowlarr:
       state: present
 
-# Transmission in its own namespace, see roles/servarr/transmission. Behind Authelia (sso), without an RPC login:
+# Transmission in its own namespace, see roles/services/transmission. Behind Authelia (sso), without an RPC login:
 # https://transmission.k3s.localhost:8446/transmission/web/
 run_role_k8s_transmission: true
 k8s_transmission:
@@ -226,7 +206,7 @@ k8s_transmission:
 #============================================================================================================
 # Media
 #============================================================================================================
-# Jellyfin in its own namespace, with the media of the servarr role read-only, see roles/media/jellyfin.
+# Jellyfin in its own namespace, with the media of the servarr role read-only, see roles/services/jellyfin.
 # http://jellyfin.k3s.localhost:8083/
 run_role_k8s_jellyfin: true
 k8s_jellyfin:
@@ -237,35 +217,3 @@ k8s_jellyfin:
   allowed_namespaces:
     - servarr
 
-# Kavita in its own namespace, with the media of the servarr role as its library, see roles/media/kavita.
-# http://kavita.k3s.localhost:8083/
-run_role_k8s_kavita: true
-k8s_kavita:
-  volumes:
-    - name: books
-      path: /srv/media
-
-# Stash in its own namespace, with the media of the servarr role as its library, see roles/media/stash. Behind
-# Authelia (sso): https://stash.k3s.localhost:8446/ (setup wizard on the first visit)
-run_role_k8s_stash: true
-k8s_stash:
-  volumes:
-    - name: library
-      path: /srv/media
-  sso: true
-
-# XBVR in its own namespace, with the media of the servarr role as its library, see roles/media/xbvr. Behind
-# Authelia (sso), without a login of its own: https://xbvr.k3s.localhost:8446/
-run_role_k8s_xbvr: true
-k8s_xbvr:
-  volumes:
-    - name: vr
-      path: /srv/media
-  sso: true
-
-# RomM with its MariaDB in its own namespace, see roles/media/romm. http://romm.k3s.localhost:8083/
-run_role_k8s_romm: true
-k8s_romm:
-  # test VM only; on a real host both go in the inventory secrets
-  db_pass: vagrantonly
-  app_secret: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

@@ -5,7 +5,7 @@
 # One PostgreSQL for every app that keeps its data there, a cluster of the CloudNativePG operator (core/cnpg, before
 # this role). All of it as root with the admin kubeconfig (k8s_admin_access). The role makes its namespace itself (the
 # namespace helper), and with state: absent deletes it. Every check comes first, before anything changes. The apps'
-# logins and databases are made after it by foundation/provision (phase prepare), for its services with
+# logins and databases are made after it by provisioning/databases, for its services with
 # database: true, as CloudNativePG objects next to the server. See About.md.
 
 - name: Main postgres deployment
@@ -41,11 +41,11 @@
         k8s_postgres_name_pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z'
 
     # Removing the PostgreSQL deletes its namespace with everything in it: not while an app still has a database on it
-    # (a CloudNativePG Database object with the label autobott-k8s/vhost next to the server, made by foundation/provision
+    # (a CloudNativePG Database object with the label autobott-k8s/vhost next to the server, made by provisioning/databases
     # for a service with database: true). The data of the databases stays in data_dir, which then keeps the
     # PostgreSQL from being deployed again (the check below). A cluster without CloudNativePG has no Database type, and
     # finds nothing.
-    - name: Find the databases that foundation/provision keeps on the shared PostgreSQL
+    - name: Find the databases that provisioning/databases keeps on the shared PostgreSQL
       when: k8s_postgres_config.state == 'absent'
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
@@ -57,7 +57,7 @@
           - autobott-k8s/vhost
       register: k8s_postgres_databases
 
-    # This role runs before foundation/provision's phase prepare, which deletes those objects: taking the databases off
+    # This role runs before provisioning/databases, which deletes those objects: taking the databases off
     # in the same run would come too late
     - name: Fail if apps still have a database on the shared PostgreSQL
       when: k8s_postgres_config.state == 'absent'

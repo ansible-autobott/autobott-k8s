@@ -4,8 +4,8 @@
 # ============================================================================================================
 # Zitadel (identity provider: users, organizations, OIDC and SAML) with its login UI, in its own namespace. A
 # standalone app with its own login, never behind Authelia: other apps sign in with it over OIDC or SAML. Its data
-# stays in the shared PostgreSQL (role foundation/postgres), in a database of its own that foundation/provision makes for its
-# service (name zitadel, database: true) in phase prepare, with the Secret zitadel-database that Zitadel reads. See
+# stays in the shared PostgreSQL (role foundation/postgres), in a database of its own that provisioning/databases makes for its
+# service (name zitadel, database: true) in provisioning/databases, with the Secret zitadel-database that Zitadel reads. See
 # About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
@@ -19,10 +19,10 @@ k8s_zitadel: {}
 
 # Default configuration structure
 k8s_zitadel_defaults:
-  # The namespace the app deploys into. It must exist before this role runs, made by foundation/provision from the
+  # The namespace the app deploys into. It must exist before this role runs, made by provisioning/namespaces from the
   # app's service in k8s_provision.services (write the same namespace there: nothing checks that they agree; it is
   # also the first part of the name of its database, <namespace>-zitadel) or by hand (see
-  # roles/core/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on its service.
+  # roles/foundation/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on its service.
   # Removed, its database and its login stay in the shared PostgreSQL: deployed again with the same masterkey, Zitadel
   # finds its instance.
   namespace: zitadel
@@ -64,7 +64,7 @@ k8s_zitadel_defaults:
 
   # Host Zitadel's URLs are built on (ExternalDomain, the forwarded Host), over HTTPS only. Its URLs, the OIDC issuer
   # included, are https://<host>[:<https_port>]. It must be the host of Zitadel's service in k8s_provision (role
-  # foundation/provision, which creates the Ingress). The default fits the vagrant VM, where *.localhost works without DNS
+  # provisioning/routes, which creates the Ingress). The default fits the vagrant VM, where *.localhost works without DNS
   # (https://zitadel.k3s.localhost:8446/): set your own on a real host.
   host: zitadel.k3s.localhost
 

@@ -1,0 +1,88 @@
+---
+# ============================================================================================================
+# K8s services: the services list of the cluster, shared by the provisioning roles
+# ============================================================================================================
+# One list in the inventory says, for each service of the cluster, where it lives and what it gets: its namespace, its
+# addresses, whether Authelia stands in front of it, whether it has a database on the shared PostgreSQL. This helper
+# holds the list's settings, fills in their defaults (vars/main.yaml) and checks them (tasks/main.yaml). The three
+# provisioning roles import it: provisioning/namespaces (the namespaces), provisioning/databases (the logins, databases
+# and database Secrets) and provisioning/routes (the Ingresses). Each one checks the whole list before it changes
+# anything, so a role run alone by its tag is checked too.
+#
+# The app roles only install their app, in the namespace of their own setting (k8s_<app>.namespace), which the
+# inventory writes again in the app's service here: nothing checks that they agree. They never read this list: they
+# check their namespace with the deploy-ready helper (roles/foundation/_helpers/k8s_deploy_ready), which works the same on a
+# namespace made by provisioning/namespaces or by hand. Like autobott's bare-OS vhosts role: explicit entries only, a
+# service without an entry has no namespace, no address and no database.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott.
+
+# Switch of the three provisioning roles (one switch, like the tag role_k8s_provision)
+run_role_k8s_provision: false
+
+# Input, set by the playbook: the namespaces of the cluster-wide software (core/cnpg's k8s_cnpg_namespace and
+# core/certmanager's k8s_certmanager_namespace). No service may live in them: their ServiceAccounts reach every
+# namespace's Secrets.
+k8s_provision_reserved_namespaces: []
+
+# User configuration override (will be merged with k8s_provision_defaults)
+k8s_provision: {}
+
+# Default configuration structure
+k8s_provision_defaults:
+
+  # The cluster's Authelia (role foundation/authelia): the name of its entry in services and of its Service (its
+  # namespace is that entry's), and the name of the forwardAuth Middleware foundation/authelia creates there (its
+  # k8s_authelia.middleware, written again here: nothing compares the two), which the protected services' Ingresses name
+  authelia:
+    service: authelia
+    middleware: forwardauth
+
+  # Where the shared PostgreSQL runs (role foundation/postgres: its namespace and cluster settings), for the services with
+  # database: true. foundation/postgres makes that namespace itself; no service may live in it (an app there would sit next
+  # to every app's data).
+  postgres:
+    namespace: postgres
+    cluster: postgres
+
+  # One entry per service. Each entry:
+  #   name                   required: unique in the list. By convention the app role's name (servarr's apps by their
+  #                          own names); an app with database finds its Secret <name>-database by it. Also the
+  #                          Ingress's name, and the default Service of its paths
+  #   namespace              required: the service's namespace, made by provisioning/namespaces. Write the app role's own
+  #                          namespace setting here again (k8s_<app>.namespace, default the role's name): nothing checks
+  #                          that they agree. Several services of one app may share one (servarr's); then they must
+  #                          agree on state and pod_security. Two app roles never share one: the second fails on the
+  #                          namespace's owner label (autobott-k8s/owner, set by the first)
+  #   state                  present (default); absent deletes the namespace with everything in it, and its
+  #                          PersistentVolumes (the host directories stay). Turn its app role off too: an app role left
+  #                          on fails on its missing namespace. Only this deletes a namespace: a service taken out of
+  #                          the list leaves its namespace and app alone (its Ingresses and database objects go; the
+  #                          database stays in PostgreSQL)
+  #   pod_security           restricted (default) or baseline: the Pod Security level of the namespace
+  #   enabled                true (default); false: no Ingress, and an existing one is deleted. The namespace and the
+  #                          database stay
+  #   hosts                  required, may be []: the hosts it answers on. []: any host (the catch-all, the lowest
+  #                          priority); at most one such entry
+  #   paths                  default [{path: /}]; each is a {path, service, port}: service defaults to the entry's
+  #                          name, port to http (a port's name, or a number)
+  #   authelia               false (default); true: behind the cluster's Authelia (forwardAuth Middleware). Not on
+  #                          Authelia's own entry: its portal can't sit behind itself
+  #   authelia_except_paths  only with authelia and hosts, default []: path prefixes that skip Authelia, e.g. [/api] for
+  #                          the tools that call an app's API with its API key, which is then all that protects them.
+  #                          An entry covers the paths below it (/api covers /api/v3/..., not /apix or /api itself).
+  #                          Absolute, not / alone, no trailing /. They go over HTTPS only, to the Service of the
+  #                          first path, in the Ingress <name>-bypass
+  #   https_only             false (default); true: only Traefik's websecure entrypoint
+  #   title                  the name the front page lists it with (default: name, capitalized)
+  #   link                   true (default); false: the front page doesn't list it
+  #   link_path              the path of its link on the front page (default /)
+  #   database               false (default); true: a login and a database of its own on the shared PostgreSQL, both
+  #                          called <namespace>-<name>, and the Secret <name>-database in the service's namespace with
+  #                          POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER and POSTGRES_PASSWORD, made before
+  #                          the app starts. Off again (or the entry gone), the login and the database stay in
+  #                          PostgreSQL with their data
+  # enabled, authelia, https_only, link and database are true or false without quotes ("false" in quotes would read as
+  # true). name is at most 63 characters (it is also a label value), and with authelia_except_paths at most 56, so that
+  # <name>-bypass is too. With database, <namespace>-<name> is at most 63 characters (PostgreSQL's limit for a name).
+  services: []

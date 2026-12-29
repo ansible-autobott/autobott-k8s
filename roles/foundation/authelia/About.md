@@ -6,25 +6,25 @@ Deploys Authelia (`ghcr.io/authelia/authelia`), the cluster's single sign-on: on
 Caddy's `forward_auth` and Authelia in front of the media apps on autobott's bare-OS hosts
 (`../autobott/roles/web-base/authelia`). It only installs Authelia, in its own namespace (`k8s_authelia.namespace`,
 default `authelia`): its Deployment, Service and NetworkPolicy, and the Traefik forwardAuth Middleware that the protected
-apps' Ingresses name. It has no Ingress: the Ingresses come from `foundation/provision`
-(`roles/foundation/provision/defaults/main.yaml`), from the services in the inventory. Its database
+apps' Ingresses name. It has no Ingress: the Ingresses come from `provisioning/routes`
+(`roles/foundation/_helpers/k8s_services/defaults/main.yaml`), from the services in the inventory. Its database
 stays in a host directory, reserved for the namespace as a local PersistentVolume (the volumes helper,
-`roles/core/_helpers/k8s_volumes`). Users and sessions are its own: nothing is shared with a bare-OS Authelia.
+`roles/foundation/_helpers/k8s_volumes`). Users and sessions are its own: nothing is shared with a bare-OS Authelia.
 
 ## Decisions
 
 - **One Authelia per cluster:** every protected app of the cluster shares it, so one login and one session cookie
   cover all the apps under the cookie's domain. On with `run_role_k8s_authelia` (default `false`). In
-  `autobott-k8s.yaml` it runs after `foundation/provision`'s phase prepare, and before the apps.
-- **The Middleware is this role's, the Ingresses are `foundation/provision`'s:** the forwardAuth Middleware
+  `autobott-k8s.yaml` it runs after `provisioning/namespaces`, and before the apps.
+- **The Middleware is this role's, the Ingresses are `provisioning/routes`':** the forwardAuth Middleware
   (`templates/middleware.yaml.j2`, named `middleware`, default `forwardauth`) sends every request of a protected route
   to Authelia's Service, `http://authelia.<namespace>.svc.cluster.local:9091/api/authz/forward-auth`. This role applies
-  it last, after the Service. `foundation/provision` (phase routes) makes the Ingresses that name it, and the portal's
+  it last, after the Service. `provisioning/routes` makes the Ingresses that name it, and the portal's
   Ingress: the service `authelia` of `k8s_provision.services`, with `https_only: true` and no `authelia: true` (the
   portal can't sit behind itself). Differences between apps (one or two factors, groups) are Authelia rules, not more
   Middlewares.
 - **Its own settings, written again on its service:** Authelia runs in `namespace` (default `authelia`), and never
-  reads `foundation/provision`. `foundation/provision` names the Middleware in the Ingresses after the namespace of
+  reads `provisioning/routes`. `provisioning/routes` names the Middleware in the Ingresses after the namespace of
   Authelia's service (`authelia` in `k8s_provision.services`) and `k8s_provision.authelia.middleware`
   (`<namespace>-<name>@kubernetescrd`). Write the same namespace and name in both: nothing compares them, but phase
   routes fails, before it routes anything, if the Middleware isn't in the service's namespace. To move Authelia,
@@ -76,16 +76,16 @@ stays in a host directory, reserved for the namespace as a local PersistentVolum
     ConfigMap and the Secret, so a change rolls the pod.
   - NetworkPolicy: only the ingress controller reaches port 9091. That covers the portal and the forwardAuth calls,
     which Traefik makes itself.
-- **Removing it:** turn the role off and set `state: absent` on its service: phase prepare deletes the namespace, with Authelia and the
+- **Removing it:** turn the role off and set `state: absent` on its service: `provisioning/namespaces` deletes the namespace, with Authelia and the
   Middleware in it, and its PV (`data_dir` stays). Requests to the protected apps then never reach the app: Traefik
-  drops a route whose Middleware is missing, and autobott's host-less catch-all answers. `foundation/provision` fails while
+  drops a route whose Middleware is missing, and autobott's host-less catch-all answers. `provisioning/routes` fails while
   services still say `authelia: true`: take them out, or deploy Authelia again.
 
 ## Configuration Reference
 
 | Setting (`k8s_authelia.*`) | Default | Purpose |
 |----------------------------|---------|---------|
-| `namespace` | `authelia` | the namespace it deploys into (made by `foundation/provision` or by hand) |
+| `namespace` | `authelia` | the namespace it deploys into (made by `provisioning/namespaces` or by hand) |
 | `middleware` | `forwardauth` | name of the forwardAuth Middleware; the same in `k8s_provision.authelia.middleware` |
 | `version` | `4.39.28` | `ghcr.io/authelia/authelia` image tag |
 | `uid`, `gid` | `568`, `568` | user and group Authelia runs as, owner of `data_dir` |
@@ -105,8 +105,8 @@ stays in a host directory, reserved for the namespace as a local PersistentVolum
 
 The namespace is `namespace` (default `authelia`), written again on its service in `k8s_provision.services`, named
 `authelia`. Removing Authelia: turn the role off and set `state: absent` on that service (the namespace, the
-Middleware and the PV go, `data_dir` stays). `foundation/provision` has its own copy of the Middleware's name and of the
-name of Authelia's service (`k8s_provision.authelia`, `roles/foundation/provision/defaults/main.yaml`); see also
+Middleware and the PV go, `data_dir` stays). `provisioning/routes` has its own copy of the Middleware's name and of the
+name of Authelia's service (`k8s_provision.authelia`, `roles/foundation/_helpers/k8s_services/defaults/main.yaml`); see also
 `docs/deploy-model.md` ("Single sign-on").
 
 | File | Purpose |

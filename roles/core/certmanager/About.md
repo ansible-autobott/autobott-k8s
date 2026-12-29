@@ -24,7 +24,7 @@ certificates, no setting but `state`. Root applies all of it with the admin kube
   - `cert-manager` carries Pod Security `restricted` and `app.kubernetes.io/managed-by: autobott-k8s`. The three pods
     meet `restricted`: non-root, seccomp `RuntimeDefault`, no privilege escalation, all capabilities dropped, read-only
     root filesystem. They mount an API token, because cert-manager works against the API.
-  - `foundation/provision` refuses the namespace to every app by name (`k8s_certmanager_namespace`, a default of this
+  - the provisioning roles refuse the namespace to every app by name (`k8s_certmanager_namespace`, a default of this
     role, fixed by the manifest, which the playbook passes to provision). The label alone would let an app role take it over, and cert-manager's ServiceAccount
     reads and writes the Secrets of every namespace.
 - **Leader election in `kube-system`:** the controller and the cainjector pick their leader with a Lease in
