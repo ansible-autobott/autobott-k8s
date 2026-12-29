@@ -1,0 +1,45 @@
+---
+# ============================================================================================================
+# Provision Role
+# ============================================================================================================
+# The services of the cluster, from one list in the inventory (k8s_provision.services), in two phases. The playbook
+# lists the role twice and sets k8s_provision_phase on each:
+#   prepare  (after foundation/postgres, before Authelia and the apps) first the services' namespaces, absent ones deleted
+#            (tasks/namespaces.yaml), then the logins, databases and database Secrets of the services with
+#            database: true (tasks/databases.yaml): the Secrets go into those namespaces
+#   routes   (last, tasks/routes.yaml) the Ingresses of the services (the protected ones name Authelia's forwardAuth
+#            Middleware, which foundation/authelia creates)
+# All of it as root, with the admin kubeconfig (k8s_admin_access).
+# Every run checks the whole list first (tasks/services.yaml). Everything it makes in the apps' namespaces and next to
+# the shared PostgreSQL is owned by label (autobott-k8s/vhost: the name the role had before, kept so that existing
+# clusters keep their objects) and field manager (autobott-k8s): what no service renders any more is deleted.
+
+- name: Provision the services
+  tags:
+    - role_k8s_provision
+  when: run_role_k8s_provision | bool
+  block:
+    - name: Fail if the phase is not prepare or routes
+      ansible.builtin.assert:
+        that:
+          - k8s_provision_phase in ['prepare', 'routes']
+        fail_msg: >-
+          foundation/provision runs in two phases: list it in the playbook twice, with vars k8s_provision_phase: prepare
+          (after foundation/postgres, before Authelia and the apps) and routes (last), got '{{ k8s_provision_phase }}'.
+        quiet: true
+
+    - name: The services, checked
+      ansible.builtin.import_tasks: services.yaml
+
+    # The namespaces first: the database Secrets go into them
+    - name: Phase prepare, the namespaces
+      when: k8s_provision_phase == 'prepare'
+      ansible.builtin.import_tasks: namespaces.yaml
+
+    - name: Phase prepare, the logins and databases
+      when: k8s_provision_phase == 'prepare'
+      ansible.builtin.import_tasks: databases.yaml
+
+    - name: Phase routes
+      when: k8s_provision_phase == 'routes'
+      ansible.builtin.import_tasks: routes.yaml

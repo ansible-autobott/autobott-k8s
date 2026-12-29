@@ -3,7 +3,7 @@
 ## Overview
 
 Deploys XBVR (VR video organizer) in its own namespace (`k8s_xbvr.namespace`, default `xbvr`), with the
-official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries stay in host directories, reserved for the namespace as local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
+official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries stay in host directories, reserved for the namespace as local PersistentVolumes (the volumes helper, `roles/core/_helpers/k8s_volumes`).
 
 ## Decisions
 
@@ -12,12 +12,12 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
   reaches. The pod reads them at start: new credentials apply after `kubectl -n xbvr rollout restart deploy/xbvr`.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` XBVR is protected like the *arrs, and
   its own login is off.
-  - The role has no Ingress: XBVR's service in `k8s_provision.services` (`roles/base/k8s_provision/defaults/main.yaml`) must have
-    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
+  - The role has no Ingress: XBVR's service in `k8s_provision.services` (`roles/foundation/provision/defaults/main.yaml`) must have
+    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `foundation/provision`
     refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
     isn't logged in goes to its portal. XBVR answers over HTTPS, at the service's host (on the vagrant VM
     `https://xbvr.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`). Authelia comes
-    first (`run_role_k8s_authelia: true`): `base/k8s_provision` fails the run when its Service doesn't exist.
+    first (`run_role_k8s_authelia: true`): `foundation/provision` fails the run when its Service doesn't exist.
   - SSO replaces the UI login: XBVR gets no `UI_USERNAME`/`UI_PASSWORD`, and the role refuses `ui` credentials
     together with `sso: true` (the run fails, saying to remove `k8s_xbvr.ui`). Moving a host from `ui` to `sso`: drop
     `ui` and set `sso: true`. The role still applies the Secret `xbvr`, without data, so the old login leaves the
@@ -26,7 +26,7 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
     `sso`). The role applies the NetworkPolicy first, so no pod runs without its login before it is isolated. Before
     the Deployment it deletes the Ingresses of the namespace that reach XBVR without Authelia's Middleware (left from
     a run without `sso`; the helper `k8s_sso_guard`): an Ingress comes back only from
-    `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then XBVR has no address (run `base/k8s_provision` too when
+    `foundation/provision` (phase routes), at the end of the play, behind Authelia. Until then XBVR has no address (run `foundation/provision` too when
     you run this role alone). Turning `sso` off applies the Deployment, which brings the UI login back (when `ui` is
     set); take `authelia: true` off the service after that run.
   - Clients that can't log in at the portal stop working: the VR players on xbvr's `/deovr` and `/heresphere`
@@ -63,7 +63,7 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
 
 | Setting (`k8s_xbvr.*`) | Default | Purpose |
 |------------------------|---------|---------|
-| `namespace` | `xbvr` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
+| `namespace` | `xbvr` | the namespace it deploys into (made by `foundation/provision` or by hand) |
 | `version` | `0.4.40` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/xbvr` | XBVR's data, at its host path |
@@ -73,5 +73,5 @@ official image (`ghcr.io/xbapps/xbvr`). Its data directory and the libraries sta
 | `resources` | 50m CPU / 256Mi requested, 2Gi limit | |
 
 The namespace is `namespace` (default `xbvr`), written again on its service in `k8s_provision.services`, named
-`xbvr` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+`xbvr` (`roles/foundation/provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
 role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).

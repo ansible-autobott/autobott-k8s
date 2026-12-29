@@ -11,15 +11,15 @@ point for new ones: copy it without its service list (`show_services`, `https_po
 ## Decisions
 
 - **Its namespace is its own setting:** `namespace` (default `samplecontent`). The namespace must exist before the role
-  runs: `base/k8s_provision` makes it from the page's service in `k8s_provision.services` (write the same namespace
+  runs: `foundation/provision` makes it from the page's service in `k8s_provision.services` (write the same namespace
   there: nothing checks that they agree), or an admin makes it by hand with the labels the deploy-ready helper asks
-  for (`roles/base/_helpers/k8s_deploy_ready`). The helper checks it, claims it for this role (label
-  `autobott-k8s/owner=samplecontent`) and mints the deploy token. To remove the page, turn the role off and set
+  for (`roles/core/_helpers/k8s_deploy_ready`). The helper checks it, claims it for this role (label
+  `autobott-k8s/owner=samplecontent`). To remove the page, turn the role off and set
   `state: absent` on its service: a role left on fails on its missing namespace.
 - **The template for new app roles:** `tasks/main.yaml` shows the shape every app role keeps: merge the config,
   `k8s_deploy_ready`, then (for an app with host directories, in a comment here; see `roles/media/kavita`)
-  `k8s_volumes`, then the deploy block as the deploy user.
-- **No Ingress here:** its address is its own service in `k8s_provision.services` (`roles/base/k8s_provision`), named
+  `k8s_volumes`, then the deploy block, as root with `k8s_admin_access`.
+- **No Ingress here:** its address is its own service in `k8s_provision.services` (`roles/foundation/provision`), named
   `samplecontent`, with its `namespace` (`samplecontent`), `link: false` (it doesn't list itself) and, as a rule, the
   bare domain of the apps as its host:
   on the vagrant VM `http://k3s.localhost:8083/`, which redirects to `https://k3s.localhost:8446/`. With `hosts: []`
@@ -36,18 +36,18 @@ point for new ones: copy it without its service list (`show_services`, `https_po
 - **An input, passed by the playbook:** the role lists the links of `k8s_samplecontent_links`, each
   `{title, host, path, sso}`: one link per entry, to `https://<host>[:<https_port>]<path>`, named by its `title`,
   marked "Authelia login" when `sso` is true. It never reads another role's settings: the playbook passes it
-  `base/k8s_provision`'s list, `k8s_provision_links` (`autobott-k8s.yaml`: `vars:` on the role's entry). The playbook
+  `foundation/provision`'s list, `k8s_provision_links` (`autobott-k8s.yaml`: `vars:` on the role's entry). The playbook
   is the one place that wires roles together.
-- **Computed from the inventory, not from the cluster:** `k8s_provision_links` (`roles/base/k8s_provision/vars/main.yaml`)
+- **Computed from the inventory, not from the cluster:** `k8s_provision_links` (`roles/foundation/provision/vars/main.yaml`)
   holds the services of `k8s_provision.services` that are present, enabled, have a host and `link: true`, each with
   its `title` (default: the name, capitalized), first host and `link_path`, and `sso` from `authelia`. A role var of
-  `base/k8s_provision`, computed when it is read, so the list doesn't depend on the order of the roles in the play, or
+  `foundation/provision`, computed when it is read, so the list doesn't depend on the order of the roles in the play, or
   on which of them run: `-t role_k8s_samplecontent` alone lists them all. Without `run_role_k8s_provision` the list is
   empty. The catch-all service (`hosts: []`) has no host: not listed. Reading the Ingresses from the cluster instead
   would need the page after the routes phase, which fails on a fresh cluster while an app's Service doesn't exist yet.
 - **A new app is listed by its service:** nothing to add here; `link: false` keeps it off the page.
 - **The page reads the services, not the apps' switches:** a service whose app role is off still gets its namespace,
-  but `base/k8s_provision` (phase routes) then fails on its missing Service. When you turn an app off, set
+  but `foundation/provision` (phase routes) then fails on its missing Service. When you turn an app off, set
   `enabled: false` on its service (its link goes too), or `state: absent` to remove the app.
 - **The list is the inventory's, as of this role's last run:** it shows the services, whether or not their apps'
   deployments went through. After adding a service and deploying its app alone (`-t role_k8s_<app>`), run this role
@@ -61,7 +61,7 @@ point for new ones: copy it without its service list (`show_services`, `https_po
 
 | Setting (`k8s_samplecontent.*`) | Default | Purpose |
 |---------------------------------|---------|---------|
-| `namespace` | `samplecontent` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
+| `namespace` | `samplecontent` | the namespace it deploys into (made by `foundation/provision` or by hand) |
 | `nginx_version` | `1.30.5-alpine` | image tag |
 | `show_services` | `true` | list the apps of `k8s_samplecontent_links`, with links |
 | `https_port` | `k8s.ingress.https_port` (`443`) | port of the links |
@@ -71,4 +71,4 @@ point for new ones: copy it without its service list (`show_services`, `https_po
 | `k8s_samplecontent_links` | `[]` | the links, `{title, host, path, sso}` each; the playbook passes `k8s_provision_links` |
 
 Removing the page: turn the role off and set `state: absent` on its service in `k8s_provision.services`, named
-`samplecontent` (`roles/base/k8s_provision/defaults/main.yaml`): the namespace goes.
+`samplecontent` (`roles/foundation/provision/defaults/main.yaml`): the namespace goes.

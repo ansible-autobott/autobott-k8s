@@ -5,9 +5,8 @@
 # Apps deployed by autobott-k8s on the k3s cluster that autobott installs on this VM (its host_vars/k3s.yaml).
 # Every variable starts with k8s_, so it never switches on an autobott role for this host.
 
-# base/enroll: deploy to this VM's cluster. Its defaults fit autobott's k3s, except the HTTPS port: Traefik's 8446
-# here (autobott's k3s.https_port), which vagrant forwards from your machine.
-run_role_k8s_enroll: true
+# The cluster settings (group_vars/all/k8s.yaml in autobott-k8s) fit autobott's k3s, except the HTTPS port: Traefik's
+# 8446 here (autobott's k3s.https_port), which vagrant forwards from your machine.
 k8s:
   ingress:
     https_port: 8446
@@ -18,14 +17,16 @@ k8s:
 # cert-manager, which makes and renews the TLS certificates that other cluster software asks for, see
 # roles/core/certmanager.
 run_role_k8s_certmanager: true
+# The CloudNativePG operator, which runs the shared PostgreSQL below, see roles/core/cnpg.
+run_role_k8s_cnpg: true
 # One PostgreSQL for the apps that keep their data in it (Zitadel), run by the CloudNativePG operator, see
-# roles/core/postgres. It makes its own namespace, postgres. Its data: /var/lib/autobott-k8s/postgres. The apps' logins and databases come from their services below (database: true).
+# roles/foundation/postgres. It makes its own namespace, postgres. Its data: /var/lib/autobott-k8s/postgres. The apps' logins and databases come from their services below (database: true).
 run_role_k8s_postgres: true
 
 #============================================================================================================
 # Services
 #============================================================================================================
-# Every app below, as a service, see roles/base/k8s_provision: its namespace (state: absent deletes it), its address (one
+# Every app below, as a service, see roles/foundation/provision: its namespace (state: absent deletes it), its address (one
 # Ingress per service), the forwardAuth Middleware of Authelia for the services with authelia: true, and a login and
 # database on the shared PostgreSQL for the services with database: true. Each app role deploys into its own
 # namespace setting (k8s_<app>.namespace, default the role's name: samplecontent, authelia, ..., servarr for all the
@@ -121,7 +122,7 @@ k8s_provision:
 #============================================================================================================
 # Authelia
 #============================================================================================================
-# Authelia, single sign-on for the protected apps, see roles/web-base/authelia.
+# Authelia, single sign-on for the protected apps, see roles/foundation/authelia.
 # Portal: https://auth.k3s.localhost:8446/ (user admin, password vagrant-only). Accept Traefik's self-signed
 # certificate once.
 run_role_k8s_authelia: true
@@ -154,10 +155,10 @@ run_role_k8s_samplecontent: true
 #============================================================================================================
 # Zitadel
 #============================================================================================================
-# Zitadel, an identity provider with its own login, see roles/webservices/zitadel. HTTPS only:
+# Zitadel, an identity provider with its own login, see roles/foundation/zitadel. HTTPS only:
 # https://zitadel.k3s.localhost:8446/ui/console/ (user zitadel-admin@zitadel.zitadel.k3s.localhost, password
 # Vagrant-only1). Accept Traefik's self-signed certificate once. Its data stays in the shared PostgreSQL above, in a
-# database that base/k8s_provision makes for its service above (database: true).
+# database that foundation/provision makes for its service above (database: true).
 run_role_k8s_zitadel: true
 k8s_zitadel:
   # test VM only; on a real host they go in the inventory secrets

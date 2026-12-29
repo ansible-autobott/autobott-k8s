@@ -2,10 +2,9 @@
 # ============================================================================================================
 # Stash Role
 # ============================================================================================================
-# Stash in its own namespace (k8s_stash.namespace). Root checks the namespace, claims it for this role and mints a
-# deployer token (the deploy-ready helper, k8s_deploy_ready), then reserves the host directories as PersistentVolumes
-# (the volumes helper, k8s_volumes); the manifests are then applied as the unprivileged deploy user with that token. See
-# About.md.
+# Stash in its own namespace (k8s_stash.namespace). Root checks the namespace and claims it for this role (the
+# deploy-ready helper, k8s_deploy_ready), reserves the host directories as PersistentVolumes (the volumes helper,
+# k8s_volumes), then applies the manifests into it. See About.md.
 
 - name: Main stash deployment
   tags:
@@ -61,7 +60,7 @@
           {%- endfor -%}
           {{ ns.volumes }}
 
-    - name: Check the app's namespace, claim it and mint a deployer token
+    - name: Check the app's namespace and claim it
       ansible.builtin.import_role:
         name: k8s_deploy_ready
       vars:
@@ -75,14 +74,12 @@
         k8s_volumes_namespace: "{{ k8s_stash_config.namespace }}"
         k8s_volumes_list: "{{ k8s_stash_volumes }}"
 
-    - name: Deploy as the deploy user
-      become: true
-      become_user: "{{ k8s_config.deploy_user }}"
+    - name: Deploy
       module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
         # With sso stash counts as an app without a login of its own (it has none until one is set in its own UI): an
-        # Ingress left from a run without sso would route to it without Authelia until base/k8s_provision's phase
+        # Ingress left from a run without sso would route to it without Authelia until foundation/provision's phase
         # routes runs at the end of the play, which creates it again behind Authelia
         - name: Close the Ingresses that reach stash without Authelia
           when: k8s_stash_config.sso
@@ -97,7 +94,7 @@
         # Deployment that mounts them (wait: true waits for its pod). The manifests don't set the namespace: the
         # task does. Same apply as roles/webservices/samplecontent.
         # The NetworkPolicies go first: stash has no login until one is set in its own UI, and no pod may start
-        # unisolated. The routing (Ingress) is base/k8s_provision's, not applied here.
+        # unisolated. The routing (Ingress) is foundation/provision's, not applied here.
         - name: Apply the stash manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_stash_config.namespace }}"

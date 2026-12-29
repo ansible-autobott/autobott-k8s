@@ -2,10 +2,9 @@
 # ============================================================================================================
 # RomM Role
 # ============================================================================================================
-# RomM with its MariaDB, in its own namespace (k8s_romm.namespace). Root checks the namespace, claims it for this role
-# and mints a deployer token (the deploy-ready helper, k8s_deploy_ready), then reserves the host directories as
-# PersistentVolumes (the volumes helper, k8s_volumes); the manifests are then applied as the unprivileged deploy user
-# with that token. See About.md.
+# RomM with its MariaDB, in its own namespace (k8s_romm.namespace). Root checks the namespace and claims it for this
+# role (the deploy-ready helper, k8s_deploy_ready), reserves the host directories as PersistentVolumes (the volumes
+# helper, k8s_volumes), then applies the manifests into it. See About.md.
 
 - name: Main romm deployment
   tags:
@@ -46,7 +45,7 @@
           k8s_romm.app_secret
         quiet: true
 
-    - name: Check the app's namespace, claim it and mint a deployer token
+    - name: Check the app's namespace and claim it
       ansible.builtin.import_role:
         name: k8s_deploy_ready
       vars:
@@ -71,11 +70,9 @@
             group: "{{ k8s_romm_config.gid }}"
             mode: "0750"
 
-    - name: Deploy as the deploy user
-      become: true
-      become_user: "{{ k8s_config.deploy_user }}"
+    - name: Deploy
       module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
         # One template per resource kind, applied in the order of k8s_romm_manifests: the Secrets, the claims and the
         # Services before the Deployments that use them (RomM reaches MariaDB through its Service as it starts),

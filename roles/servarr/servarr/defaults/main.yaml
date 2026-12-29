@@ -6,7 +6,7 @@
 # own state. Their config stays in host directories, and they share the media and download directories with the
 # transmission, the media roles and Samba through Unix permissions: root turns these directories into PersistentVolumes
 # reserved for the namespace (the volumes helper, k8s_volumes). They have no login of their own: their Services
-# are labelled autobott-k8s/sso: required, and base/k8s_provision only routes them behind Authelia (host, bypass paths
+# are labelled autobott-k8s/sso: required, and foundation/provision only routes them behind Authelia (host, bypass paths
 # and the rest of the routing are their services in k8s_provision). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose servarr roles use
@@ -20,9 +20,9 @@ k8s_servarr: {}
 
 # Default configuration structure
 k8s_servarr_defaults:
-  # The namespace of all the apps. It must exist before this role runs, made by base/k8s_provision from the apps'
+  # The namespace of all the apps. It must exist before this role runs, made by foundation/provision from the apps'
   # services in k8s_provision.services (one per app, named after it: sonarr, radarr, ...; write this namespace on each:
-  # nothing checks that they agree) or by hand (see roles/base/_helpers/k8s_deploy_ready). To remove every app with
+  # nothing checks that they agree) or by hand (see roles/core/_helpers/k8s_deploy_ready). To remove every app with
   # the namespace, turn this role off and set state: absent on all of their services.
   namespace: servarr
 

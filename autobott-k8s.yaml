@@ -4,61 +4,61 @@
 #============================================================================================================
 # Every role deploys to the Kubernetes cluster that already runs on the host (e.g. the autobott k3s role):
 # Ansible connects to the host over SSH, like autobott, and talks to the cluster API from there, because the
-# API is not reachable from outside. See roles/base/enroll/About.md.
+# API is not reachable from outside. See docs/deploy-model.md.
 #
-# No facts (base/enroll gathers the few it needs): a host with no role enabled is never contacted.
+# The settings every role reads (the cluster settings and the admin login) are in group_vars/all/k8s.yaml, next to
+# this playbook; the inventory overrides them. The roles import the helpers of roles/core/_helpers by their bare names:
+# k8s_deploy_ready (their namespace checked and claimed), k8s_volumes (their host directories), k8s_sso_guard (the apps
+# whose login is Authelia's), k8s_namespace (provision's namespaces, and the shared PostgreSQL's own).
+#
+# No facts: a host with no role enabled is never contacted.
 #
 # The playbook is the one place that wires roles together: a role that needs another role's data declares an input,
-# and its entry here passes it (samplecontent's links). Every app role deploys into a namespace of its own setting,
-# checked before it deploys (roles/base/_helpers/k8s_deploy_ready), whoever made it.
+# and its entry here passes it (samplecontent's links, the namespaces of cnpg and cert-manager). Every app role deploys
+# into a namespace of its own setting, checked before it deploys (roles/core/_helpers/k8s_deploy_ready), whoever made
+# it.
 - hosts: all
   become: true
   gather_facts: false
   roles:
-    # ===============  Base  =============== #
-    # enrolls the cluster so the other roles can deploy to it (the settings and logins every role reads, checks the
-    # host's access, creates the autobott account): first. The roles then import the helpers of roles/base/_helpers
-    # by their bare names: k8s_deploy_ready (their namespace checked and claimed, the account's key to it),
-    # k8s_volumes (their host directories), k8s_sso_guard (the apps whose login is Authelia's), k8s_namespace
-    # (provision's namespaces, and the shared PostgreSQL's own).
-    - base/enroll
-
-    # ===============  Provision: namespaces  =============== #
-    # the namespaces of the services (k8s_provision.services), before the apps deploy into them, with the autobott
-    # account's access to them. Absent ones are deleted.
-    - role: base/k8s_provision
-      vars:
-        k8s_provision_phase: namespaces
-
     # ===============  Core  =============== #
     # cluster-wide software that other roles build on, installed by root; cert-manager makes the TLS certificates they
     # ask for
     - core/certmanager
-    # shared PostgreSQL (the CloudNativePG operator and its cluster), in a namespace it makes itself, refused to the
-    # autobott account: before the apps that keep their data in it, and before base/k8s_provision's databases phase,
-    # which makes their logins and databases on it
-    - core/postgres
+    # the CloudNativePG operator, which runs the shared PostgreSQL and makes the apps' logins and databases on it
+    - core/cnpg
 
-    # ===============  Provision: databases  =============== #
-    # the logins, databases and database Secrets of the services with database: true, on the shared PostgreSQL. Before
-    # the apps: an app finds its Secret when it starts.
-    - role: base/k8s_provision
+    # ===============  Foundation: shared PostgreSQL  =============== #
+    # one CloudNativePG cluster for every app, in a namespace it makes itself, refused to the apps: after core/cnpg,
+    # before the apps that keep their data in it, and before foundation/provision's prepare phase, which makes their logins
+    # and databases on it
+    - role: foundation/postgres
       vars:
-        k8s_provision_phase: databases
+        k8s_postgres_cnpg_namespace: "{{ k8s_cnpg_namespace }}"
 
-    # ===============  Web Base  =============== #
-    # single sign-on (Authelia only; its Middleware is base/k8s_provision's): before the apps that sit behind it
-    - web-base/authelia
+    # ===============  Provision: prepare  =============== #
+    # the namespaces of the services (k8s_provision.services), absent ones deleted; then the logins, databases and
+    # database Secrets of the services with database: true, on the shared PostgreSQL. Before the apps: an app finds its
+    # namespace, and its Secret, when it deploys.
+    - role: foundation/provision
+      vars:
+        k8s_provision_phase: prepare
+        k8s_provision_reserved_namespaces: ["{{ k8s_cnpg_namespace }}", "{{ k8s_certmanager_namespace }}"]
 
-    # ===============  Web  =============== #
-    # the cluster's front page, with links to the apps of the services list: base/k8s_provision computes them from
+    # ===============  Foundation: single sign-on and identity  =============== #
+    # single sign-on (Authelia and the forwardAuth Middleware the protected apps' Ingresses name): before the apps that
+    # sit behind it, and before foundation/provision's routes phase, which checks the Middleware
+    - foundation/authelia
+    # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
+    - foundation/zitadel
+
+    # ===============  Web services  =============== #
+    # the cluster's front page, with links to the apps of the services list: foundation/provision computes them from
     # the inventory (k8s_provision_links), so its place in the play doesn't matter, and it gets them alone by its tag
     # too
     - role: webservices/samplecontent
       vars:
         k8s_samplecontent_links: "{{ k8s_provision_links }}"
-    # identity provider (OIDC, SAML) with its own login, for the apps that sign in with it
-    - webservices/zitadel
 
     # ===============  Servarr  =============== #
     # the apps that find and download media
@@ -74,8 +74,9 @@
     - media/romm
 
     # ===============  Provision: routes  =============== #
-    # Authelia's forwardAuth Middleware and the apps' addresses (Ingresses). Last, after the roles that install the
-    # apps: every Service an address routes to must exist.
-    - role: base/k8s_provision
+    # the apps' addresses (Ingresses), the protected ones behind Authelia's Middleware. Last, after the roles that
+    # install the apps: every Service an address routes to must exist.
+    - role: foundation/provision
       vars:
         k8s_provision_phase: routes
+        k8s_provision_reserved_namespaces: ["{{ k8s_cnpg_namespace }}", "{{ k8s_certmanager_namespace }}"]

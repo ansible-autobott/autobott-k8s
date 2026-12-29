@@ -5,7 +5,7 @@
 Deploys transmission in its own namespace (`k8s_transmission.namespace`, default `transmission`), with the
 flood-for-transmission web UI and the daily cleanup of old torrents of autobott's bare-OS `roles/servarr/transmission`. The download directory is shared with the *arrs
 (servarr role) and Samba through Unix permissions: root reserves it, and the config directory, for the namespace as
-local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
+local PersistentVolumes (the volumes helper, `roles/core/_helpers/k8s_volumes`).
 
 ## Decisions
 
@@ -39,13 +39,13 @@ local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
   `kubectl -n transmission rollout restart deploy/transmission`.
 - **Behind the cluster's Authelia (`sso`, default `false`):** with `sso: true` transmission is protected like the
   *arrs, and its own login is off.
-  - The role has no Ingress: its service in `k8s_provision.services` (`roles/base/k8s_provision/defaults/main.yaml`) must have
-    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `base/k8s_provision`
+  - The role has no Ingress: its service in `k8s_provision.services` (`roles/foundation/provision/defaults/main.yaml`) must have
+    `authelia: true`. With `sso: true` the role labels its Service `autobott-k8s/sso: required`, and `foundation/provision`
     refuses a service without `authelia: true`. Traefik then asks Authelia about every request, and a browser that
     isn't logged in goes to its portal. The web UI answers over HTTPS, at the service's host and
     `/transmission/web/` (on the vagrant VM `https://transmission.k3s.localhost:8446/transmission/web/`; set
     `link_path: /transmission/web/` in the service for the front page's link); over plain HTTP Authelia refuses every
-    request (`400`). Authelia comes first (`run_role_k8s_authelia: true`): `base/k8s_provision` fails the run when its
+    request (`400`). Authelia comes first (`run_role_k8s_authelia: true`): `foundation/provision` fails the run when its
     Service doesn't exist.
   - The RPC login is off (`RPC_AUTHENTICATION_REQUIRED` false): `rpc.username` has no effect, `rpc.password` is not
     required and not passed to the pod, and the Secret `transmission` has no `rpc-password` key (one from an earlier
@@ -58,10 +58,10 @@ local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
     login, as the *arrs need it. The role applies the NetworkPolicies first, so no pod runs without its login before it
     is isolated. Before the Deployment it deletes the Ingresses of the namespace that reach transmission without
     Authelia's Middleware (left from a run without `sso`; the helper `k8s_sso_guard`): an Ingress
-    comes back only from `base/k8s_provision` (phase routes), at the end of the play, behind Authelia. Until then
-    transmission has no address (run `base/k8s_provision` too when you run this role alone). Turning `sso` off (the
+    comes back only from `foundation/provision` (phase routes), at the end of the play, behind Authelia. Until then
+    transmission has no address (run `foundation/provision` too when you run this role alone). Turning `sso` off (the
     Deployment brings the RPC login back) and then taking `authelia: true` off the service keeps that order, as long as you run the role first;
-    with the label gone, `base/k8s_provision` no longer insists on Authelia.
+    with the label gone, `foundation/provision` no longer insists on Authelia.
   - Clients that can't log in at the portal stop working through the Ingress: transmission remote GUIs and mobile
     apps on the RPC get a redirect to it. One that sends HTTP Basic auth with an Authelia user's login gets through
     where a `one_factor` rule applies (Authelia's default header authorization).
@@ -92,7 +92,7 @@ local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
 
 | Setting (`k8s_transmission.*`) | Default | Purpose |
 |--------------------------------|---------|---------|
-| `namespace` | `transmission` | the namespace it deploys into (made by `base/k8s_provision` or by hand) |
+| `namespace` | `transmission` | the namespace it deploys into (made by `foundation/provision` or by hand) |
 | `version` | `4.1.3` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group, umask of the downloads |
 | `config_dir` | `/var/lib/autobott-k8s/transmission` | `/config`: settings, resume and torrent files, web UI |
@@ -107,7 +107,7 @@ local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`).
 | `resources` | 10m CPU / 64Mi requested, 1Gi limit | |
 
 The namespace is `namespace` (default `transmission`), written again on its service in `k8s_provision.services`, named
-`transmission` (`roles/base/k8s_provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
+`transmission` (`roles/foundation/provision/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
 role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).
 
 | File | Purpose |

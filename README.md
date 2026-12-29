@@ -15,10 +15,9 @@ clusters.
 ## AutoBott-k8s includes:
 * a check that the host runs a cluster ready for deployments
 * per app: its own namespace, with Pod Security enforced and no API tokens in its pods
-* deployments as an unprivileged user with a short-lived token that is admin in the app namespaces only:
-  never with the cluster admin key
+* deployments as root with the cluster's admin kubeconfig, each app into its own namespace, claimed for its role
 * dry runs with the diff of every changed resource (`--check --diff`)
-* one list of the services in the inventory (the `base/k8s_provision` role), like AutoBott's vhosts: per service its
+* one list of the services in the inventory (the `foundation/provision` role), like AutoBott's vhosts: per service its
   namespace, its addresses (one Ingress per service), and a login and database of its own on the shared PostgreSQL
   where it asks for one. The app roles only install the apps, each into the namespace of its own setting, which they
   check first; `state: absent` on a service, with its app role off, removes its app
@@ -61,7 +60,7 @@ Then open http://k3s.localhost:8083/, the front page with links to the apps. `ma
 
 ## Documentation
 
-Start with [roles/base/enroll/About.md](roles/base/enroll/About.md) (deploy model, what the cluster must
+Start with [docs/deploy-model.md](docs/deploy-model.md) (deploy model, what the cluster must
 provide) and
 [AGENTS.md](AGENTS.md) (conventions, adding a role). For AutoBott and its k3s role check the
 [documentation](https://ansible-autobott.github.io/docs/).

@@ -3,9 +3,8 @@
 # Transmission Role
 # ============================================================================================================
 # Transmission with the flood web UI and a cleanup CronJob, in its own namespace (k8s_transmission.namespace). Root
-# checks the namespace, claims it for this role and mints a deployer token (the deploy-ready helper, k8s_deploy_ready),
-# then reserves the host directories as PersistentVolumes (the volumes helper, k8s_volumes); the manifests are then
-# applied as the unprivileged deploy user with that token. See About.md.
+# checks the namespace and claims it for this role (the deploy-ready helper, k8s_deploy_ready), reserves the host
+# directories as PersistentVolumes (the volumes helper, k8s_volumes), then applies the manifests into it. See About.md.
 
 - name: Main transmission deployment
   tags:
@@ -70,7 +69,7 @@
       loop_control:
         label: "{{ item.name | default('') }}"
 
-    - name: Check the app's namespace, claim it and mint a deployer token
+    - name: Check the app's namespace and claim it
       ansible.builtin.import_role:
         name: k8s_deploy_ready
       vars:
@@ -94,14 +93,12 @@
                           'create': true}
                          if k8s_transmission_config.downloads.create | default(false) | bool else {}) }}
 
-    - name: Deploy as the deploy user
-      become: true
-      become_user: "{{ k8s_config.deploy_user }}"
+    - name: Deploy
       module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
         # With sso the RPC login goes off when the Deployment is applied: an Ingress left from a run without sso would
-        # route to it without any login until base/k8s_provision's phase routes runs at the end of the play, which
+        # route to it without any login until foundation/provision's phase routes runs at the end of the play, which
         # creates it again behind Authelia
         - name: Close the Ingresses that reach transmission without Authelia
           when: k8s_transmission_config.sso
@@ -117,7 +114,7 @@
         # pod). The manifests don't set the namespace: the task does. Same apply as roles/webservices/samplecontent;
         # the Secrets are applied with no_log.
         # The NetworkPolicies go first: with sso the RPC has no login, and no pod may start unisolated. The routing
-        # (Ingress) is base/k8s_provision's, not applied here.
+        # (Ingress) is foundation/provision's, not applied here.
         - name: Apply the transmission manifests
           kubernetes.core.k8s:
             namespace: "{{ k8s_transmission_config.namespace }}"

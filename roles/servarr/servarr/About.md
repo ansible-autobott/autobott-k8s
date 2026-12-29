@@ -7,7 +7,7 @@ Deploys the *arr apps — sonarr, radarr, lidarr, whisparr and prowlarr — toge
 after it) share. Same apps
 as autobott's bare-OS `roles/servarr/*`: their config stays in host directories, and they share the media and download
 directories with transmission, jellyfin and Samba through Unix permissions. Root reserves these directories for the
-namespace as local PersistentVolumes (the volumes helper, `roles/base/_helpers/k8s_volumes`). The apps sit behind the
+namespace as local PersistentVolumes (the volumes helper, `roles/core/_helpers/k8s_volumes`). The apps sit behind the
 cluster's Authelia, without a login of their own.
 
 ## Decisions
@@ -16,7 +16,7 @@ cluster's Authelia, without a login of their own.
   others, they search through it), so they share a namespace, where a NetworkPolicy lets them in. Each app has its
   own `state` (default `absent`): `absent` deletes its Deployment, Service and config claim, and root deletes the
   claim's PersistentVolume; the config directory stays on the host. The app's service in `k8s_provision.services`
-  has to go too (or get `enabled: false`): `base/k8s_provision` fails the run when a service's Kubernetes Service doesn't
+  has to go too (or get `enabled: false`): `foundation/provision` fails the run when a service's Kubernetes Service doesn't
   exist, and deletes the Ingresses (`<app>` and `<app>-bypass`) of a service that is gone. A service taken out of the
   list leaves the namespace alone. The namespace itself is the role's, one for all its apps: the deploy-ready helper
   claims it for `servarr` (label `autobott-k8s/owner`), whichever apps are present. To remove every app with the
@@ -36,32 +36,32 @@ cluster's Authelia, without a login of their own.
 
 - **Behind the cluster's Authelia:** as on autobott's bare-OS hosts, one Authelia login opens every app, and the apps
   have no login of their own.
-  - This role has no Ingress. Each app's service in `k8s_provision.services` (`roles/base/k8s_provision/defaults/main.yaml`) has
+  - This role has no Ingress. Each app's service in `k8s_provision.services` (`roles/foundation/provision/defaults/main.yaml`) has
     `authelia: true`: Traefik asks Authelia about every request (bypass paths aside, below), and a browser that isn't
     logged in goes to its portal. The apps answer over HTTPS, at the host of their service (on the vagrant VM
     `https://<app>.k3s.localhost:8446/`); over plain HTTP Authelia refuses every request (`400`).
-  - The role labels every app's Service `autobott-k8s/sso: required`: `base/k8s_provision` refuses a service for it
+  - The role labels every app's Service `autobott-k8s/sso: required`: `foundation/provision` refuses a service for it
     without `authelia: true`, so an app with no login can't be left open by a missing line. Before the Deployments,
     the role also deletes the Ingresses of the namespace that reach an app without Authelia's Middleware (left from
     before the role ran behind Authelia, or made by hand; the helper `k8s_sso_guard`).
-    `base/k8s_provision` (phase routes) creates those of its services again, behind Authelia, at the end of the play. A `<name>-bypass` of a
+    `foundation/provision` (phase routes) creates those of its services again, behind Authelia, at the end of the play. A `<name>-bypass` of a
     service behind Authelia stays.
   - The apps' own login is off: `<APP>__AUTH__METHOD=External` (an auth proxy in front of the app) and
     `<APP>__AUTH__REQUIRED=Enabled`, from the environment. Everything else is set in the app's UI and stored in its
     config directory.
-  - Authelia comes first (`run_role_k8s_authelia: true`, role `web-base/authelia`): Traefik drops a route whose
-    Middleware doesn't exist, and its requests go to whatever else answers the host. `base/k8s_provision` checks that
+  - Authelia comes first (`run_role_k8s_authelia: true`, role `foundation/authelia`): Traefik drops a route whose
+    Middleware doesn't exist, and its requests go to whatever else answers the host. `foundation/provision` checks that
     Authelia's Service exists before it routes anything, and fails the run otherwise.
   - `External` is safe because only Traefik reaches the apps from outside their namespace: the NetworkPolicies let
     in the ingress controller and the namespace's own pods, nothing else. The role applies them first. The Ingresses
-    come last, from `base/k8s_provision` (phase routes), so no app is reachable before it is isolated and its service
+    come last, from `foundation/provision` (phase routes), so no app is reachable before it is isolated and its service
     puts it behind Authelia.
 - **Bypass paths:** the tools that call an app's API (scripts, other apps) send its API key and can't log in at
   Authelia's portal. They are the `authelia_except_paths` of the app's service, as in autobott's Caddy vhosts:
   `authelia_except_paths: [/api]`. Default none: the whole app stays behind Authelia. Caddy matches those entries
   exactly (`/rest` plus `/rest/*` for a subtree), while an entry here covers the paths below it: port `/rest/*` as
   `/rest`. How they work (the `<name>-bypass` Ingress, HTTPS only, the exact path rules, the pruning) is in
-  `roles/base/k8s_provision/defaults/main.yaml` (`authelia_except_paths`) and its `templates/ingress.yaml.j2`.
+  `roles/foundation/provision/defaults/main.yaml` (`authelia_except_paths`) and its `templates/ingress.yaml.j2`.
   - Only the *arrs should have them. Their API asks for the app's API key even with `External` login (`401` without
     it): the key is all that protects a bypassed path, and it stays secret as long as the UI, which hands it out,
     stays behind Authelia. The other apps behind Authelia have no login of their own left, so a bypass would open
@@ -124,7 +124,7 @@ For each app, on a host where autobott installed it:
 
 | Setting (`k8s_servarr.*`) | Default | Purpose |
 |---------------------------|---------|---------|
-| `namespace` | `servarr` | the namespace of all the apps (made by `base/k8s_provision` or by hand) |
+| `namespace` | `servarr` | the namespace of all the apps (made by `foundation/provision` or by hand) |
 | `data_dir` | `/var/lib/autobott-k8s/servarr` | parent of the apps' config directories |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask of every app |
 | `volumes` | `[]` | shared host directories: `{name, path, read_only: false, create: false}` |
@@ -137,7 +137,7 @@ For each app, on a host where autobott installed it:
 | `apps.<app>.resources` | 10m CPU / 128Mi requested, 1Gi limit | |
 
 The namespace is `namespace` (default `servarr`), written again on every app's service in `k8s_provision.services`
-(one service per app, named after it: `sonarr`, `radarr`, ...; `roles/base/k8s_provision/defaults/main.yaml`): nothing
+(one service per app, named after it: `sonarr`, `radarr`, ...; `roles/foundation/provision/defaults/main.yaml`): nothing
 checks that they agree. Removing every app with the namespace and its PVs (the host directories stay): turn the role
 off and set `state: absent` on all of their services.
 

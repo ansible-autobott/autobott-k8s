@@ -17,9 +17,9 @@ k8s_stash: {}
 
 # Default configuration structure
 k8s_stash_defaults:
-  # The namespace the app deploys into. It must exist before this role runs, made by base/k8s_provision from the
+  # The namespace the app deploys into. It must exist before this role runs, made by foundation/provision from the
   # app's service in k8s_provision.services (write the same namespace there: nothing checks that they agree) or by
-  # hand (see roles/base/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on
+  # hand (see roles/core/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on
   # its service: the namespace and its PersistentVolumes go, the host directories stay.
   namespace: stash
 
@@ -39,7 +39,7 @@ k8s_stash_defaults:
   # Config file, in data_dir. Until it exists, stash starts its setup wizard.
   config_file: config.yml
 
-  # true: stash's login is Authelia's, so the Service is labelled autobott-k8s/sso: required, which base/k8s_provision
+  # true: stash's login is Authelia's, so the Service is labelled autobott-k8s/sso: required, which foundation/provision
   # checks before it routes the app (its service must then be behind Authelia). A login set in stash's own UI stays
   # (it would mean logging in twice): don't set one. The route itself is the app's service in k8s_provision. See
   # About.md.

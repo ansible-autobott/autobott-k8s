@@ -2,10 +2,9 @@
 # ============================================================================================================
 # Kavita Role
 # ============================================================================================================
-# Kavita in its own namespace (k8s_kavita.namespace). Root checks the namespace, claims it for this role and mints a
-# deployer token (the deploy-ready helper, k8s_deploy_ready), then reserves the host directories as PersistentVolumes
-# (the volumes helper, k8s_volumes); the manifests are then applied as the unprivileged deploy user with that token. See
-# About.md.
+# Kavita in its own namespace (k8s_kavita.namespace). Root checks the namespace and claims it for this role (the
+# deploy-ready helper, k8s_deploy_ready), reserves the host directories as PersistentVolumes (the volumes helper,
+# k8s_volumes), then applies the manifests into it. See About.md.
 
 - name: Main kavita deployment
   tags:
@@ -52,7 +51,7 @@
           {%- endfor -%}
           {{ ns.volumes }}
 
-    - name: Check the app's namespace, claim it and mint a deployer token
+    - name: Check the app's namespace and claim it
       ansible.builtin.import_role:
         name: k8s_deploy_ready
       vars:
@@ -66,11 +65,9 @@
         k8s_volumes_namespace: "{{ k8s_kavita_config.namespace }}"
         k8s_volumes_list: "{{ k8s_kavita_volumes }}"
 
-    - name: Deploy as the deploy user
-      become: true
-      become_user: "{{ k8s_config.deploy_user }}"
+    - name: Deploy
       module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
         # One template per resource kind, applied in the order of k8s_kavita_manifests: the claims before the
         # Deployment that mounts them (wait: true waits for its pod). The manifests don't set the namespace: the

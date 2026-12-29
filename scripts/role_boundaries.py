@@ -4,9 +4,10 @@
 A role may read:
 - the names it defines itself: its defaults and vars, the facts it sets, the results it registers, its task vars and
   loop variables;
-- the shared settings: the defaults of base/enroll (k8s_config, the two logins, ...);
-- when it imports a helper of base/_helpers (k8s_deploy_ready, k8s_volumes, ...), what that helper defines (a helper
-  may import another helper the same way: k8s_deploy_ready imports k8s_deploy_token);
+- the shared settings: the top-level names of group_vars/all/k8s.yaml next to the playbook (k8s_config, the admin
+  login k8s_admin_access, ...);
+- when it imports a helper of core/_helpers (k8s_deploy_ready, k8s_volumes, ...), what that helper defines (a helper
+  may import another helper the same way);
 - Ansible's and Jinja's own names (item, omit, lookup, ansible_check_mode, the facts, ...).
 
 Anything else is a hidden dependency: another role's settings, or a variable that only autobott's roles define (e.g.
@@ -26,12 +27,13 @@ from jinja2 import Environment, nodes
 from jinja2 import meta
 from jinja2.exceptions import TemplateSyntaxError
 
-# The roles whose defaults are the shared settings every role may read: the cluster settings and logins (enroll)
-SHARED_ROLES = ["base/enroll"]
+# The files whose top-level names are the shared settings every role may read (the cluster settings and the admin
+# login), relative to the roles dir: the playbook's group_vars
+SHARED_FILES = ["../group_vars/all/k8s.yaml"]
 # The roles others may import, by their bare name: every helper of HELPERS_DIR (added in main), and any role listed
 # here (none today). A role that imports one may read what it defines. The helpers are checked like the other roles.
 IMPORTABLE = {}
-HELPERS_DIR = "base/_helpers"
+HELPERS_DIR = "core/_helpers"
 # Upstream files kept as published (excluded from lint too)
 SKIP_DIRS = {"files"}
 
@@ -175,7 +177,11 @@ def main(roles_root):
         role_dir = tasks_dir.parent
         roles[str(role_dir.relative_to(roles_root))] = scan_role(role_dir)
 
-    shared = set().union(*(role_defaults(roles_root / role) for role in SHARED_ROLES))
+    shared = set()
+    for shared_file in SHARED_FILES:
+        for doc in load_yaml(roles_root / shared_file):
+            if isinstance(doc, dict):
+                shared.update(doc)
     importable_paths = dict(IMPORTABLE)
     importable_paths.update({path.split("/")[-1]: path for path in roles if path.startswith(HELPERS_DIR + "/")})
     importable = {short: roles[path][0] for short, path in importable_paths.items()}
@@ -184,10 +190,6 @@ def main(roles_root):
     problems = []
     for name, (defined, imports, templates) in roles.items():
         allowed = defined | shared | BUILTINS
-        if name == SHARED_ROLES[0]:
-            # the shared logins use what the token helper makes (k8s_deploy_access reads the token k8s_deploy_token
-            # mints, for the roles that import it directly or through k8s_deploy_ready)
-            allowed |= importable["k8s_deploy_token"]
         for imported in imports:
             if imported in importable:
                 allowed |= importable[imported]
@@ -214,7 +216,7 @@ def main(roles_root):
 
     if problems:
         print("Role boundaries: a role may read only its own names, the shared settings of "
-              f"{' and '.join(SHARED_ROLES)} and what the roles it imports define (see scripts/role_boundaries.py).")
+              f"{' and '.join(SHARED_FILES)} and what the roles it imports define (see scripts/role_boundaries.py).")
         for problem in problems:
             print(f"  {problem}")
         return 1

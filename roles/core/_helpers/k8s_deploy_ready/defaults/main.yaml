@@ -1,0 +1,19 @@
+---
+# ============================================================================================================
+# K8s deploy ready: inputs, set in the vars of the import (see the header of tasks/main.yaml)
+# ============================================================================================================
+# An app role passes only its namespace and its owner: the rest defaults to the shared settings.
+
+# The app's namespace (required)
+k8s_deploy_ready_namespace: ""
+
+# The role that owns the namespace, a literal role name (e.g. myapp; not role_name, which inside the helper is the
+# helper's own name). The namespace gets the label autobott-k8s/owner=<owner> on the first run, and a namespace another
+# role owns fails the run: one app role per namespace. "": no claim (the label isn't checked or set)
+k8s_deploy_ready_owner: ""
+
+# How to reach the API as admin: the parameters of the kubernetes.core modules (the shared admin login)
+k8s_deploy_ready_access: "{{ k8s_admin_access }}"
+
+# The value the namespace's label app.kubernetes.io/managed-by must have. "": not checked
+k8s_deploy_ready_managed_by: autobott-k8s

@@ -3,7 +3,7 @@
 # Sample Content Role Defaults
 # ============================================================================================================
 # The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service, in its own
-# namespace. Its Ingress is its service in k8s_provision (role base/k8s_provision). It shows the stack working and,
+# namespace. Its Ingress is its service in k8s_provision (role foundation/provision). It shows the stack working and,
 # with show_services, links to the apps of the other roles. Without a login: it never sits behind Authelia. Also the
 # starting point for new app roles. See About.md.
 #
@@ -18,9 +18,9 @@ k8s_samplecontent: {}
 
 # Default configuration structure
 k8s_samplecontent_defaults:
-  # The namespace the page deploys into. It must exist before this role runs, made by base/k8s_provision from the
+  # The namespace the page deploys into. It must exist before this role runs, made by foundation/provision from the
   # page's service in k8s_provision.services (write the same namespace there: nothing checks that they agree) or by
-  # hand (see roles/base/_helpers/k8s_deploy_ready). To remove the page, turn this role off and set state: absent on
+  # hand (see roles/core/_helpers/k8s_deploy_ready). To remove the page, turn this role off and set state: absent on
   # its service.
   namespace: samplecontent
 
@@ -36,6 +36,6 @@ k8s_samplecontent_defaults:
 
 # --- Input, not an inventory setting: the playbook passes it (autobott-k8s.yaml) ----------------------------------
 # The apps the page links to, each {title, host, path, sso}: the link https://<host>[:<https_port>]<path>, named title,
-# marked "Authelia login" when sso is true. The playbook passes base/k8s_provision's list of them, k8s_provision_links
+# marked "Authelia login" when sso is true. The playbook passes foundation/provision's list of them, k8s_provision_links
 # (the services that are present, enabled, have a host and link: true). []: no app to list.
 k8s_samplecontent_links: []

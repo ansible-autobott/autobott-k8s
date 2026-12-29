@@ -1,0 +1,17 @@
+---
+# ============================================================================================================
+# Namespace helper: one namespace, an app's or a cluster-wide service's (shared PostgreSQL, MariaDB, ...)
+# ============================================================================================================
+# Inputs, set in the vars of the import (see tasks/main.yaml). Not inventory settings: the importing role takes them
+# from its own settings.
+
+# The namespace (required)
+k8s_namespace_name: ""
+# Pod Security level enforced on it: restricted or baseline ("privileged" is refused: its pods could mount the host's
+# / or join its network, and no app here needs that)
+k8s_namespace_pod_security: restricted
+# present, or absent to delete the namespace with everything in it, and its PersistentVolumes
+k8s_namespace_state: present
+# Namespaces it may never be, on top of default and kube-*: the cluster-wide software's (CloudNativePG's,
+# cert-manager's), which the importing role gets from the playbook
+k8s_namespace_reserved: []

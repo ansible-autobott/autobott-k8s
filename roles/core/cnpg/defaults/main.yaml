@@ -1,0 +1,25 @@
+---
+# ============================================================================================================
+# CloudNativePG Role Defaults
+# ============================================================================================================
+# The CloudNativePG operator (CNPG), which runs PostgreSQL servers in the cluster: foundation/postgres asks it for the shared
+# PostgreSQL (a CNPG Cluster), foundation/provision for the apps' logins and databases on it. Installed from its release
+# manifest, by root, in k8s_cnpg_namespace (below). No state: the operator stays when the shared
+# PostgreSQL goes, because removing its resource types would delete every CNPG object of the cluster. See About.md.
+#
+# Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
+# and <name> for their bare-OS installs on the same hosts.
+
+# Role execution control
+run_role_k8s_cnpg: false
+
+# Namespace of the operator, fixed by its release manifest: don't set it. Its ServiceAccount reaches every namespace's
+# Secrets and pods, so the playbook passes it to foundation/provision, which refuses it to any app, and to foundation/postgres,
+# whose NetworkPolicy lets the operator in.
+k8s_cnpg_namespace: cnpg-system
+
+# User configuration override (will be merged with k8s_cnpg_defaults)
+k8s_cnpg: {}
+
+# Default configuration structure: no settings yet (the operator's own configuration is templates/configmap.yaml.j2)
+k8s_cnpg_defaults: {}

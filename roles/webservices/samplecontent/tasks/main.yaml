@@ -3,10 +3,9 @@
 # Sample Content Role
 # ============================================================================================================
 # The cluster's front page: nginx serving a static page from a ConfigMap, behind a ClusterIP Service (its Ingress is
-# base/k8s_provision's), with links to the apps (show_services, from k8s_samplecontent_links, which the playbook
-# passes). It runs in its own namespace (k8s_samplecontent.namespace). Root checks that namespace, claims it for this
-# role and mints a token of the autobott account (the deploy-ready helper, k8s_deploy_ready); the manifests are then
-# applied as the unprivileged deploy user with that token. See About.md.
+# foundation/provision's), with links to the apps (show_services, from k8s_samplecontent_links, which the playbook
+# passes). It runs in its own namespace (k8s_samplecontent.namespace). Root checks that namespace and claims it for
+# this role (the deploy-ready helper, k8s_deploy_ready), then applies the manifests into it. See About.md.
 #
 # The template for new app roles: copy this file's shape. An app with host directories reserves them as volumes
 # between the two steps, with the volumes helper (k8s_volumes; see the comment below, or roles/media/kavita).
@@ -20,7 +19,7 @@
       ansible.builtin.set_fact:
         k8s_samplecontent_config: "{{ k8s_samplecontent_defaults | combine(k8s_samplecontent, recursive=true) }}"
 
-    # From the input k8s_samplecontent_links, which the playbook fills with base/k8s_provision's list: this role
+    # From the input k8s_samplecontent_links, which the playbook fills with foundation/provision's list: this role
     # never reads another role's settings. See About.md ("Services").
     - name: List the apps the page links to
       when: k8s_samplecontent_config.show_services | bool
@@ -37,16 +36,16 @@
           {%- endfor -%}
           {{ ns.services }}
 
-    # As root: fails with a clear message when the namespace is missing (e.g. its service is state: absent while this
-    # role is on) or belongs to another app role; else claims it for this one and mints the deploy token
-    - name: Check the page's namespace, claim it and mint a deploy token
+    # Fails with a clear message when the namespace is missing (e.g. its service is state: absent while this role is
+    # on) or belongs to another app role; else claims it for this one
+    - name: Check the page's namespace and claim it
       ansible.builtin.import_role:
         name: k8s_deploy_ready
       vars:
         k8s_deploy_ready_namespace: "{{ k8s_samplecontent_config.namespace }}"
         k8s_deploy_ready_owner: samplecontent
 
-    # The page has no host directories. An app with some reserves them here, after the namespace check (as root):
+    # The page has no host directories. An app with some reserves them here, after the namespace check:
     #
     # - name: Host directories of the app as PersistentVolumes
     #   ansible.builtin.import_role:
@@ -62,11 +61,9 @@
     #
     # and its claims bind them: volumeName: <namespace>-<name> (see roles/media/kavita/templates/pvc.yaml.j2).
 
-    - name: Deploy as the deploy user
-      become: true
-      become_user: "{{ k8s_config.deploy_user }}"
+    - name: Deploy
       module_defaults:
-        group/kubernetes.core.k8s: "{{ k8s_deploy_access }}"
+        group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
         # One template per resource kind, applied in the order of k8s_samplecontent_manifests: the ConfigMap before
         # the Deployment that mounts it (wait: true waits for its pod). A file can hold several resources of its kind.

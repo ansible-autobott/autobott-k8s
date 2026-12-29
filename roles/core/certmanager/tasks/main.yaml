@@ -3,8 +3,8 @@
 # cert-manager Role
 # ============================================================================================================
 # cert-manager, installed from its release manifest. All of it as root with the admin kubeconfig (k8s_admin_access): it
-# is cluster-wide (resource types, ClusterRoles, webhooks) and no app lives in its namespace, so the autobott account
-# has nothing to do here. The roles that ask it for certificates come after this one. See About.md.
+# is cluster-wide (resource types, ClusterRoles, webhooks) and no app lives in its namespace. The roles that ask it for
+# certificates come after this one. See About.md.
 
 - name: Main cert-manager deployment
   tags:
@@ -14,8 +14,8 @@
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   vars:
     # cert-manager's release manifest, kept as published in files/. It installs cert-manager in
-    # k8s_certmanager_namespace (a default of base/enroll; base/k8s_provision refuses that namespace to the
-    # apps), and two leader-election Roles in kube-system. To upgrade: About.md.
+    # k8s_certmanager_namespace (a default of this role; the playbook passes it to foundation/provision, which refuses it
+    # to the apps), and two leader-election Roles in kube-system. To upgrade: About.md.
     k8s_certmanager_manifest: cert-manager-1.21.3.yaml
   block:
     - name: Set merged cert-manager configuration
