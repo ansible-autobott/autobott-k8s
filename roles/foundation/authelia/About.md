@@ -4,31 +4,33 @@
 
 Deploys Authelia (`ghcr.io/authelia/authelia`), the cluster's single sign-on: one login for every app behind it, like
 Caddy's `forward_auth` and Authelia in front of the media apps on autobott's bare-OS hosts
-(`../autobott/roles/web-base/authelia`). It only installs Authelia, in its own namespace (`k8s_authelia.namespace`,
-default `authelia`): its Deployment, Service and NetworkPolicy, and the Traefik forwardAuth Middleware that the protected
-apps' Ingresses name. It has no Ingress: the Ingresses come from `provisioning/routes`
-(`roles/foundation/_helpers/k8s_services/defaults/main.yaml`), from the services in the inventory. Its database
-stays in a host directory, reserved for the namespace as a local PersistentVolume (the volumes helper,
-`roles/foundation/_helpers/k8s_volumes`). Users and sessions are its own: nothing is shared with a bare-OS Authelia.
+(`../autobott/roles/web-base/authelia`). It makes its own namespace (`k8s_authelia.namespace`, default `authelia`; the
+namespace helper, `roles/foundation/_helpers/k8s_namespace`) and deploys Authelia into it: its Deployment, Service and
+NetworkPolicy, the Traefik forwardAuth Middleware that the Ingresses of the routes with `sso: true` name, and the
+portal's route (the route helper, `roles/foundation/_helpers/k8s_route`). Its database stays in a host directory,
+reserved for the namespace as a local PersistentVolume (the volumes helper, `roles/foundation/_helpers/k8s_volumes`).
+Users and sessions are its own: nothing is shared with a bare-OS Authelia.
 
 ## Decisions
 
 - **One Authelia per cluster:** every protected app of the cluster shares it, so one login and one session cookie
   cover all the apps under the cookie's domain. On with `run_role_k8s_authelia` (default `false`). In
-  `autobott-k8s.yaml` it runs after `provisioning/namespaces`, and before the apps.
-- **The Middleware is this role's, the Ingresses are `provisioning/routes`':** the forwardAuth Middleware
-  (`templates/middleware.yaml.j2`, named `middleware`, default `forwardauth`) sends every request of a protected route
-  to Authelia's Service, `http://authelia.<namespace>.svc.cluster.local:9091/api/authz/forward-auth`. This role applies
-  it last, after the Service. `provisioning/routes` makes the Ingresses that name it, and the portal's
-  Ingress: the service `authelia` of `k8s_provision.services`, with `https_only: true` and no `authelia: true` (the
-  portal can't sit behind itself). Differences between apps (one or two factors, groups) are Authelia rules, not more
-  Middlewares.
-- **Its own settings, written again on its service:** Authelia runs in `namespace` (default `authelia`), and never
-  reads `provisioning/routes`. `provisioning/routes` names the Middleware in the Ingresses after the namespace of
-  Authelia's service (`authelia` in `k8s_provision.services`) and `k8s_provision.authelia.middleware`
-  (`<namespace>-<name>@kubernetescrd`). Write the same namespace and name in both: nothing compares them, but phase
-  routes fails, before it routes anything, if the Middleware isn't in the service's namespace. To move Authelia,
-  change both.
+  `autobott-k8s.yaml` it runs before the apps: their routes with `sso: true` need its Middleware.
+- **The Middleware is this role's, the Ingresses are the route helper's:** with `k8s.sso.controller: traefik` (the
+  only one implemented) the role applies the forwardAuth Middleware (`templates/middleware.yaml.j2`), which sends every
+  request of a protected route to Authelia's Service,
+  `http://authelia.<namespace>.svc.cluster.local:9091/api/authz/forward-auth`. With another controller it applies
+  none. The app roles never name it: a route says `sso: true`, and the route helper writes the Middleware's reference
+  (`<namespace>-<name>@kubernetescrd`) into its Ingress. Differences between apps (one or two factors, groups) are
+  Authelia rules, not more Middlewares.
+- **The Middleware's name lives in one place:** the cluster settings `k8s.sso.traefik.namespace` and
+  `k8s.sso.traefik.middleware` (`group_vars/all/k8s.yaml`, default `authelia` and `forwardauth`), which this role and
+  the route helper both read. The role creates the Middleware in its own namespace, so it fails, before it changes
+  anything, when `k8s_authelia.namespace` and `k8s.sso.traefik.namespace` differ. To move Authelia, change both.
+- **The portal's route:** one route `authelia` (the route helper) to the Service `authelia`, on the hosts of the
+  cookies' `authelia_url`s, so the portal's host is written once. `sso: false` (the portal can't sit behind itself),
+  `https_only: true`, and from `route`: `tls` (default `host`: a certificate from the cluster's issuer
+  `k8s.tls.issuer` for the portal's hosts), `link` and `title` (the front page lists it as `Authelia`).
 - **Users from the inventory:** `users`, with the fields of the bare-OS `authelia.users` (`username`, `password`,
   `email`, `displayname`, `groups`, `disabled`, `salt`); the passwords go in the inventory secrets. The role hashes
   them with bcrypt, as on bare-OS, but with a salt that stays the same between runs: the user's `salt` (22
@@ -41,10 +43,8 @@ stays in a host directory, reserved for the namespace as a local PersistentVolum
 - **Cookies and rules, in the bare-OS shape:**
   - `cookies` (`name`, `domain`, `authelia_url`): one session cookie per domain. The default is one cookie on
     `k3s.localhost`, with the portal at `https://auth.k3s.localhost`, which fits the vagrant VM: set your own on a real
-    host. The portal's Ingress is the `authelia`
-    service of `k8s_provision.services`: write the host of the `authelia_url` there too (nothing checks that they agree). A host
-    whose browsers reach HTTPS on another port gives it in `authelia_url` (the vagrant VM:
-    `https://auth.k3s.localhost:8446`).
+    host. The portal's route answers on the host of every `authelia_url`. A host whose browsers reach HTTPS on another
+    port gives it in `authelia_url` (the vagrant VM: `https://auth.k3s.localhost:8446`).
   - The role refuses what Authelia refuses: an empty `cookies` or `rules` list, a cookie domain without a dot (bare
     `localhost`, hence the `k3s.localhost` default domain), and an `authelia_url` that isn't https or not on the
     cookie's domain or a host under it. Authelia's pod would never get ready, and the run would wait for it.
@@ -52,10 +52,10 @@ stays in a host directory, reserved for the namespace as a local PersistentVolum
     `authelia.sites`: the first rule that matches a request applies, and `default_policy: deny` refuses the rest, so
     an app that no rule covers stays closed. The default rule lets every user in on every host under the cluster
     domain with a password (`one_factor`).
-- **HTTPS:** Authelia's portal must be https, and its session cookie only travels over HTTPS. Traefik serves every
-  Ingress on its `websecure` entry point with its self-signed default certificate: on the vagrant VM the portal is
-  `https://auth.k3s.localhost:8446/` (accept the certificate once). The portal's service has `https_only: true`
-  (`websecure` only): it takes the password of every protected app, which plain HTTP would carry in clear text.
+- **HTTPS:** Authelia's portal must be https, and its session cookie only travels over HTTPS. The portal's route has
+  `https_only: true` (Traefik's `websecure` only): it takes the password of every protected app, which plain HTTP would
+  carry in clear text. Its certificate comes from the cluster's issuer (`route.tls: host`); with `route.tls: "off"`
+  Traefik serves its self-signed default certificate (accept it once).
 - **Authelia itself:**
   - Image pinned to the latest 4.39 release when the role was written (4.39.28; bare-OS pins 4.39.4).
   - SQLite in `data_dir` (`/data/db.sqlite3`): TOTP registrations survive restarts. Sessions live in memory: one
@@ -74,19 +74,22 @@ stays in a host directory, reserved for the namespace as a local PersistentVolum
     healthcheck) at start; the readiness probe asks `/api/health`.
   - Authelia reads its configuration, users and secrets at start: the pod template carries a checksum of the
     ConfigMap and the Secret, so a change rolls the pod.
-  - NetworkPolicy: only the ingress controller reaches port 9091. That covers the portal and the forwardAuth calls,
-    which Traefik makes itself.
-- **Removing it:** turn the role off and set `state: absent` on its service: `provisioning/namespaces` deletes the namespace, with Authelia and the
-  Middleware in it, and its PV (`data_dir` stays). Requests to the protected apps then never reach the app: Traefik
-  drops a route whose Middleware is missing, and autobott's host-less catch-all answers. `provisioning/routes` fails while
-  services still say `authelia: true`: take them out, or deploy Authelia again.
+  - NetworkPolicy, applied first: only the ingress controller reaches port 9091. That covers the portal and the
+    forwardAuth calls, which Traefik makes itself.
+  - The order of the run: the namespace, the data volume, then the NetworkPolicy, the ConfigMap, the Secret, the
+    claim, the Service and the Middleware, then the portal's route, and the Deployment last.
+- **Removing it:** `k8s_authelia.state: absent` deletes the namespace (the namespace helper), with Authelia, the
+  Middleware and the portal's Ingress and certificate in it, and its PV (`data_dir` stays). None of the other settings
+  are checked then. Requests to the protected apps then never reach the app: Traefik drops a route whose Middleware is
+  missing, and autobott's host-less catch-all answers. The app roles fail while their routes still say `sso: true`:
+  take it off, or deploy Authelia again.
 
 ## Configuration Reference
 
 | Setting (`k8s_authelia.*`) | Default | Purpose |
 |----------------------------|---------|---------|
-| `namespace` | `authelia` | the namespace it deploys into (made by `provisioning/namespaces` or by hand) |
-| `middleware` | `forwardauth` | name of the forwardAuth Middleware; the same in `k8s_provision.authelia.middleware` |
+| `namespace` | `authelia` | the namespace it makes and deploys into; with Traefik, the same as `k8s.sso.traefik.namespace` |
+| `state` | `present` | `absent` deletes the namespace with everything in it (`data_dir` stays) |
 | `version` | `4.39.28` | `ghcr.io/authelia/authelia` image tag |
 | `uid`, `gid` | `568`, `568` | user and group Authelia runs as, owner of `data_dir` |
 | `data_dir` | `/var/lib/autobott-k8s/authelia` | `/data`: the SQLite database and `notification.txt` (claim `data`) |
@@ -98,16 +101,14 @@ stays in a host directory, reserved for the namespace as a local PersistentVolum
 | `totp_issuer` | `Authelia` | issuer shown in the TOTP apps |
 | `smtp` | `address: ""`: no mail, `notification.txt` | `{address, timeout, username, password, sender, identifier}` |
 | `log_level` | `info` | |
+| `route` | `{tls: host, link: true, title: Authelia}` | the portal's route: its certificate (`host` or `"off"`) and its front-page entry |
 | `resources` | 10m CPU / 64Mi requested, 256Mi limit | |
 
 `smtp` keeps the bare-OS keys and defaults (`timeout: 5s`, `sender: "Authelia <admin@example.com>"`,
 `identifier: localhost`); its password goes in the inventory secrets.
 
-The namespace is `namespace` (default `authelia`), written again on its service in `k8s_provision.services`, named
-`authelia`. Removing Authelia: turn the role off and set `state: absent` on that service (the namespace, the
-Middleware and the PV go, `data_dir` stays). `provisioning/routes` has its own copy of the Middleware's name and of the
-name of Authelia's service (`k8s_provision.authelia`, `roles/foundation/_helpers/k8s_services/defaults/main.yaml`); see also
-`docs/deploy-model.md` ("Single sign-on").
+The Middleware's namespace and name are the cluster settings `k8s.sso.traefik` (`group_vars/all/k8s.yaml`), not this
+role's; see also `docs/deploy-model.md` ("Single sign-on").
 
 | File | Purpose |
 |------|---------|
@@ -118,4 +119,4 @@ name of Authelia's service (`k8s_provision.authelia`, `roles/foundation/_helpers
 | `templates/pvc.yaml.j2` | the claim `data` on root's PV `<namespace>-data` |
 | `templates/service.yaml.j2` | `authelia:9091` |
 | `templates/netpol.yaml.j2` | only the ingress controller gets in |
-| `templates/middleware.yaml.j2` | the forwardAuth Middleware of the protected apps |
+| `templates/middleware.yaml.j2` | the forwardAuth Middleware of the routes with `sso: true` (Traefik only) |

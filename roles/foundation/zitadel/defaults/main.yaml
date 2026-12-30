@@ -3,10 +3,9 @@
 # Zitadel Role Defaults
 # ============================================================================================================
 # Zitadel (identity provider: users, organizations, OIDC and SAML) with its login UI, in its own namespace. A
-# standalone app with its own login, never behind Authelia: other apps sign in with it over OIDC or SAML. Its data
-# stays in the shared PostgreSQL (role foundation/postgres), in a database of its own that provisioning/databases makes for its
-# service (name zitadel, database: true) in provisioning/databases, with the Secret zitadel-database that Zitadel reads. See
-# About.md.
+# standalone app with its own login, never behind the single sign-on: other apps sign in with it over OIDC or SAML.
+# Its data stays in the shared PostgreSQL (role foundation/postgres), in a database of its own that the role makes
+# with the PostgreSQL helper (k8s_postgres), with the Secret zitadel-postgres that Zitadel reads. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.
@@ -19,13 +18,13 @@ k8s_zitadel: {}
 
 # Default configuration structure
 k8s_zitadel_defaults:
-  # The namespace the app deploys into. It must exist before this role runs, made by provisioning/namespaces from the
-  # app's service in k8s_provision.services (write the same namespace there: nothing checks that they agree; it is
-  # also the first part of the name of its database, <namespace>-zitadel) or by hand (see
-  # roles/foundation/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on its service.
-  # Removed, its database and its login stay in the shared PostgreSQL: deployed again with the same masterkey, Zitadel
-  # finds its instance.
+  # The namespace the app deploys into: the role makes it and claims it (the namespace helper, k8s_namespace). It is
+  # also the first part of the name of its login and database on the shared PostgreSQL, <namespace>-zitadel.
   namespace: zitadel
+
+  # present, or absent to delete the namespace with everything in it. Removed, its database and its login stay in the
+  # shared PostgreSQL (only their objects go): deployed again with the same masterkey, Zitadel finds its instance.
+  state: present
 
   # ghcr.io/zitadel/zitadel and ghcr.io/zitadel/zitadel-login image tag: the API and its login UI are released
   # together and run the same version. Zitadel migrates its database when a new version starts. It supports
@@ -62,11 +61,19 @@ k8s_zitadel_defaults:
   # must be the port browsers use. Default: the cluster setting k8s.ingress.https_port (443 unless set).
   https_port: "{{ k8s_config.ingress.https_port }}"
 
-  # Host Zitadel's URLs are built on (ExternalDomain, the forwarded Host), over HTTPS only. Its URLs, the OIDC issuer
-  # included, are https://<host>[:<https_port>]. It must be the host of Zitadel's service in k8s_provision (role
-  # provisioning/routes, which creates the Ingress). The default fits the vagrant VM, where *.localhost works without DNS
-  # (https://zitadel.k3s.localhost:8446/): set your own on a real host.
-  host: zitadel.k3s.localhost
+  # Zitadel's route (the route helper, k8s_route): HTTPS only, /ui/v2/login to the login UI and the rest to Zitadel,
+  # never behind the single sign-on.
+  route:
+    # The one host Zitadel answers on, and builds its URLs on (ExternalDomain, the forwarded Host): its URLs, the OIDC
+    # issuer included, are https://<host>[:<https_port>]. The default fits the vagrant VM, where *.localhost works
+    # without DNS (https://zitadel.k3s.localhost:8446/): set your own on a real host.
+    host: zitadel.k3s.localhost
+    # TLS certificate: host (one from the cluster's issuer, k8s.tls.issuer, for the host) or "off" (in quotes: the
+    # ingress controller's default certificate)
+    tls: host
+    # Listed on the front page (a link to the console, /ui/console/), with this title
+    link: true
+    title: Zitadel
 
   resources:
     requests:

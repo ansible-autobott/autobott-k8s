@@ -4,10 +4,11 @@
 
 Installs cert-manager (`quay.io/jetstack/cert-manager-*`), the cluster's certificate manager. Software that needs a TLS
 certificate asks for one with a `Certificate` object; cert-manager makes it, keeps it in a Secret, and renews it before
-it runs out, and it can hand the API server the CA of a webhook's certificate. No role asks it for one now: db-operator's
-webhook did, until db-operator was removed (2026-11-14). cert-manager has a role of its own because other roles can ask
-it for certificates later. The role installs cert-manager and nothing more: no issuers, no
-certificates, no setting but `state`. Root applies all of it with the admin kubeconfig. Nothing goes on the host.
+it runs out, and it can hand the API server the CA of a webhook's certificate. The role installs cert-manager and the
+cluster's ClusterIssuers: `selfsigned`, and with a Let's Encrypt email `letsencrypt-staging` and
+`letsencrypt-production` (ACME DNS-01 on Cloudflare). The routes use the one that the cluster setting
+`k8s_config.tls.issuer` names. It makes no certificates itself. Root applies all of it with the admin kubeconfig.
+Nothing goes on the host.
 
 ## Decisions
 
@@ -24,9 +25,37 @@ certificates, no setting but `state`. Root applies all of it with the admin kube
   - `cert-manager` carries Pod Security `restricted` and `app.kubernetes.io/managed-by: autobott-k8s`. The three pods
     meet `restricted`: non-root, seccomp `RuntimeDefault`, no privilege escalation, all capabilities dropped, read-only
     root filesystem. They mount an API token, because cert-manager works against the API.
-  - the provisioning roles refuse the namespace to every app by name (`k8s_certmanager_namespace`, a default of this
-    role, fixed by the manifest, which the playbook passes to provision). The label alone would let an app role take it over, and cert-manager's ServiceAccount
-    reads and writes the Secrets of every namespace.
+  - It also carries the owner label `autobott-k8s/owner: certmanager`, the label an app role claims its namespace with
+    (`k8s_namespace`): an app role that names `cert-manager` finds it owned by another role and fails.
+    cert-manager's ServiceAccount reads and writes the Secrets of every namespace: no app may live there.
+- **The ClusterIssuers:**
+  - One per CA, each with a fixed name. Applied last, once the webhook answers, because the webhook checks every
+    ClusterIssuer. They carry `app.kubernetes.io/managed-by: autobott-k8s`.
+  - The routes use the one that the cluster setting `k8s_config.tls.issuer` names (default `selfsigned`): a cluster
+    setting, because the route helper names it too. The role fails while it names an issuer that the role doesn't
+    make.
+  - Why one issuer per CA, not one issuer whose kind changes: cert-manager writes the issuer's name on every
+    certificate's Secret (`cert-manager.io/issuer-name`). A new name on the routes no longer matches, and cert-manager
+    issues every certificate again by itself. With one name for every CA, a switch went unnoticed: the old
+    certificates stayed until their renewal, up to 60 days.
+  - `selfsigned`, always: every certificate signs itself. Browsers warn, but it needs no account, no DNS provider and
+    no secret, so a fresh cluster or a VM works with no setting at all.
+  - `letsencrypt-staging` and `letsencrypt-production`, with `letsencrypt.email` set: ACME issuers on Let's Encrypt's
+    two servers, with the DNS-01 challenge on Cloudflare. DNS-01 works for wildcard certificates (servarr's) and for
+    hosts that the internet can't reach. They need `secrets.cloudflare_api_token` too (Zone:Read and DNS:Edit on the
+    zones); the role fails before changing anything while the email is set and the token empty. Both read the token
+    from the Secret `letsencrypt-cloudflare` in `cert-manager` (a ClusterIssuer reads its Secrets from cert-manager's
+    namespace), applied with `no_log`. Each has its own ACME account, whose key is the Secret `<issuer>-account-key`,
+    made there by cert-manager. `letsencrypt.zones` limits the solvers to those DNS zones (empty: every name).
+  - Staging gives untrusted certificates with generous rate limits, for VMs and first runs. Switch a real host to
+    `letsencrypt-production` once staging issues: production's rate limits are strict, and a broken setup that retries
+    can lock a domain out for a week. Both issuers exist side by side, so a switch is only `k8s.tls.issuer`.
+  - With the email removed, the role deletes both Let's Encrypt issuers and the token's Secret. The account keys stay:
+    the same accounts come back with the email.
+  - Earlier versions made one issuer, `autobott-k8s`, and set its kind with `k8s_certmanager.issuer` and
+    `letsencrypt.server`. The role fails while the inventory still sets either, and deletes the issuer `autobott-k8s`
+    and its token's Secret `autobott-k8s-cloudflare`. Its account key `autobott-k8s-account-key` stays; delete it by
+    hand.
 - **Leader election in `kube-system`:** the controller and the cainjector pick their leader with a Lease in
   `kube-system` (`--leader-election-namespace=kube-system`), so the manifest has two Roles and RoleBindings there. They
   are applied as they are, and are the only namespaced objects outside `cert-manager`. The Leases themselves are made
@@ -49,7 +78,7 @@ certificates, no setting but `state`. Root applies all of it with the admin kube
   - So the role adds `scope: "*"` to every rule that has none, as it installs the manifest (the file stays as
     published). A scope the manifest sets itself is kept. Applying then changes nothing, from the first run on. The
     logic is in this role's `tasks/webhooks.yaml`; `state: absent` doesn't run it.
-- **No settings and no limits:** apart from the two additions above, the manifest is applied as published. It sets no
+- **No limits:** apart from the additions above, the manifest is applied as published. It sets no
   resource requests or limits and this role adds none; the three pods take about 70Mi together at rest.
 - **Removing it:**
   - `state: absent` is refused while a Certificate exists anywhere in the cluster, and names them as
@@ -102,7 +131,14 @@ Checked on the vagrant VM on 2026-11-04:
 
 | Setting (`k8s_certmanager.*`) | Default | Purpose |
 |-------------------------------|---------|---------|
-| `state` | `present` | `absent` deletes cert-manager with its resource types and its namespace; refused while a Certificate exists |
+| `state` | `present` | `absent` deletes cert-manager with its resource types and its namespace (the ClusterIssuers and their Secrets go with them); refused while a Certificate exists |
+| `letsencrypt.email` | `""` | ACME account email; set, the role makes `letsencrypt-staging` and `letsencrypt-production` |
+| `letsencrypt.zones` | `[]` | Cloudflare DNS zones the solvers answer for; empty: every name |
+| `secrets.cloudflare_api_token` | `""` | Cloudflare API token (Zone:Read, DNS:Edit), in the inventory secrets; required with `letsencrypt.email` |
+
+The issuer the routes use is the cluster setting `k8s_config.tls.issuer` (`group_vars/all/k8s.yaml`, default
+`selfsigned`; or `letsencrypt-staging`, `letsencrypt-production`), not a setting of this role: the route helper reads
+it too. In the inventory: `k8s: {tls: {issuer: letsencrypt-staging}}`.
 
 The namespace (`cert-manager`) is this role's `k8s_certmanager_namespace`: the manifest fixes it, don't set it. The
 manifest's file name is the task variable `k8s_certmanager_manifest` in `tasks/main.yaml`, not a setting.
@@ -110,3 +146,5 @@ manifest's file name is the task variable `k8s_certmanager_manifest` in `tasks/m
 | File | Purpose |
 |------|---------|
 | `files/cert-manager-1.21.3.yaml` | cert-manager's release manifest, as published |
+| `templates/clusterissuer.yaml.j2` | The ClusterIssuers: `selfsigned`, and the two ACME ones (Let's Encrypt, DNS-01 on Cloudflare) |
+| `templates/secret.yaml.j2` | The Cloudflare API token's Secret, only with `letsencrypt.email` |

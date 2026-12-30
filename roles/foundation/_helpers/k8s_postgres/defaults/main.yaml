@@ -1,0 +1,14 @@
+---
+# ============================================================================================================
+# PostgreSQL helper: inputs, set in the vars of the import (see the header of tasks/main.yaml)
+# ============================================================================================================
+# Not inventory settings: the importing role takes them from its own settings. The shared PostgreSQL it uses is the
+# cluster's (k8s_config.postgres).
+
+# The app's namespace (required): its database Secrets go there, and its logins and databases are named after it
+k8s_postgres_namespace: ""
+
+# The names of the app's databases, e.g. [myapp]: each gets the login and database <namespace>-<name> on the shared
+# PostgreSQL and the Secret <name>-postgres in the namespace. Lowercase letters, digits and '-'. []: none, and the
+# objects of the databases the role had before are deleted (their data stays in PostgreSQL)
+k8s_postgres_names: []

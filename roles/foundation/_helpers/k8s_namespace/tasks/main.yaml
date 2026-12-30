@@ -2,25 +2,43 @@
 # ============================================================================================================
 # Namespace helper: creates or deletes one namespace, run as root
 # ============================================================================================================
-# With the admin kubeconfig (k8s_admin_access): creates the namespace, or, with k8s_namespace_state: absent, deletes it
-# with everything in it, and then its PersistentVolumes (the host directories stay). Only a new namespace, or one that
-# autobott-k8s created: an existing namespace without its label app.kubernetes.io/managed-by=autobott-k8s is refused.
-# Never a system namespace, nor one of k8s_namespace_reserved (CloudNativePG's, cert-manager's). Used for the apps'
-# namespaces (provisioning/namespaces, from k8s_provision.services) and for a cluster-wide service's own
-# (foundation/postgres).
+# With the admin kubeconfig (k8s_admin_access), after checking that the host has it: creates the namespace with the
+# labels app.kubernetes.io/managed-by=autobott-k8s and pod-security.kubernetes.io/enforce=<level>, or, with
+# k8s_namespace_state: absent, deletes it with everything in it, and then its PersistentVolumes (the host directories
+# stay). Only a new namespace, or one that autobott-k8s created: an existing namespace without the managed-by label is
+# refused, and so is one that is being deleted. Never a system namespace, nor one of k8s_namespace_reserved.
 #
-# Inputs (defaults/main.yaml): k8s_namespace_name, k8s_namespace_pod_security, k8s_namespace_state,
-# k8s_namespace_reserved. Reads the shared cluster settings and admin login (group_vars/all/k8s.yaml). No volumes: the
-# importing role adds them.
+# One role per namespace: with an owner (k8s_namespace_owner, the role's name as a literal) the namespace carries the
+# label autobott-k8s/owner=<owner>. A namespace without it is claimed for the owner, one that another role owns fails
+# the run, before anything changes: two roles in one namespace would delete each other's PersistentVolumes (the
+# volumes helper deletes the ones it wasn't given) and NetworkPolicies (they share names). The checks of absent are the
+# same: a role deletes only its own namespace. The label goes with the namespace. In check mode the checks read the
+# namespace as it is, and a namespace that doesn't exist yet is only a dry run.
 #
-# Usage, in the role's block, before it applies anything into the namespace:
+# Used by every app role for its own namespace, and by a cluster-wide service for its own (foundation/postgres,
+# foundation/authelia, foundation/zitadel). The core roles' namespaces (cert-manager's, CloudNativePG's) carry their
+# owner label, so the owner check keeps every app out of them.
 #
-#   - name: The namespace of the shared MariaDB
+# Inputs (defaults/main.yaml):
+#   k8s_namespace_name           the namespace (required)
+#   k8s_namespace_owner          the role that owns it, a literal role name (not role_name: in here that is the
+#                                helper's); "": no owner (not checked or set)
+#   k8s_namespace_pod_security   Pod Security level it enforces: restricted (default) or baseline
+#   k8s_namespace_state          present (default) or absent
+#   k8s_namespace_reserved       namespaces it may never be, on top of default and kube-* (default none)
+# Reads the shared cluster settings and admin login (group_vars/all/k8s.yaml). No volumes: the importing role adds them
+# (the volumes helper, k8s_volumes), after this.
+#
+# Usage, first in an app role's block, before it applies anything into the namespace:
+#
+#   - name: The app's namespace
 #     ansible.builtin.import_role:
 #       name: k8s_namespace
 #     vars:
-#       k8s_namespace_name: "{{ k8s_mariadb_config.namespace }}"
-#       k8s_namespace_state: "{{ k8s_mariadb_config.state }}"
+#       k8s_namespace_name: "{{ k8s_myapp_config.namespace }}"
+#       k8s_namespace_owner: myapp
+#       k8s_namespace_pod_security: "{{ k8s_myapp_config.pod_security }}"
+#       k8s_namespace_state: "{{ k8s_myapp_config.state }}"
 
 # Read only
 - name: Find the admin kubeconfig
@@ -57,9 +75,11 @@
     that:
       - k8s_namespace_pod_security in ['baseline', 'restricted']
       - k8s_namespace_state in ['present', 'absent']
+      - k8s_namespace_owner is match('^([A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)?\Z')
     fail_msg: >-
-      k8s_namespace_pod_security must be baseline or restricted (got '{{ k8s_namespace_pod_security }}'), and
-      k8s_namespace_state present or absent (got '{{ k8s_namespace_state }}').
+      k8s_namespace_pod_security must be baseline or restricted (got '{{ k8s_namespace_pod_security }}'),
+      k8s_namespace_state present or absent (got '{{ k8s_namespace_state }}'), and k8s_namespace_owner a role name
+      usable as a label value (got '{{ k8s_namespace_owner }}').
     quiet: true
 
 - name: Check the namespace {{ k8s_namespace_name }}
@@ -89,6 +109,37 @@
           label it: kubectl label namespace {{ k8s_namespace_name }} app.kubernetes.io/managed-by=autobott-k8s
         quiet: true
 
+    # A namespace being deleted takes no new objects: the role's apply would fail halfway
+    - name: Fail if the namespace is being deleted
+      when:
+        - k8s_namespace_state == 'present'
+        - k8s_namespace_existing | length > 0
+      ansible.builtin.assert:
+        that:
+          - (k8s_namespace_existing | first).status.phase | default('Active') == 'Active'
+        fail_msg: >-
+          The namespace {{ k8s_namespace_name }} is {{ (k8s_namespace_existing | first).status.phase }}: Kubernetes is
+          still deleting it. Wait until it is gone (kubectl get namespace {{ k8s_namespace_name }}), then run again.
+        quiet: true
+
+    # Before the owner label below would overwrite another role's claim (another app role's, or a core role's)
+    - name: Fail if another role owns the namespace
+      when:
+        - k8s_namespace_owner | length > 0
+        - k8s_namespace_existing | length > 0
+      ansible.builtin.assert:
+        that:
+          - k8s_namespace_claimed_by in ['', k8s_namespace_owner]
+        fail_msg: >-
+          The namespace {{ k8s_namespace_name }} belongs to the role {{ k8s_namespace_claimed_by }} (label
+          autobott-k8s/owner={{ k8s_namespace_claimed_by }}), not to {{ k8s_namespace_owner }}. Give one of them
+          another namespace; or, if {{ k8s_namespace_claimed_by }} is gone from it for good, release it: kubectl label
+          namespace {{ k8s_namespace_name }} autobott-k8s/owner-
+        quiet: true
+      vars:
+        k8s_namespace_claimed_by: >-
+          {{ (k8s_namespace_existing | first).metadata.labels['autobott-k8s/owner'] | default('') }}
+
 - name: Create the namespace {{ k8s_namespace_name }}
   when: k8s_namespace_state == 'present'
   module_defaults:
@@ -101,13 +152,19 @@
           kind: Namespace
           metadata:
             name: "{{ k8s_namespace_name }}"
-            labels:
-              app.kubernetes.io/managed-by: autobott-k8s
-              pod-security.kubernetes.io/enforce: "{{ k8s_namespace_pod_security }}"
+            labels: "{{ k8s_namespace_labels | combine(k8s_namespace_owner_label if k8s_namespace_owner else {}) }}"
+      vars:
+        k8s_namespace_labels:
+          app.kubernetes.io/managed-by: autobott-k8s
+          pod-security.kubernetes.io/enforce: "{{ k8s_namespace_pod_security }}"
+        k8s_namespace_owner_label:
+          autobott-k8s/owner: "{{ k8s_namespace_owner }}"
 
     # Pods that don't talk to Kubernetes don't need an API token. Server-side apply: Kubernetes creates the default
-    # ServiceAccount right after the namespace, and apply merges into it whichever comes first.
+    # ServiceAccount right after the namespace, and apply merges into it whichever comes first. Not in a dry run of a
+    # new namespace: the server would refuse an object in a namespace that the dry run didn't create.
     - name: Do not give the namespace's pods an API token by default
+      when: not ansible_check_mode or k8s_namespace_found.resources | length > 0
       kubernetes.core.k8s:
         apply: true
         server_side_apply:

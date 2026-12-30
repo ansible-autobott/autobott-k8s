@@ -6,8 +6,8 @@
 # own state. Their config stays in host directories, and they share the media and download directories with the
 # transmission, the media roles and Samba through Unix permissions: root turns these directories into PersistentVolumes
 # reserved for the namespace (the volumes helper, k8s_volumes). They have no login of their own: their Services
-# are labelled autobott-k8s/sso: required, and provisioning/routes only routes them behind Authelia (host, bypass paths
-# and the rest of the routing are their services in k8s_provision). See About.md.
+# are labelled autobott-k8s/sso: required, and the route helper (k8s_route) only routes them behind the cluster's
+# single sign-on. Each app's address is its route below. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose servarr roles use
 # run_role_<app> and <app> for their bare-OS installs on the same hosts.
@@ -20,11 +20,35 @@ k8s_servarr: {}
 
 # Default configuration structure
 k8s_servarr_defaults:
-  # The namespace of all the apps. It must exist before this role runs, made by provisioning/namespaces from the apps'
-  # services in k8s_provision.services (one per app, named after it: sonarr, radarr, ...; write this namespace on each:
-  # nothing checks that they agree) or by hand (see roles/foundation/_helpers/k8s_deploy_ready). To remove every app with
-  # the namespace, turn this role off and set state: absent on all of their services.
+  # The namespace of all the apps: the role makes it and claims it (the namespace helper, k8s_namespace)
   namespace: servarr
+
+  # present, or absent to delete the namespace with every app in it, their routes and their PersistentVolumes. The host
+  # directories stay. One app alone goes with its own state (apps.<app>.state).
+  state: present
+
+  # Pod Security level enforced on the namespace: restricted, or baseline
+  pod_security: restricted
+
+  # The domain of one wildcard certificate for the apps, e.g. example.com: *.example.com, from the cluster's issuer.
+  # Set, the routes default to tls: wildcard, and each host must be one label below it (sonarr.example.com). "": none,
+  # the routes default to tls: host (a certificate per route).
+  tls_wildcard: ""
+
+  # Each present app gets one route (the route helper, k8s_route), named after the app, from apps.<app>.route:
+  #   hosts              required: the hosts it answers on, e.g. [sonarr.example.com]
+  #   paths              default [{path: /}], to the app's Service
+  #   sso                default true: the apps have no login of their own, and the route helper refuses a route to
+  #                      them without it
+  #   sso_except_paths   path prefixes that skip the single sign-on, default []. E.g. [/api]: the tools that call the
+  #                      app's API with its API key, which is then all that protects it
+  #   https_only         default false; true: only over HTTPS
+  #   tls                default wildcard with tls_wildcard, else host; "off" (in quotes): the ingress controller's
+  #                      default certificate
+  #   link               default true: listed on the front page
+  #   title              its name there, default the app's name, capitalized
+  #   link_path          the path of its link there, default /
+  # sso, https_only and link are true or false without quotes.
 
   # Each app keeps its config in <data_dir>/<app>, unless it sets config_dir. Root creates that directory, owned by
   # the app's uid:gid, mode 0750.
@@ -55,6 +79,9 @@ k8s_servarr_defaults:
       config_dir: ""
       # Names of the shared volumes the app mounts
       volumes: []
+      # Its address: hosts required, the other fields above
+      route:
+        hosts: []
       resources:
         requests:
           cpu: 10m
@@ -70,6 +97,8 @@ k8s_servarr_defaults:
       port: 7878
       config_dir: ""
       volumes: []
+      route:
+        hosts: []
       resources:
         requests:
           cpu: 10m
@@ -84,6 +113,8 @@ k8s_servarr_defaults:
       port: 8686
       config_dir: ""
       volumes: []
+      route:
+        hosts: []
       resources:
         requests:
           cpu: 10m
@@ -98,6 +129,8 @@ k8s_servarr_defaults:
       port: 6969
       config_dir: ""
       volumes: []
+      route:
+        hosts: []
       resources:
         requests:
           cpu: 10m
@@ -112,6 +145,8 @@ k8s_servarr_defaults:
       port: 9696
       config_dir: ""
       volumes: []
+      route:
+        hosts: []
       resources:
         requests:
           cpu: 10m

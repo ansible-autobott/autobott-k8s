@@ -32,7 +32,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ k8s_postgres_cnpg_namespace }}
+              kubernetes.io/metadata.name: {{ k8s_config.cnpg.namespace }}
           podSelector:
             matchLabels:
               app.kubernetes.io/name: cloudnative-pg

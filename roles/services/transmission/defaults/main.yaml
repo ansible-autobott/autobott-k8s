@@ -4,8 +4,8 @@
 # ============================================================================================================
 # Transmission (BitTorrent client) in its own namespace, with the flood web UI and a daily cleanup of old
 # torrents. It shares the download directory with the *arrs (servarr role) through Unix permissions: root turns
-# the host directories into PersistentVolumes reserved for the namespace (the volumes helper, k8s_volumes). See
-# About.md.
+# the host directories into PersistentVolumes reserved for the namespace (the volumes helper, k8s_volumes). Its
+# addresses are its routes below. See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose transmission role uses
 # run_role_transmission and transmission for its bare-OS install on the same hosts.
@@ -18,11 +18,15 @@ k8s_transmission: {}
 
 # Default configuration structure
 k8s_transmission_defaults:
-  # The namespace the app deploys into. It must exist before this role runs, made by provisioning/namespaces from the
-  # app's service in k8s_provision.services (write the same namespace there: nothing checks that they agree) or by
-  # hand (see roles/foundation/_helpers/k8s_deploy_ready). To remove the app, turn this role off and set state: absent on
-  # its service: the namespace and its PersistentVolumes go, the host directories stay.
+  # The namespace the app deploys into: the role makes it and claims it (the namespace helper, k8s_namespace)
   namespace: transmission
+
+  # present, or absent to delete the namespace with everything in it, its routes and its PersistentVolumes. The host
+  # directories stay.
+  state: present
+
+  # Pod Security level enforced on the namespace: restricted, or baseline
+  pod_security: restricted
 
   # ghcr.io/home-operations/transmission image tag
   version: 4.1.3
@@ -44,11 +48,29 @@ k8s_transmission_defaults:
     path: /srv/downloads
     create: false
 
-  # true: the login is Authelia's (its service in k8s_provision, role provisioning/routes, must be behind it: the Service
-  # is labelled autobott-k8s/sso: required, which provisioning/routes checks). The RPC login is off, so rpc has no effect
-  # and the password is not needed; the *arrs add transmission as a download client without credentials. false:
-  # transmission asks for the RPC login below. See About.md.
+  # true: the login is the cluster's single sign-on. The Service is labelled autobott-k8s/sso: required, so the route
+  # helper refuses a route to it without sso: true, and the routes below default to sso: true. The RPC login is off, so
+  # rpc has no effect and the password is not needed; the *arrs add transmission as a download client without
+  # credentials. false: transmission asks for the RPC login below. See About.md.
   sso: false
+
+  # The app's addresses (the route helper, k8s_route): one Ingress per route. Each route takes the fields
+  #   name               default transmission: the Ingress's name, and the Service its paths go to
+  #   hosts              required: the hosts it answers on, e.g. [transmission.example.com]
+  #   paths              default [{path: /}], each {path, service, port}
+  #   sso                default: the sso setting above. true: behind the cluster's single sign-on
+  #   sso_except_paths   path prefixes that skip the single sign-on (only with sso), default []
+  #   https_only         default false; true: only over HTTPS
+  #   tls                default host: a certificate from the cluster's issuer for the hosts; "off" (in quotes): the
+  #                      ingress controller's default certificate
+  #   link               default true: listed on the front page
+  #   title              its name there, default Transmission
+  #   link_path          the path of its link there, default /transmission/web/ (the web UI)
+  # sso, https_only and link are true or false without quotes. A list: the inventory writes the whole route, e.g.
+  # routes: [{hosts: [transmission.example.com]}]. []: no address.
+  routes:
+    - name: transmission
+      hosts: []
 
   # RPC (web UI and API) login, unless sso: true
   rpc:

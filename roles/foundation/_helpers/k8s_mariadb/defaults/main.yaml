@@ -1,0 +1,14 @@
+---
+# ============================================================================================================
+# MariaDB helper: inputs, set in the vars of the import (see the header of tasks/main.yaml)
+# ============================================================================================================
+# Not inventory settings: the importing role takes them from its own settings. The shared MariaDB it uses is the
+# cluster's (k8s_config.mariadb).
+
+# The app's namespace (required): its database Secrets go there, and its logins and databases are named after it
+k8s_mariadb_namespace: ""
+
+# The names of the app's databases, e.g. [myapp]: each gets the login and database <namespace>-<name> on the shared
+# MariaDB and the Secret <name>-mariadb in the namespace. Lowercase letters, digits and '-'. []: none, and the objects
+# of the databases the role had before are deleted (their data stays in MariaDB)
+k8s_mariadb_names: []

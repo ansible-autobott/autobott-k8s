@@ -4,7 +4,7 @@
 # ============================================================================================================
 # The CloudNativePG operator, installed from its release manifest. All of it as root with the admin kubeconfig
 # (k8s_admin_access): it is cluster-wide (resource types, ClusterRoles, webhooks) and no app lives in its namespace.
-# The roles that ask it for PostgreSQL come after this one (foundation/postgres, then provisioning/databases).
+# The roles that ask it for PostgreSQL come after this one (foundation/postgres, then the apps with a database).
 # See About.md.
 
 - name: Main CloudNativePG deployment
@@ -14,9 +14,8 @@
   module_defaults:
     group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
   vars:
-    # CloudNativePG's release manifest, kept as published in files/. It installs the operator in k8s_cnpg_namespace
-    # (a default of this role; the playbook passes it to the provisioning roles, which refuse it to the apps). To
-    # upgrade: About.md.
+    # CloudNativePG's release manifest, kept as published in files/. It installs the operator in the namespace that
+    # the cluster settings name (k8s.cnpg.namespace, which foundation/postgres reads too). To upgrade: About.md.
     k8s_cnpg_manifest: cnpg-1.30.1.yaml
   block:
     - name: Set merged CloudNativePG configuration
@@ -31,13 +30,14 @@
              | ansible.builtin.from_yaml_all | select | list }}
       no_log: true
 
-    # In the manifest's order, with three additions: Pod Security restricted on the operator's namespace (its pod
-    # meets it), the operator's configuration right after that namespace, and a checksum of the configuration on the
+    # In the manifest's order, with three additions: Pod Security restricted and the owner label
+    # (autobott-k8s/owner=cnpg, which keeps every app role out of it) on the operator's namespace (its pod meets
+    # restricted), the operator's configuration right after that namespace, and a checksum of the configuration on the
     # operator's pod, which restarts the operator when it changes. The new resource types (CRDs) wait until the API
     # serves them, the operator until it is available.
     - name: Apply the operator's resources
       kubernetes.core.k8s:
-        namespace: "{{ k8s_cnpg_namespace }}"
+        namespace: "{{ k8s_config.cnpg.namespace }}"
         definition: "{{ item }}"
         apply: true
         server_side_apply:
@@ -63,6 +63,7 @@
           metadata:
             labels:
               pod-security.kubernetes.io/enforce: restricted
+              autobott-k8s/owner: cnpg
         k8s_cnpg_deployment_patch:
           spec:
             template:

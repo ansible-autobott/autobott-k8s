@@ -1,8 +1,10 @@
 ---
 # ansible-lint configuration: make lint (and CI, through make lint) runs ansible-lint in this directory.
 
-# Upstream files kept exactly as published, never edited: the release manifests of CloudNativePG (core/cnpg) and
-# cert-manager (core/certmanager).
+# Upstream files: the release manifests of CloudNativePG (core/cnpg) and cert-manager (core/certmanager), kept exactly
+# as published, and mariadb-operator's (core/mariadb_operator), its resource types as published and its manifest with
+# the edits its About.md lists.
 exclude_paths:
   - core/certmanager/files/
   - core/cnpg/files/
+  - core/mariadb_operator/files/

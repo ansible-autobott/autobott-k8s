@@ -3,32 +3,35 @@
 ## Overview
 
 autobott-k8s deploys apps to a Kubernetes cluster that already runs on the host; it never installs Kubernetes, and it
-only talks to the cluster's API (see "Only the API"). The cluster-wide software it adds is cert-manager
-(`roles/core/certmanager`), and the CloudNativePG operator (`roles/core/cnpg`) behind the shared PostgreSQL
-(`roles/foundation/postgres`).
+only talks to the cluster's API (see "Only the API"). The cluster-wide software it adds is cert-manager with the
+cluster's ClusterIssuer (`roles/core/certmanager`), the CloudNativePG operator (`roles/core/cnpg`) behind the shared
+PostgreSQL (`roles/foundation/postgres`), and the mariadb-operator (`roles/core/mariadb_operator`) behind the shared
+MariaDB (`roles/foundation/mariadb`).
 
-The shared settings, the provisioning roles and the helpers of `roles/foundation/_helpers` are the plumbing every other role
-builds on. The roles import the helpers by their bare names (`roles/foundation/_helpers` is on the role path, `ansible.cfg`);
-no role imports or reads a provisioning role:
+Every app role is self-contained, like a Helm chart: from its own settings it makes its namespace, its host
+directories, its login and database on the shared PostgreSQL or MariaDB, and its routes with their certificates and
+single sign-on. The shared settings and the helpers of `roles/foundation/_helpers` are the plumbing it builds on. The roles
+import the helpers by their bare names (`roles/foundation/_helpers` is on the role path, `ansible.cfg`):
 
-| File or role | What it does | How it runs |
+| File or helper | What it does | Who uses it |
 |------|--------------|-------------|
-| `group_vars/all/k8s.yaml` | The cluster settings and the admin login every role reads, and `autobott_k8s_version` | Ansible loads it because it sits next to the playbook; the inventory overrides it |
-| `provisioning/namespaces`, `provisioning/databases`, `provisioning/routes` | The services list (`k8s_provision.services`, through the helper `k8s_services`): the apps' namespaces, their logins and databases on the shared PostgreSQL, and the Ingresses | namespaces and databases after `foundation/postgres`, routes last |
-| `foundation/_helpers/k8s_deploy_ready` | Before a role deploys: checks that its namespace (the role's own setting) is there with the right label, and claims it for the role (label `autobott-k8s/owner`: one app role per namespace) | Imported by every app role |
-| `foundation/_helpers/k8s_volumes` | Turns a role's host directories into local PersistentVolumes reserved for its namespace | Imported after `k8s_deploy_ready` by the app roles with host directories, and by `foundation/postgres` |
-| `foundation/_helpers/k8s_sso_guard` | Deletes the Ingresses of an app's namespace that reach it without Authelia's Middleware, before the app's own login goes off (see "Single sign-on") | Imported by `services/servarr`, and by `services/transmission` with `sso: true` |
-| `foundation/_helpers/k8s_namespace` | Creates or deletes one namespace (an app's, or the shared PostgreSQL's) | Included by `provisioning/databases`, once per namespace; imported by `foundation/postgres` for its own |
+| `group_vars/all/k8s.yaml` | The cluster settings (`k8s_config`) and the admin login every role reads, and `autobott_k8s_version` | Ansible loads it because it sits next to the playbook; the inventory overrides it (`k8s:`) |
+| `foundation/_helpers/k8s_namespace` | Creates or deletes one namespace, with its Pod Security level, and claims it for one role (label `autobott-k8s/owner`); checks the admin kubeconfig first | Every app role, first; `foundation/postgres`, `foundation/mariadb`, `foundation/authelia`, `foundation/zitadel` for their own |
+| `foundation/_helpers/k8s_volumes` | Turns a role's host directories into local PersistentVolumes reserved for its namespace | After `k8s_namespace`, in the roles with host directories (the media apps, `foundation/authelia`, `foundation/postgres`, `foundation/mariadb`) |
+| `foundation/_helpers/k8s_postgres` | An app's logins and databases on the shared PostgreSQL, and their Secrets `<name>-postgres` in its namespace | The roles with a PostgreSQL database (`foundation/zitadel`), after `k8s_namespace` |
+| `foundation/_helpers/k8s_mariadb` | An app's logins and databases on the shared MariaDB, and their Secrets `<name>-mariadb` in its namespace | The roles with a MariaDB database (none yet), after `k8s_namespace` |
+| `foundation/_helpers/k8s_route` | An app's Ingresses and certificates, the single sign-on check, and the front-page labels | Every role with an address, after its Services and before its workload |
 
 The header of each helper's `tasks/main.yaml` lists its inputs.
 
-A value that belongs to one role stays in that role, and the playbook passes it to the roles that need it: the
-namespaces of CloudNativePG (`core/cnpg`'s `k8s_cnpg_namespace`) and cert-manager (`core/certmanager`'s
-`k8s_certmanager_namespace`) go to the provisioning roles (`k8s_provision_reserved_namespaces`), and CloudNativePG's to
-`foundation/postgres` (`k8s_postgres_cnpg_namespace`).
+A value that two roles, or a role and the helpers, both need is a cluster setting in `k8s_config`: CloudNativePG's
+namespace (`k8s.cnpg`), the shared PostgreSQL's namespace and cluster name (`k8s.postgres`), the mariadb-operator's
+namespace (`k8s.mariadb_operator`), the shared MariaDB's namespace and name (`k8s.mariadb`), the single sign-on's
+ingress controller and Middleware (`k8s.sso`), and the name of the ClusterIssuer (`k8s.tls`). The playbook passes no
+data between roles, and no role reads another role's settings (`scripts/role_boundaries.py`, run by `make lint`).
 
-The cluster settings' defaults fit the autobott k3s role (`../autobott/roles/k8s/k3s/About.md`), which installs and maintains the
-cluster and provides the admin kubeconfig and the packages.
+The cluster settings' defaults fit the autobott k3s role (`../autobott/roles/k8s/k3s/About.md`), which installs and
+maintains the cluster and provides the admin kubeconfig and the packages.
 
 ## Same inventory as autobott
 
@@ -54,14 +57,14 @@ cluster and provides the admin kubeconfig and the packages.
 |-------|-------------------|-------------------|
 | Admin kubeconfig, root-only, with the API server's CA and address in it | `admin_kubeconfig: /etc/rancher/k3s/k3s.yaml` | yes |
 | `python3-kubernetes` 24.2 or newer (Debian 13) on the host | | yes (k3s role) |
-| Ingress controller with its CRDs (Traefik `Middleware`) | `ingress: traefik` (pods `app.kubernetes.io/name: traefik` in `kube-system`) | k3s default |
+| Ingress controller with its CRDs (Traefik `Middleware`) | `ingress.class: traefik` (pods `app.kubernetes.io/name: traefik` in `kube-system`) | k3s default |
 | NetworkPolicy enforcement (the apps' NetworkPolicies) | | yes (Calico) |
 | Pod Security admission (the namespace labels) | | built into Kubernetes |
 
-The helpers `k8s_deploy_ready` and `k8s_namespace` fail early, with a message and before anything changes, when the
-admin kubeconfig is missing. Roles that import neither (`core/certmanager`, `core/cnpg`, `provisioning/databases`, `provisioning/routes`
-and routes) fail at their first API call instead. For a cluster autobott doesn't install, provide the package yourself,
-and point `k8s.admin_kubeconfig` at the cluster's admin kubeconfig.
+The namespace helper (`k8s_namespace`) fails early, with a message and before anything changes, when the admin
+kubeconfig is missing. The roles that don't import it (`core/certmanager`, `core/cnpg`) fail at their first API call
+instead. For a cluster autobott doesn't install, provide the package yourself, and point `k8s.admin_kubeconfig` at the
+cluster's admin kubeconfig.
 
 ## Only the API
 
@@ -71,7 +74,7 @@ from autobott's k3s role, the one place that manages the host (its About.md, "Ha
 `module_defaults` (`group/kubernetes.core.k8s: "{{ k8s_admin_access }}"`):
 
 - **`k8s_admin_access`**: the admin kubeconfig, as root. Every role deploys with it: the namespaces, the volumes, the
-  operators and the apps' manifests.
+  operators, the databases, the routes and the apps' manifests.
 
 - **After a k3s reset** (new CA, empty cluster): run autobott's k3s role first, then the whole playbook.
 
@@ -79,7 +82,7 @@ What autobott-k8s still does on the host itself:
 - **One change:** root creates the app data folders behind the apps' local volumes (the volumes helper,
   `roles/foundation/_helpers/k8s_volumes/tasks/main.yaml`).
 - **A few reads:**
-  - the helpers' check for the admin kubeconfig;
+  - the namespace helper's check for the admin kubeconfig;
   - the shared PostgreSQL's check for old data in its folder.
 
 Zitadel's login key is generated on the machine that runs Ansible.
@@ -92,15 +95,33 @@ changes with the settings: `k8s_admin_access` takes your kubeconfig and context.
 
 ## App deployment
 
-Every role deploys as root with the admin kubeconfig (`k8s_admin_access`). For each service, `provisioning/namespaces`
-(`provisioning/namespaces`) creates the namespace. Each app role has its own namespace setting (`k8s_<app>.namespace`, default
-the role's name), written again in its service; nothing checks that they agree. Before it deploys, it checks that
-namespace with the deploy-ready helper (`roles/foundation/_helpers/k8s_deploy_ready`): it exists, autobott-k8s made it, and no
-other app role owns it. On the first run the helper claims it for the role (label `autobott-k8s/owner=<role>`: one app
-role per namespace, a second one fails, since each would delete the other's volumes and NetworkPolicies). The role then
-applies its manifests into that namespace. A namespace made by hand with the same label works the same way: the app
-role never reads the services list. To remove an app, turn its role off and set `state: absent` on its service; a
-role left on fails on its missing namespace and says so.
+Every role deploys as root with the admin kubeconfig (`k8s_admin_access`). An app role has its own settings for
+everything it deploys, in its `k8s_<app>` dict: `namespace` (default the role's name; servarr: one for all its apps),
+`state`, `pod_security` (`restricted`, or `baseline` for an app that can't run `restricted`), its routes, and where it
+needs them its volumes, its database and its wildcard domain. Its tasks run in this order:
+
+1. **The namespace** (`k8s_namespace`): created with the label `app.kubernetes.io/managed-by=autobott-k8s` and the Pod
+   Security level, and claimed for the role (label `autobott-k8s/owner=<role>`). One role per namespace: a namespace
+   another role owns fails the run before anything changes, since each would delete the other's volumes,
+   NetworkPolicies and routes. An existing namespace that autobott-k8s didn't create is refused too (a label command in
+   the message takes it over). The core and foundation roles' namespaces carry their owner label, so no app lands in
+   them.
+2. **The host directories** (`k8s_volumes`), if any: local PersistentVolumes reserved for the role's claims.
+3. **The database** (`k8s_postgres` or `k8s_mariadb`), if any: see "Shared PostgreSQL" and "Shared MariaDB".
+4. **The NetworkPolicy**, then the ConfigMaps, Secrets, claims and **Services**: the pods are isolated before they
+   start, and the route helper finds the Services it routes to.
+5. **The routes** (`k8s_route`): the Ingresses, their certificates and the single sign-on check. See "Single sign-on"
+   and "HTTPS".
+6. **The workload** last.
+
+Each app role runs alone by its tag (`-t role_k8s_<app>`): it makes everything it needs itself, and needs only the
+platform roles (cert-manager for TLS, the shared PostgreSQL or MariaDB for a database, Authelia for `sso: true`) to
+have run once.
+
+**Removing an app:** `state: absent` on its role, with the role left on. The role deletes its namespace first (`k8s_namespace` with `absent`; its owner
+check refuses a namespace of another role before anything goes): the namespace goes with everything in it, its
+Ingresses, Certificates and Secrets included, and then its PersistentVolumes. Then its database objects
+(`k8s_postgres` or `k8s_mariadb` with no database: the data stays in the server). The host directories stay. None of the app's other settings are checked then.
 
 The owner label and the task's `namespace:` keep a role in its own namespace; nothing in the cluster enforces it (see
 "Limits").
@@ -114,110 +135,185 @@ The owner label and the task's `namespace:` keep a role in its own namespace; no
   kubernetes.core 6.5 and 6.6 it triggers an ansible-core 2.23 deprecation warning.
 - Server-side apply with the field manager `autobott-k8s` and `force_conflicts`: fields removed from a template are
   removed from the cluster, and changes made by hand are taken back.
-- **No pruning:** a resource removed from a template stays in the cluster. Delete it by hand, or remove the app
-  (`state: absent` on its service, with its role off) and deploy it again. The exceptions are the provisioning roles: they own the Ingresses
-  and the database objects by label and deletes the ones no service renders any more.
-- **The Ingresses are not in the app roles:** they are in `provisioning/routes`, whose manifests set `metadata.namespace`
-  themselves, because one task applies Ingresses of many namespaces.
+- **No pruning of a role's own templates:** a resource removed from a template stays in the cluster. Delete it by hand,
+  or remove the app (`state: absent`) and deploy it again. The helpers are the exception: each owns its objects by
+  label and deletes the ones the role no longer renders (the route helper the Ingresses and Certificates with the
+  role's owner label, the PostgreSQL and MariaDB helpers the logins, databases and Secrets of the namespace, each by
+  its own label, the volumes helper the
+  PersistentVolumes of the namespace).
+- **No Ingress in an app role's templates:** the route helper writes them from the role's routes.
 
 ## Addresses
 
-There is no cluster domain setting. The address of each app is the `hosts` of its service in
-`k8s_provision.services` (fields: `roles/foundation/_helpers/k8s_services/defaults/main.yaml`), which you write out. The two apps that also need an address in
-their own configuration have their own setting for it: Authelia's `cookies` (the cookie domain and the portal's
-`authelia_url`) and Zitadel's `host`. Write the same hosts in their services.
+There is no cluster domain setting. The address of each app is the `hosts` of its routes, in its own settings
+(`k8s_<app>.routes`; servarr: `apps.<app>.route`; Zitadel and Authelia: `route`), which you write out. The fields of
+a route are in the header of `roles/foundation/_helpers/k8s_route/tasks/main.yaml`. A host is written once: Zitadel
+builds its URLs from its `route.host`, and Authelia's portal answers on the hosts of its cookies' `authelia_url`.
 
-- **A real host:** set the hosts of the services, Authelia's `cookies` and `rules`, and Zitadel's `host` in the
-  host's inventory. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
+- **A real host:** set the hosts of the apps' routes, Authelia's `cookies` and `rules`, and Zitadel's `route.host` in
+  the host's inventory. The DNS records (e.g. a wildcard `*.example.com`) are yours: this repo only names the hosts.
 - **One cookie domain for the protected apps:** Authelia's single sign-on covers the apps under a cookie's domain, so
   put them under one (or give Authelia one cookie per domain). A cookie domain needs a dot: Authelia refuses one
   without.
+- **The catch-all:** a route with `hosts: []` answers every request no other route matches, at the lowest priority.
+  At most one in the cluster (the route helper refuses a second), without TLS. The front page
+  (`services/samplecontent`) is the catch-all by default.
 - **The defaults fit the vagrant VM:** browsers and curl resolve every `*.localhost` name to the local machine, so
   `http://<app>.k3s.localhost:8083/` reaches the VM (vagrant forwards 8083 to the same port there, Traefik's HTTP
   port) without DNS. Plain `localhost` would have no dot, hence `k3s.localhost`.
 - **`k8s_config` is a group var:** some app roles' defaults read it (e.g. `k8s_config.ingress.https_port`), and so do
   the helpers they import. It is the merge of `k8s_defaults` and the inventory's `k8s`, in `group_vars/all/k8s.yaml`,
   so it resolves in every role, also one that runs alone (`-t role_k8s_<app>`).
+- **The front page lists what is deployed:** the route helper labels the Ingress of every route with `link: true` and a
+  host `autobott-k8s/link=true`, with the link's title, host, path and single sign-on in annotations. samplecontent
+  reads those Ingresses in every namespace, so it runs last in the play.
 
 ## Single sign-on
 
-The cluster's single sign-on is split in two. `foundation/authelia` installs Authelia (its About.md covers users, rules
-and cookies), in its own namespace (`k8s_authelia.namespace`, default `authelia`), with the Traefik forwardAuth
-Middleware (`k8s_authelia.middleware`, default `forwardauth`). `provisioning/routes` puts the apps behind it: the
-Ingresses of a service with `authelia: true` name that Middleware, in the namespace of Authelia's service (`authelia`
-in `k8s_provision.services`), in its `provisioning/routes` (`roles/provisioning/routes/tasks/routes.yaml`). Write the same
-namespace and Middleware name in both (`k8s_provision.authelia.middleware`); `provisioning/routes` fails while the Middleware is
-missing from the service's namespace. The app roles know nothing about it. There is no cluster setting for it any more
-(`k8s.sso` and `k8s_sso_middleware_ref` are gone).
+An app role states only the intent: a route with `sso: true`. The rest is the platform's:
+
+- `foundation/authelia` installs Authelia (its About.md covers users, rules and cookies) in its own namespace, and,
+  with `k8s.sso.controller: traefik` (the only controller implemented), the Traefik forwardAuth Middleware.
+- The Middleware's namespace and name are the cluster settings `k8s.sso.traefik.namespace` and
+  `k8s.sso.traefik.middleware` (default `authelia` and `forwardauth`), which Authelia's role and the route helper both
+  read. Authelia's role fails when its own namespace differs from `k8s.sso.traefik.namespace`.
+- The route helper (`k8s_route`) writes the Middleware's reference into the Ingress of every route with `sso: true`.
+  With another controller, a route with `sso: true` fails the run.
+
+What keeps it safe:
 
 - **Traefik asks Authelia about every request** of a route behind the Middleware and passes it on only when Authelia
   approves; a browser that isn't logged in goes to Authelia's portal. One login covers every app under the cookie's
   domain.
 - **No protected app without the Middleware:** Traefik doesn't build a route whose Middleware doesn't exist, and its
-  requests go to whatever else answers the host (a catch-all such as the front page without a host, or Traefik's
-  404): the app is unreachable, and nothing says why. So `provisioning/routes` checks that the Middleware
-  exists before it routes anything, and fails the run when it doesn't: deploy Authelia first
-  (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A dry run of Authelia's first deploy creates no Middleware,
-  so `--check` fails there too.
+  requests go to whatever else answers the host (the catch-all, or Traefik's 404): the app is unreachable, and nothing
+  says why. So the route helper checks that the Middleware exists before it routes anything, and fails the run when it
+  doesn't: deploy Authelia first (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A dry run of Authelia's
+  first deploy creates no Middleware, so `--check` fails there too.
 - **No app without a login left open:** an app with no login of its own (the *arrs always; transmission with
-  `sso: true`) labels its Service `autobott-k8s/sso: required`. `provisioning/routes` refuses a service that
-  routes to such a Service without `authelia: true`: it deletes the service's Ingresses, then fails the run.
+  `sso: true`) labels its Service `autobott-k8s/sso: required`. Before anything else changes, the route helper deletes
+  the Ingresses of the namespace (any owner, or made by hand) that route to such a Service without the Middleware; the
+  bypass Ingresses it renders are kept. Then a route of the run to such a Service without `sso: true` fails the run:
+  its Ingress was just deleted, so the app is closed, not open, until the route is fixed.
 - **Isolated before it starts:** the app applies its NetworkPolicy before its workload, so its first pods (a new
-  namespace has no NetworkPolicy) never answer any pod of the cluster. Before it applies the workload without its
-  login, the app role deletes the Ingresses of its namespace that route to it without the Middleware (left from a run
-  before its `sso` was on; the helper `k8s_sso_guard`). Its Ingress comes back last, from
-  `provisioning/routes`, behind Authelia: until then the app has no address, and the check above
-  refuses a service without `authelia: true`.
+  namespace has no NetworkPolicy) never answer any pod of the cluster. It applies its Services (with the label) before
+  the route helper, and its workload, the pods that may run without a login, after it. The check runs in every run of
+  the role, also when it runs alone by its tag. Transmission turns this around for `sso: false` (its own login is on):
+  the workload first, then the routes (its About.md, "Order of the routes and the workload").
+- **Bypass paths:** `sso_except_paths` of a route skip the sign-on, over HTTPS only, in an Ingress `<name>-bypass`.
+  Only for apps whose API asks for its own key (the *arrs).
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<host>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
-  same port there, Traefik's HTTPS port), with Traefik's self-signed certificate. Where the cluster redirects HTTP
-  to HTTPS (autobott's `k3s.https_redirect`, on for the vagrant VM), plain HTTP gets there too; without the redirect
-  Authelia refuses it (`400`).
+  same port there, Traefik's HTTPS port), with the certificate of the cluster's issuer (see "HTTPS"). Where the
+  cluster redirects HTTP to HTTPS (autobott's `k3s.https_redirect`, on for the vagrant VM), plain HTTP gets there too;
+  without the redirect Authelia refuses it (`400`).
 - The Middleware is a resource of Traefik's CRDs (`middlewares.traefik.io`, `traefik.io/v1alpha1`), which k3s
   installs with Traefik.
 
+## HTTPS
+
+Each app gets its own certificate, from the cluster's one ClusterIssuer:
+
+- **The issuer:** `core/certmanager` installs cert-manager and a ClusterIssuer named by the cluster setting
+  `k8s.tls.issuer` (default `autobott-k8s`). `k8s_certmanager.issuer` picks its kind: `selfsigned` (the default: no
+  account, no token, browsers warn) or `letsencrypt` (ACME with the DNS-01 challenge on Cloudflare: works for wildcards
+  and for hosts the internet can't reach). Let's Encrypt needs an email and a Cloudflare API token in the inventory
+  secrets, and defaults to the `staging` server: switch a real host to `production` once staging issues. See
+  `roles/core/certmanager/About.md`.
+- **Per route** (`tls`, in the route's fields):
+  - `"off"`: no `tls` section, the ingress controller's default certificate;
+  - `host`: the Ingress names the issuer (annotation `cert-manager.io/cluster-issuer`), and cert-manager makes a
+    certificate for the route's hosts in the Secret `<route>-tls`;
+  - `wildcard`: the namespace's wildcard certificate. The domain is a role setting (servarr's `tls_wildcard`): the
+    route helper applies one Certificate `wildcard` for `*.<domain>`, with the Secret `wildcard-certificate`, and every
+    route with `tls: wildcard` names that Secret. Each of its hosts must be one label below the domain.
+- **The defaults:** the app roles give their routes `tls: host`; servarr's default to `wildcard` when `tls_wildcard`
+  is set. The catch-all has no host to certify, so no TLS. Write `"off"` in quotes: YAML reads a bare `off` as false.
+- **Checks:** a role whose routes ask for a certificate fails while the ClusterIssuer doesn't exist (deploy
+  `core/certmanager` first). `core/certmanager`'s `state: absent` is refused while any Certificate exists.
+- **Pruning:** a Certificate the role no longer renders is deleted (a `host` one goes with its Ingress); its Secret
+  stays.
+- `https_only: true` on a route keeps it off the plain HTTP entrypoint (Authelia's portal and Zitadel use it).
+
 ## Shared PostgreSQL
 
-The `foundation/postgres` role deploys the cluster's shared PostgreSQL, in its own namespace (`k8s_postgres.namespace` and
-`k8s_postgres.cluster`, settings of that role; the services list has its own copy, `k8s_provision.postgres`), on the
-CloudNativePG operator that `core/cnpg` installs before it; its About.md covers the server, its limits and how apps
-reach it. An app that keeps its data in PostgreSQL
-gets a login and a database there, instead of a server of its own, from its service, like its address.
+The `foundation/postgres` role deploys the cluster's shared PostgreSQL, in its own namespace, on the CloudNativePG
+operator that `core/cnpg` installs before it. Its namespace and the name of its CloudNativePG Cluster are the cluster
+settings `k8s.postgres.namespace` and `k8s.postgres.cluster` (both `postgres` by default), which the role and the
+PostgreSQL helper read. Its About.md covers the server, its limits and how apps reach it. An app that keeps its data in
+PostgreSQL gets a login and a database there, instead of a server of its own.
 
-- **The app's service asks for it:** `database: true` on the service (`roles/foundation/_helpers/k8s_services/defaults/main.yaml`, and
-  the role that makes them, `roles/provisioning/databases`). `provisioning/databases` makes, as root, a login and a database on the
-  server, both named `<namespace>-<name>`, as CloudNativePG objects next to it, and writes the connection details into
-  the Secret `<name>-database` in the app's namespace. The app role declares nothing. See `roles/foundation/zitadel`
-  for the pattern.
-- **The order of the run:** `foundation/postgres` makes its own namespace; `provisioning/databases` runs
-  after it and before the apps, and waits until CloudNativePG has made the login and the database: the Secret is there
-  when the app role runs.
+- **The app role asks for it:** it imports the PostgreSQL helper (`k8s_postgres`) after its namespace, with the names
+  of its databases. The helper makes, as root, a login and a database on the server, both named `<namespace>-<name>`,
+  as CloudNativePG objects next to it, waits until CloudNativePG has made them, and writes the connection details into
+  the Secret `<name>-postgres` in the app's namespace. The app role then fails before its workload while that Secret
+  is missing. See `roles/foundation/zitadel` for the pattern.
+- **The order of the run:** `foundation/postgres` runs before the apps. With a database to make and no shared
+  PostgreSQL, the helper fails before it changes anything.
 - **The app connects** with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`
   from that Secret, over TLS (`sslmode=require`; the server's certificate isn't checked: the traffic never leaves the
   node). The server refuses a connection without TLS. The host is `<cluster>-rw.<namespace>.svc` on 5432. The app must
   support the server's PostgreSQL major version.
-- **What a new host needs:** `run_role_k8s_postgres: true`, and `database: true` on the app's service. No password to
-  set: `provisioning/databases` makes one per login and keeps it next to the server.
+- **What a new host needs:** `run_role_k8s_cnpg: true` and `run_role_k8s_postgres: true`. No password to set: the
+  helper makes one per login, keeps it next to the server and reads it back on the next runs.
 - **Each app reaches only its own database:** the login only gets into the database with its own name (`pg_hba`). The
   shared PostgreSQL's NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, and
   the app labels its pods with it. Any app role's pods can set that label, so on the network the isolation between
   apps rests on the roles. What guards the data are the logins: an app has the password of its own login only, and
   that login reaches only its own database.
-- **Removing the app** (`state: absent` on its service) deletes the namespace with its Secret, and the objects of
-  its login and database, but the login and the database stay in PostgreSQL (`retain`): deploying the app again
-  takes them over, and the app finds its data.
-- **No app in the shared PostgreSQL's namespace:** `foundation/postgres` makes that namespace itself, with the namespace
-  helper. The provisioning roles refuse a service in it (`k8s_provision.postgres.namespace`) before it changes anything.
+- **Removing the app** (`state: absent`): the namespace goes with its Secret, then the helper, with no database, deletes
+  the objects of its login and database (they are labelled with the app's namespace). The login and the database
+  stay in PostgreSQL (`retain`), and so does the login's password: deploying the app again takes them over with the
+  same password, and the app finds its data. A database the role drops from its list is pruned the same way.
+- **No app in the shared PostgreSQL's namespace:** `foundation/postgres` makes that namespace itself and claims it
+  (owner label `postgres`), so an app role that names it fails at the namespace helper; the PostgreSQL helper refuses
+  it as an app's namespace too. `foundation/postgres`'s `state: absent` is refused while any `Database` object exists.
+
+## Shared MariaDB
+
+The MariaDB twin of the shared PostgreSQL, with the same shape. The `foundation/mariadb` role deploys the cluster's
+shared MariaDB, in its own namespace, on the mariadb-operator that `core/mariadb_operator` installs before it. Its
+namespace and the name of its `MariaDB` object (also the name of its Service) are the cluster settings
+`k8s.mariadb.namespace` and `k8s.mariadb.name` (both `mariadb` by default), which the role and the MariaDB helper read.
+Its About.md covers the server, its limits and how apps reach it.
+
+- **The app role asks for it:** it imports the MariaDB helper (`k8s_mariadb`) after its namespace, with the names of
+  its databases. The helper makes, as root, a login, a database and a grant on the server, named `<namespace>-<name>`,
+  as operator objects (`User`, `Database`, `Grant`) next to it, waits until the operator has made them, and writes the
+  connection details into the Secret `<name>-mariadb` in the app's namespace. The app role then fails before its
+  workload while that Secret is missing.
+- **The order of the run:** `foundation/mariadb` runs before the apps. With a database to make and no shared MariaDB,
+  the helper fails before it changes anything.
+- **The app connects** with `MARIADB_HOST`, `MARIADB_PORT`, `MARIADB_DATABASE`, `MARIADB_USER` and `MARIADB_PASSWORD`
+  from that Secret, over TLS, without checking the server's certificate (the operator's own CA; the traffic never
+  leaves the node; MariaDB's own client checks it by default since 11.4, so it needs
+  `--disable-ssl-verify-server-cert`). The server and the login refuse a connection without TLS. The host is
+  `<name>.<namespace>.svc` on 3306.
+- **What a new host needs:** `run_role_k8s_mariadb_operator: true` and `run_role_k8s_mariadb: true`. No password to
+  set: the operator makes root's, and the helper one per login.
+- **Each app reaches only its own database:** its login has every right on its own database and none on the others.
+  The shared MariaDB's NetworkPolicy lets in the pods that carry the label `autobott-k8s/mariadb-client: "true"`, and
+  the app labels its pods with it; the same limits as for the PostgreSQL label apply.
+- **Removing the app** (`state: absent`): as with PostgreSQL. The login, the database and its grant stay in MariaDB
+  (`cleanupPolicy: Skip`), and so does the login's password.
+- **No app in the shared MariaDB's namespace:** owner label `mariadb`, refused by the MariaDB helper too.
+  `foundation/mariadb`'s `state: absent` is refused while any `Database` object of the operator exists.
 
 ## Limits
 
 - **Every role deploys as cluster admin.** Nothing in the cluster keeps a role's manifests in its own namespace: a
   wrong template or variable can change any namespace, the cluster-wide resources, `kube-system`, cert-manager or the
-  shared PostgreSQL. What keeps roles apart is the code: the task sets each manifest's namespace, the owner label
-  (`autobott-k8s/owner`) claims a namespace for one role, and review and `make lint` check the roles.
-- **Only a name check keeps a service out of the shared PostgreSQL's namespace:** the provisioning roles refuse
-  `k8s_provision.postgres.namespace`. When that setting and `k8s_postgres.namespace` disagree, a service can land in
-  the PostgreSQL's namespace, and its `state: absent` would delete the server.
+  shared PostgreSQL or MariaDB. What keeps roles apart is the code: the task sets each manifest's namespace, the owner label
+  (`autobott-k8s/owner`) claims a namespace for one role, the helpers delete only what carries their labels, and
+  review and `make lint` check the roles.
+- **The owner label is a convention, not a lock:** a namespace whose label is removed by hand can be claimed by
+  another role. The `autobott-k8s/sso`, `autobott-k8s/postgres-client` and `autobott-k8s/mariadb-client` labels are set by the roles
+  themselves too.
+- **The sign-on check runs with the role:** the route helper guards a namespace only when its role runs. An Ingress
+  made by hand later stays open until the role's next run.
+- **The front page lists what was deployed when it ran:** an app deployed or removed alone shows up or drops off at
+  samplecontent's next run.
+- **A pruned Certificate leaves its Secret** in the namespace, until the namespace goes.
 - The Ansible user can sudo to root, and root reads the admin kubeconfig: whoever controls the playbook or the
   inventory controls the cluster.
 
@@ -225,5 +321,6 @@ gets a login and a database there, instead of a server of its own, from its serv
 
 | File | Purpose |
 |------|---------|
-| `group_vars/all/k8s.yaml` | Cluster settings (`k8s_defaults`, overridden by the inventory's `k8s`), `k8s_config`, the login `k8s_admin_access`, `autobott_k8s_version` |
-| `autobott-k8s.yaml` | The play; passes the namespaces of cnpg and cert-manager to the roles that refuse or reach them |
+| `group_vars/all/k8s.yaml` | Cluster settings (`k8s_defaults`, overridden by the inventory's `k8s`): `k8s_config` with `cnpg`, `postgres`, `mariadb_operator`, `mariadb`, `sso` and `tls`, the login `k8s_admin_access`, `autobott_k8s_version` |
+| `autobott-k8s.yaml` | The play: the roles in order (core, foundation, services, the front page last), without vars |
+| `roles/foundation/_helpers/*/tasks/main.yaml` | The helpers, each with its inputs in its header |

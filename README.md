@@ -17,16 +17,15 @@ clusters.
 * per app: its own namespace, with Pod Security enforced and no API tokens in its pods
 * deployments as root with the cluster's admin kubeconfig, each app into its own namespace, claimed for its role
 * dry runs with the diff of every changed resource (`--check --diff`)
-* one list of the services in the inventory (the `provisioning` roles), like AutoBott's vhosts: per service its
-  namespace, its addresses (one Ingress per service), and a login and database of its own on the shared PostgreSQL
-  where it asks for one. The app roles only install the apps, each into the namespace of its own setting, which they
-  check first; `state: absent` on a service, with its app role off, removes its app
-* single sign-on: one Authelia per cluster in front of the protected apps, through a Traefik forwardAuth
-  Middleware that a service of that list asks for. One login opens them all; an app without a login of its own is not
-  routed outside it
-* cert-manager, for the roles that build on it
+* self-contained app roles, like Helm charts: from its own settings each one makes its namespace, its addresses
+  (Ingresses, each with a TLS certificate), and a login and database of its own on the shared PostgreSQL or MariaDB
+  where it needs one; `state: absent` on an app removes it (its data stays)
+* single sign-on: one Authelia per cluster in front of the protected apps, for every route with `sso: true`. One
+  login opens them all; an app without a login of its own is not routed outside it
+* TLS certificates from cert-manager: Let's Encrypt (DNS-01 with Cloudflare) or self-signed
 * a shared PostgreSQL, run by the CloudNativePG operator: one server for every app that keeps its data in
-  PostgreSQL, each app with a login and a database of its own, from its service in that list
+  PostgreSQL, each app with a login and a database of its own, which its role asks for
+* a shared MariaDB, run by the mariadb-operator, the same way for the apps that keep their data in MariaDB
 * a front page on the cluster's domain (the `samplecontent` role), with links to the apps that are on; also the starting point for new roles
 * Zitadel, an identity provider (OIDC, SAML) with its own login, its data in the shared PostgreSQL, for the apps that
   sign in with it

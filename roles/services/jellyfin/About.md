@@ -4,10 +4,20 @@
 
 Deploys Jellyfin in its own namespace (`k8s_jellyfin.namespace`, default `jellyfin`), with the official image (`docker.io/jellyfin/jellyfin`). It reads the
 media libraries that the *arrs and Samba write; root reserves them, and Jellyfin's own directories, for the namespace
-as local PersistentVolumes (the volumes helper, `roles/foundation/_helpers/k8s_volumes`).
+as local PersistentVolumes (the volumes helper, `roles/foundation/_helpers/k8s_volumes`). The role makes its own
+namespace (the namespace helper, `k8s_namespace`) and its addresses (the route helper, `k8s_route`), from its own
+settings.
 
 ## Decisions
 
+- **Self-contained:** the role makes its namespace and claims it (label `autobott-k8s/owner=jellyfin`), reserves the
+  host directories, applies the NetworkPolicies, the claims and the Service, then its routes, then the Deployment.
+  `state: absent` deletes the namespace with everything in it, its routes and its PersistentVolumes; the host
+  directories stay.
+- **Routes:** `routes` is a list of the route helper's routes (fields: the header of
+  `roles/foundation/_helpers/k8s_route/tasks/main.yaml`). The role fills in `name: jellyfin`, `sso: false` (Jellyfin
+  has its own login) and `tls: host` (a certificate from the cluster's issuer); `hosts` has no default, the inventory
+  sets it: `routes: [{hosts: [jellyfin.example.com]}]`. A route with `link: true` (default) is on the front page.
 - **Read-only media:** Jellyfin only reads the libraries, so every media volume is mounted read-only unless it sets
   `read_only: false` (e.g. to let Jellyfin save artwork or subtitles next to the media).
 - **Paths:** the data directory, and the config, cache and log directories, are mounted at their host path and passed
@@ -45,7 +55,10 @@ as local PersistentVolumes (the volumes helper, `roles/foundation/_helpers/k8s_v
 
 | Setting (`k8s_jellyfin.*`) | Default | Purpose |
 |----------------------------|---------|---------|
-| `namespace` | `jellyfin` | the namespace it deploys into (made by `provisioning/namespaces` or by hand) |
+| `namespace` | `jellyfin` | the namespace it makes and deploys into |
+| `state` | `present` | `absent` deletes the namespace (the host directories stay) |
+| `pod_security` | `restricted` | Pod Security level of the namespace (`restricted` or `baseline`) |
+| `routes` | `[{name: jellyfin, hosts: []}]` | its addresses; `hosts` is required, `sso: false` and `tls: host` by default |
 | `version` | `"12.2"` | image tag |
 | `uid`, `gid`, `umask` | `568`, `568`, `"0002"` | user, group and umask |
 | `data_dir` | `/var/lib/autobott-k8s/jellyfin` | Jellyfin's data directory |
@@ -55,6 +68,3 @@ as local PersistentVolumes (the volumes helper, `roles/foundation/_helpers/k8s_v
 | `published_url` | `""` | `JELLYFIN_PublishedServerUrl` |
 | `resources` | 100m CPU / 512Mi requested, 4Gi limit | |
 
-The namespace is `namespace` (default `jellyfin`), written again on its service in `k8s_provision.services`, named
-`jellyfin` (`roles/foundation/_helpers/k8s_services/defaults/main.yaml`): nothing checks that they agree. Removing the app: turn the
-role off and set `state: absent` on that service (the namespace and its PVs go, the host directories stay).

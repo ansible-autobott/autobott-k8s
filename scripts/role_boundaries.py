@@ -4,17 +4,17 @@
 A role may read:
 - the names it defines itself: its defaults and vars, the facts it sets, the results it registers, its task vars and
   loop variables;
-- the shared settings: the top-level names of group_vars/all/k8s.yaml next to the playbook (k8s_config, the admin
-  login k8s_admin_access, ...);
-- when it imports a helper of foundation/_helpers (k8s_deploy_ready, k8s_volumes, ...), what that helper defines (a helper
-  may import another helper the same way);
+- the shared settings: the top-level names of group_vars/all/k8s.yaml next to the playbook (k8s_config with its keys
+  cnpg, postgres, mariadb_operator, mariadb, sso, tls, ..., the admin login k8s_admin_access, ...);
+- when it imports a helper of foundation/_helpers (k8s_namespace, k8s_volumes, k8s_postgres, k8s_mariadb,
+  k8s_route), what that
+  helper defines (a helper may import another helper the same way);
 - Ansible's and Jinja's own names (item, omit, lookup, ansible_check_mode, the facts, ...).
 
 Anything else is a hidden dependency: another role's settings, or a variable that only autobott's roles define (e.g.
-k3s.https_port). Those make a role impossible to move or run without the other. A role that needs another role's data
-declares an input in its defaults, and the playbook passes it (autobott-k8s.yaml, which this check doesn't scan: the
-playbook is where roles are wired together). The few allowed exceptions are listed in EXCEPTIONS below, each with its
-reason.
+k3s.https_port). Those make a role impossible to move or run without the other. A value that two roles, or a role and
+the helpers, both need is a cluster setting (k8s_config, group_vars/all/k8s.yaml): the playbook passes no data between
+roles. The few allowed exceptions are listed in EXCEPTIONS below, each with its reason.
 
 Usage: role_boundaries.py <roles dir>. Exits 1 and lists every violation, 0 when there is none.
 """

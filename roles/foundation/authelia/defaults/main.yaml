@@ -2,10 +2,10 @@
 # ============================================================================================================
 # Authelia Role Defaults
 # ============================================================================================================
-# The cluster's Authelia: single sign-on for the apps behind it, one instance per cluster. It runs in its own
-# namespace, with the Traefik forwardAuth Middleware that the protected apps' Ingresses reference (provisioning/routes
-# makes them). Its database stays in a host directory that root turns into a PersistentVolume reserved for the
-# namespace (the volumes helper, k8s_volumes). See About.md.
+# The cluster's Authelia: single sign-on for the apps behind it, one instance per cluster. It makes its own namespace
+# and its portal's route, and with Traefik (k8s.sso.controller) the forwardAuth Middleware that the Ingresses of the
+# routes with sso: true name (the route helper, k8s_route, writes them). Its database stays in a host directory that
+# root turns into a PersistentVolume reserved for the namespace (the volumes helper, k8s_volumes). See About.md.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose authelia role uses
 # run_role_authelia and authelia for its bare-OS install on the same hosts.
@@ -18,18 +18,15 @@ k8s_authelia: {}
 
 # Default configuration structure
 k8s_authelia_defaults:
-  # The namespace Authelia deploys into. It must exist before this role runs, made by provisioning/namespaces from
-  # Authelia's service in k8s_provision.services (name authelia) or by hand (see roles/foundation/_helpers/k8s_deploy_ready).
-  # Write the same namespace on that service: provisioning/routes' Ingresses name the Middleware in the service's
-  # namespace. Nothing compares the two settings, but provisioning/routes fails while the Middleware is missing from that
-  # namespace. To remove Authelia, turn this role off and set state: absent on its service. Removed, with the
-  # Middleware and everything in the namespace (data_dir stays), requests to the protected apps never reach the app
-  # (autobott's host-less catch-all answers).
+  # The namespace Authelia deploys into: the role makes it and claims it (the namespace helper, k8s_namespace). With
+  # Traefik it must be the namespace of the Middleware in the cluster settings (k8s.sso.traefik.namespace, which also
+  # names it): the role fails otherwise.
   namespace: authelia
 
-  # Name of the forwardAuth Middleware this role creates in its namespace. Write the same name in
-  # k8s_provision.authelia.middleware (the Ingresses of the protected apps name it): nothing compares the two.
-  middleware: forwardauth
+  # present, or absent to delete the namespace with Authelia, the Middleware and the portal's route in it (data_dir
+  # stays). Removed, requests to the protected apps never reach the app (autobott's host-less catch-all answers), and
+  # their roles fail while their routes say sso: true.
+  state: present
 
   # ghcr.io/authelia/authelia image tag
   version: 4.39.28
@@ -63,10 +60,10 @@ k8s_authelia_defaults:
   users: []
 
   # Session cookies, at least one: one per domain the protected apps answer under. authelia_url is the portal:
-  # https, on the cookie's domain or a host under it; its Ingress answers on that host. Give the port when browsers
-  # reach HTTPS on another one (the vagrant VM: https://auth.k3s.localhost:8446). The domain needs a dot: Authelia
-  # refuses one without. The default fits the vagrant VM (*.localhost works without DNS): set your own on a real host,
-  # and write the portal's host in its service in k8s_provision (role provisioning).
+  # https, on the cookie's domain or a host under it; the portal's route answers on the hosts of every authelia_url.
+  # Give the port when browsers reach HTTPS on another one (the vagrant VM: https://auth.k3s.localhost:8446). The domain
+  # needs a dot: Authelia refuses one without. The default fits the vagrant VM (*.localhost works without DNS): set
+  # your own on a real host.
   cookies:
     - name: authelia_session
       domain: k3s.localhost
@@ -109,6 +106,16 @@ k8s_authelia_defaults:
 
   # trace, debug, info, warn or error
   log_level: info
+
+  # The portal's route (the route helper, k8s_route): its hosts are those of the cookies' authelia_url, over HTTPS
+  # only, never behind the single sign-on (it is the sign-on).
+  route:
+    # TLS certificate: host (one from the cluster's issuer, k8s.tls.issuer, for the portal's hosts) or "off" (in
+    # quotes: the ingress controller's default certificate)
+    tls: host
+    # Listed on the front page, with this title
+    link: true
+    title: Authelia
 
   resources:
     requests:

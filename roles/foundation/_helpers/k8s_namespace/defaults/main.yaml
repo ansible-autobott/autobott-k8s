@@ -12,6 +12,10 @@ k8s_namespace_name: ""
 k8s_namespace_pod_security: restricted
 # present, or absent to delete the namespace with everything in it, and its PersistentVolumes
 k8s_namespace_state: present
-# Namespaces it may never be, on top of default and kube-*: the cluster-wide software's (CloudNativePG's,
-# cert-manager's), which the importing role gets from the playbook
+# The role that owns the namespace, a literal role name (e.g. myapp; not role_name, which inside the helper is the
+# helper's own name): the namespace gets the label autobott-k8s/owner=<owner>, so no other role can deploy into it, and
+# a namespace another role owns fails the run. "": no owner (not checked or set)
+k8s_namespace_owner: ""
+# Namespaces it may never be, on top of default and kube-*, by name, e.g. CloudNativePG's (k8s_config.cnpg.namespace)
+# for foundation/postgres. The core roles' namespaces carry their owner label, which the owner check refuses anyway.
 k8s_namespace_reserved: []

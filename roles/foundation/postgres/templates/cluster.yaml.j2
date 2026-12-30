@@ -3,11 +3,11 @@
 {% set parameters = dict(config.parameters.keys() | zip(config.parameters.values() | map('string'))) %}
 ---
 # One PostgreSQL for every app that keeps its data here, without a standby: on a single node a standby would only cost
-# memory. Each app gets a login and a database of its own from provisioning/databases (its service's database: true).
+# memory. Each app role makes a login and a database of its own on it (the PostgreSQL helper, k8s_postgres).
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
-  name: {{ k8s_postgres_config.cluster }}
+  name: {{ k8s_config.postgres.cluster }}
 spec:
   instances: 1
   imageName: ghcr.io/cloudnative-pg/postgresql:{{ config.version }}
@@ -34,7 +34,7 @@ spec:
       accessModes:
         - ReadWriteOnce
       storageClassName: ""
-      volumeName: {{ k8s_postgres_config.namespace }}-{{ k8s_postgres_config.cluster }}-1
+      volumeName: {{ k8s_config.postgres.namespace }}-{{ k8s_config.postgres.cluster }}-1
       resources:
         requests:
           storage: 1Gi
@@ -43,7 +43,7 @@ spec:
     parameters: {{ parameters | to_json }}
     # An app's login reaches only the database with its own name, and only over TLS. These rules come after
     # CloudNativePG's own (its local socket and replication logins), before its default, which they make unreachable.
-    # The logins and databases themselves are made by CloudNativePG over the local socket (provisioning/databases declares
+    # The logins and databases themselves are made by CloudNativePG over the local socket (the PostgreSQL helper declares
     # them), so nothing else needs a way in.
     pg_hba:
       - hostssl sameuser all all scram-sha-256

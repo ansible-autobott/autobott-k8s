@@ -2,8 +2,8 @@
 {% set flood_dir = '/config/web/flood-' ~ config.web_ui.version %}
 {#
   settings.json keys, as TRANSMISSION__<KEY> variables for the image's template. It reads booleans with Jinja's
-  bool: any non-empty string is true, so false is the empty string. With sso the RPC asks for no login (Authelia
-  does), and the password is not passed.
+  bool: any non-empty string is true, so false is the empty string. With sso the RPC asks for no login (the
+  cluster's single sign-on does), and the password is not passed.
 #}
 {% set ns = namespace(env={
      'RPC_AUTHENTICATION_REQUIRED': '' if config.sso | bool else 'true',

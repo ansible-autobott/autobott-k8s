@@ -35,13 +35,14 @@
         <a href="{{ service.url | e }}">{{ service.name | e }}</a>
         <span class="host">{{ service.url | urlsplit('hostname') | e }}</span>
 {%       if service.sso %}
-        <span class="sso" title="Asks for the Authelia login first">Authelia login</span>
+        <span class="sso" title="Asks for the single sign-on login first">Single sign-on</span>
 {%       endif %}
       </li>
 {%     endfor %}
     </ul>
 {%   else %}
-    <p>No other app is on: enable one in the inventory, e.g. <code>run_role_k8s_jellyfin: true</code>.</p>
+    <p>No app with a route is on: enable one in the inventory, e.g. <code>run_role_k8s_jellyfin: true</code> with
+      its <code>routes</code>.</p>
 {%   endif %}
 {% endif %}
     <h2>This page</h2>
@@ -50,8 +51,8 @@
     <p>Ansible deployed it into the <code>{{ k8s_samplecontent_config.namespace }}</code> namespace with the
       cluster's admin login, from the host.</p>
     <p>The nginx pod serves this page from the ConfigMap <code>samplecontent</code>. Copy the role
-      <code>services/samplecontent</code> to deploy your own app. To remove this page, turn its role off and set
-      <code>state: absent</code> on its service (<code>k8s_provision.services</code>).</p>
+      <code>services/samplecontent</code> to deploy your own app. To remove this page, set
+      <code>k8s_samplecontent.state: absent</code>.</p>
     <footer>autobott-k8s {{ autobott_k8s_version }}</footer>
   </main>
 </body>

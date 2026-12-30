@@ -1,0 +1,23 @@
+{#
+  The namespace's wildcard Certificate, only with k8s_route_tls_wildcard. No namespace: the apply task sets it.
+#}
+{% if k8s_route_tls_wildcard %}
+---
+# *.<domain>, for the routes with tls: wildcard (they name its Secret), signed by the cluster's issuer
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ k8s_route_wildcard_certificate }}
+  labels:
+    app.kubernetes.io/managed-by: autobott-k8s
+    autobott-k8s/owner: {{ k8s_route_owner }}
+    autobott-k8s/certificate: wildcard
+spec:
+  secretName: {{ k8s_route_wildcard_secret }}
+  dnsNames:
+    - {{ ('*.' ~ k8s_route_tls_wildcard) | to_json }}
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: {{ k8s_config.tls.issuer }}
+{% endif %}

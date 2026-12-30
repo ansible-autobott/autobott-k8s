@@ -5,7 +5,7 @@ kind: Service
 metadata:
   name: {{ app }}
   labels:
-    # no login of its own: provisioning/routes refuses to route to it outside Authelia
+    # no login of its own: the route helper (k8s_route) refuses a route to it without sso
     autobott-k8s/sso: required
 spec:
   selector:

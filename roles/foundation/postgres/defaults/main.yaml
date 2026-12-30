@@ -4,11 +4,11 @@
 # ============================================================================================================
 # One PostgreSQL for every app that keeps its data there, in its own namespace, run by the CloudNativePG operator
 # (core/cnpg, which must run first). The
-# apps never read these settings: the logins and databases of the apps are made by provisioning/databases,
-# for the services with database: true, and each app gets a Secret that says how to reach its own.
-# PostgreSQL's data stays in a host directory that root turns into a PersistentVolume. See About.md.
+# apps never read these settings: each app role makes its own login and database with the PostgreSQL helper
+# (k8s_postgres), and gets a Secret that says how to reach it. PostgreSQL's data stays in a host directory that root
+# turns into a PersistentVolume. See About.md.
 #
-# The role makes its own namespace, and with state: absent deletes it.
+# The role makes its own namespace (k8s.postgres.namespace), and with state: absent deletes it.
 #
 # Every variable starts with k8s_: this repo reads the same inventory as autobott, whose roles use run_role_<name>
 # and <name> for their bare-OS installs on the same hosts.
@@ -16,9 +16,8 @@
 # Role execution control
 run_role_k8s_postgres: false
 
-# Input, set by the playbook from core/cnpg's k8s_cnpg_namespace: the namespace of the CloudNativePG operator, which
-# the NetworkPolicy lets in, and which the role's own namespace may never be.
-k8s_postgres_cnpg_namespace: ""
+# The namespace of the CloudNativePG operator, which the NetworkPolicy lets in and which the role's own namespace may
+# never be, is a cluster setting: k8s.cnpg.namespace.
 
 # User configuration override (will be merged with k8s_postgres_defaults)
 k8s_postgres: {}
@@ -26,17 +25,13 @@ k8s_postgres: {}
 # Default configuration structure
 k8s_postgres_defaults:
   # present, or absent to delete the shared PostgreSQL with its namespace and its PersistentVolume: refused while an
-  # app still has a database on it (take database: true off its service in an earlier run). data_dir stays, with the
+  # app still has a database on it (remove that app, or its database, in an earlier run). data_dir stays, with the
   # data of the apps, and so does the operator; deploying the PostgreSQL again is then refused while data_dir holds
   # that data (About.md).
   state: present
 
-  # Namespace of the PostgreSQL, and its name (a CloudNativePG Cluster, which derives its Services and the data claim
-  # <cluster>-1 from it). Lowercase names of up to 50 letters, digits and '-'. The role makes the namespace; no app may
-  # live in it (the provisioning roles refuse it by name). Write the same namespace and cluster in k8s_provision.postgres
-  # (where the databases go): nothing carries one setting to the other.
-  namespace: postgres
-  cluster: postgres
+  # The namespace and the name of the server (a CloudNativePG Cluster) are cluster settings, not this role's:
+  # k8s.postgres.namespace and k8s.postgres.cluster (group_vars/all/k8s.yaml), which the PostgreSQL helper reads too.
 
   # ghcr.io/cloudnative-pg/postgresql image tag: CloudNativePG's standard image, with the common extensions. The
   # number before the dot is PostgreSQL's major version, which every app on it must support. A new major version

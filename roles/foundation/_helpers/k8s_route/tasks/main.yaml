@@ -1,0 +1,474 @@
+---
+# ============================================================================================================
+# Route helper: an app's Ingresses and certificates, run as root
+# ============================================================================================================
+# With the admin kubeconfig (k8s_admin_access), in the app's namespace: one Ingress per route of k8s_route_list, named
+# after the route, and <name>-bypass for the paths that skip the single sign-on (sso_except_paths); with
+# k8s_route_tls_wildcard, one wildcard Certificate. The ingress controller is the cluster's (k8s_config.ingress), and so
+# are the single sign-on (k8s_config.sso) and the certificate issuer (k8s_config.tls.issuer). The importing role names
+# none of them: it says what a route wants (sso: true, tls: host), and this helper writes it for the controller. Only
+# Traefik is implemented: sso: true with another k8s_config.sso.controller fails.
+#
+# Everything the helper makes carries the labels autobott-k8s/owner=<owner> and, on an Ingress,
+# autobott-k8s/route=<route name> (the bypass Ingress too), on the wildcard Certificate autobott-k8s/certificate=wildcard.
+# It deletes the Ingresses and Certificates of its namespace with its owner label that it no longer renders (a route
+# the role dropped, or all of them with []), and never another namespace's, nor those of another owner. One import per
+# role: a second one with the same owner would delete the first one's routes.
+#
+# Single sign-on: the app's Services that have no login of their own carry the label autobott-k8s/sso=required. Before
+# anything else changes, the helper deletes the Ingresses of the namespace (any owner, or made by hand) that route to
+# such a Service without the forwardAuth Middleware; the bypass Ingresses it renders now are kept (they skip the
+# sign-on on purpose). Then a route with sso: false to such a Service fails the run: its Ingress was just deleted, so
+# the app has no address until the route gets sso: true or the app's own login comes back. Closed, not open. So the
+# role applies its Services (with that label) before it imports this helper, and its workload (the pods that may run
+# without a login) after.
+#
+# TLS, per route (tls):
+#   off        no tls section: the ingress controller's default certificate (default)
+#   host       cert-manager makes a certificate for the route's hosts: the annotation cert-manager.io/cluster-issuer
+#              and a tls section with the Secret <route name>-tls (the Certificate of the same name is cert-manager's,
+#              owned by the Ingress, and goes with it; the Secret stays)
+#   wildcard   the namespace's wildcard certificate: k8s_route_tls_wildcard must be set, and every host of the route
+#              is one label below it (sonarr.example.com for example.com). The helper applies the Certificate
+#              wildcard (*.<domain>) with the Secret wildcard-certificate, and the route's tls section names that
+#              Secret. With k8s_route_tls_wildcard empty, an earlier wildcard Certificate is deleted (its Secret stays)
+# Write off in quotes ("off"): YAML reads a bare off as false, which the helper takes as "off" too. A bypass Ingress
+# has its route's tls section, without the issuer annotation. With a route that has TLS, the cluster's ClusterIssuer
+# (core/certmanager) must exist.
+#
+# The front page (services/samplecontent) lists the Ingresses with the label autobott-k8s/link=true: a route with
+# link: true and a host (the catch-all has none to link to; never a bypass Ingress). Their annotations:
+#   autobott-k8s/link-title   the route's title
+#   autobott-k8s/link-host    the route's first host
+#   autobott-k8s/link-path    the path of the link (link_path)
+#   autobott-k8s/link-sso     "true" when the route is behind the single sign-on (sso), else "false"
+#
+# The fields of a route, each an entry of k8s_route_list:
+#   name               required: a DNS label (lowercase letters, digits and -), at most 63 characters, 56 with
+#                      sso_except_paths (so that <name>-bypass is one too). The Ingress's name, the default Service of
+#                      its paths, and with tls: host the name of its Secret (<name>-tls)
+#   hosts              required, may be []: the hosts it answers on. []: any host (the catch-all, the lowest
+#                      priority); at most one in the cluster, and without TLS
+#   paths              default [{path: /}]; each is a {path, service, port}: service defaults to the route's name, port
+#                      to http (a port's name, or a number)
+#   sso                false (default); true: behind the cluster's single sign-on (k8s_config.sso). Not in the
+#                      namespace of the sign-on itself: its portal can't sit behind itself
+#   sso_except_paths   only with sso and hosts, default []: path prefixes that skip the sign-on, e.g. [/api] for the
+#                      tools that call an app's API with its API key, which is then all that protects them. An entry
+#                      covers the paths below it (/api covers /api/v3/..., not /apix or /api itself). Absolute, not /
+#                      alone, no trailing /. They go over HTTPS only, to the Service of the first path, in the Ingress
+#                      <name>-bypass
+#   https_only         false (default); true: only the controller's HTTPS entrypoint (Traefik's websecure)
+#   tls                off (default), host or wildcard (see TLS above)
+#   link               true (default); false: the front page doesn't list it
+#   title              the name the front page lists it with (default: name, capitalized)
+#   link_path          the path of its link on the front page (default /)
+# sso, https_only and link are true or false without quotes ("false" in quotes would read as true).
+#
+# Inputs (defaults/main.yaml):
+#   k8s_route_namespace      the app's namespace (required); it must exist, unless the list is empty
+#   k8s_route_owner          the role's name, a literal (required): the owner label
+#   k8s_route_list           the routes (default []: none, the old ones' Ingresses are deleted)
+#   k8s_route_tls_wildcard   the domain of the wildcard certificate (default "": none)
+# Reads the shared cluster settings and admin login (group_vars/all/k8s.yaml).
+# Output:
+#   k8s_route_routes         the routes with their defaults filled in
+#
+# Usage, in an app role's block, after its namespace (k8s_namespace), its NetworkPolicy and its Services, before its
+# workload. Only while the app is present: on state: absent the role doesn't import it, and deleting the namespace
+# (k8s_namespace) removes its Ingresses and Certificates:
+#
+#   - name: The app's routes
+#     ansible.builtin.import_role:
+#       name: k8s_route
+#     vars:
+#       k8s_route_namespace: "{{ k8s_myapp_config.namespace }}"
+#       k8s_route_owner: myapp
+#       k8s_route_list: "{{ k8s_myapp_config.routes }}"
+
+# ==========================================================================================================
+# Checks of the inputs, before the cluster is read
+# ==========================================================================================================
+- name: Fail if the inputs are not valid
+  ansible.builtin.assert:
+    that:
+      - k8s_route_namespace is match('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z')
+      - k8s_route_owner is match('^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?\Z')
+      - k8s_route_list is sequence and k8s_route_list is not string and k8s_route_list is not mapping
+      - k8s_route_list | reject('mapping') | list | length == 0
+      - k8s_route_tls_wildcard is string
+      - k8s_route_tls_wildcard is match('^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?\Z')
+    fail_msg: >-
+      k8s_route_namespace must be the app's namespace, a DNS label (got '{{ k8s_route_namespace }}'), k8s_route_owner
+      the role's name (got '{{ k8s_route_owner }}'), k8s_route_list a list of routes, each a mapping (got
+      {{ k8s_route_list | to_json }}), and k8s_route_tls_wildcard "" or a domain of lowercase letters, digits, - and .
+      (got {{ k8s_route_tls_wildcard | to_json }}).
+    quiet: true
+
+# A bare off in YAML is false: taken as "off"
+- name: Set the routes with their defaults
+  ansible.builtin.set_fact:
+    k8s_route_routes: >-
+      {%- set ns = namespace(routes=[]) -%}
+      {%- for route in k8s_route_list -%}
+      {%-   set name = route.name | default('') -%}
+      {%-   set paths = [] -%}
+      {%-   for p in route.paths | default(k8s_route_field_defaults.paths) -%}
+      {%-     set _ = paths.append({'path': p.path | default(''), 'service': p.service | default(name),
+                                    'port': p.port | default('http')}) -%}
+      {%-   endfor -%}
+      {%-   set tls = route.tls | default(k8s_route_field_defaults.tls) -%}
+      {%-   set defaults = k8s_route_field_defaults | combine({'title': name | capitalize}) -%}
+      {%-   set ns.routes = ns.routes + [defaults | combine(route, {'paths': paths,
+                                                                    'tls': 'off' if tls is false else tls})] -%}
+      {%- endfor -%}
+      {{ ns.routes }}
+
+# The switches are checked as booleans: a quoted "false" is a string, which reads as true
+- name: Fail if a route is malformed
+  ansible.builtin.assert:
+    that:
+      - item.name is string
+      - item.name is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
+      - item.name | length <= (56 if item.sso_except_paths else 63)
+      - item.sso is boolean
+      - item.https_only is boolean
+      - item.link is boolean
+      - item.title is string
+      - item.link_path is string and item.link_path is match('^/')
+      - item.hosts is sequence
+      - item.hosts is not string
+      - item.hosts | map('string') | reject('match', '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?\Z') | list | length == 0
+      - item.paths | length > 0
+      - item.paths | map(attribute='path') | map('string') | select('match', '^/') | list | length == item.paths | length
+      - item.paths | map(attribute='service') | map('string') | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
+        | list | length == 0
+      - item.sso_except_paths is sequence
+      - item.sso_except_paths is not string
+      - item.sso_except_paths | length == 0 or (item.sso is true and item.hosts | length > 0)
+      - item.sso_except_paths | map('string') | reject('match', '^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]\Z') | list | length == 0
+      - item.tls in ['off', 'host', 'wildcard']
+      - item.tls == 'off' or item.hosts | length > 0
+      - >-
+        item.tls != 'wildcard' or (k8s_route_tls_wildcard | length > 0
+        and item.hosts | map('string')
+            | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\.' ~ (k8s_route_tls_wildcard | regex_escape) ~ '\Z')
+            | list | length == 0)
+    fail_msg: >-
+      The route '{{ item.name | default('') }}' of {{ k8s_route_owner }} is malformed: name is a DNS label (lowercase
+      letters, digits and -) of at most 63 characters, 56 with sso_except_paths (so that <name>-bypass is one too);
+      sso, https_only and link are true or false, without quotes; title is a string and link_path starts with /;
+      hosts is a list ([] for the catch-all) of host names (lowercase letters, digits, - and .); every path starts
+      with / and names a Service by a DNS label; sso_except_paths needs sso: true and a host, and holds absolute paths
+      without a trailing / and not / alone, made of letters, digits and ._~/-; tls is off, host or wildcard, needs a
+      host, and wildcard needs k8s_route_tls_wildcard (now {{ k8s_route_tls_wildcard | to_json }}) with every host
+      one label below it (got hosts {{ item.hosts | to_json }}, paths {{ item.paths | to_json }}, sso
+      {{ item.sso | to_json }}, sso_except_paths {{ item.sso_except_paths | to_json }}, https_only
+      {{ item.https_only | to_json }}, tls {{ item.tls | to_json }}, link {{ item.link | to_json }}).
+    quiet: true
+  loop: "{{ k8s_route_routes }}"
+  loop_control:
+    label: "{{ item.name | default('') }}"
+
+# One namespace holds one Ingress per name, the bypass ones too
+- name: Fail if two routes give an Ingress the same name, or more than one is the catch-all
+  vars:
+    k8s_route_ingress_names: >-
+      {{ k8s_route_routes | map(attribute='name') | list
+         + (k8s_route_routes | selectattr('sso_except_paths') | map(attribute='name') | map('regex_replace', '$', '-bypass')
+            | list) }}
+  ansible.builtin.assert:
+    that:
+      - k8s_route_ingress_names | length == k8s_route_ingress_names | unique | length
+      - k8s_route_routes | rejectattr('hosts') | list | length <= 1
+    fail_msg: >-
+      The routes of {{ k8s_route_owner }} must give every Ingress its own name (the bypass Ingress of a route is called
+      <name>-bypass), got {{ k8s_route_ingress_names | to_json }}, and at most one of them can have hosts: [] (the
+      catch-all).
+    quiet: true
+
+- name: Fail if a route asks for single sign-on that this cluster can't give
+  when: k8s_route_routes | selectattr('sso') | list | length > 0
+  ansible.builtin.assert:
+    that:
+      - k8s_config.sso.controller == 'traefik'
+      - k8s_route_namespace != k8s_config.sso.traefik.namespace
+    fail_msg: >-
+      The routes {{ k8s_route_routes | selectattr('sso') | map(attribute='name') | join(', ') }} of {{ k8s_route_owner }}
+      ask for single sign-on (sso: true). Only k8s.sso.controller: traefik is implemented (got
+      '{{ k8s_config.sso.controller }}'), and a route in the sign-on's own namespace
+      ({{ k8s_config.sso.traefik.namespace | default('') }}) can't sit behind it: its portal would send the browser to
+      itself. Set sso: false on them, or k8s.sso.controller: traefik.
+    quiet: true
+
+- name: As root, the routes of {{ k8s_route_namespace }}
+  module_defaults:
+    group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
+  vars:
+    k8s_route_sso_routes: "{{ k8s_route_routes | selectattr('sso') | list }}"
+    k8s_route_tls_routes: "{{ k8s_route_routes | rejectattr('tls', 'equalto', 'off') | list }}"
+    # The bypass Ingresses this run renders: they skip the sign-on on purpose
+    k8s_route_bypass_names: >-
+      {{ k8s_route_routes | selectattr('sso_except_paths') | map(attribute='name') | map('regex_replace', '$', '-bypass')
+         | list }}
+    # The Certificates the helper made in this namespace, and only those
+    k8s_route_certificate_selector:
+      - autobott-k8s/owner={{ k8s_route_owner }}
+      - autobott-k8s/certificate
+  block:
+    # ==========================================================================================================
+    # Checks against the cluster, before anything changes
+    # ==========================================================================================================
+    - name: Find the Services of {{ k8s_route_namespace }}
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        namespace: "{{ k8s_route_namespace }}"
+      register: k8s_route_services
+
+    # The role applies its Services before it imports the helper. In check mode a new Service is only a dry run.
+    - name: Fail if the Service of a path doesn't exist
+      when: not ansible_check_mode
+      vars:
+        k8s_route_missing: >-
+          {%- set ns = namespace(missing=[]) -%}
+          {%- set found = k8s_route_services.resources | map(attribute='metadata.name') | list -%}
+          {%- for route in k8s_route_routes -%}
+          {%-   for p in route.paths if p.service not in found -%}
+          {%-     set ns.missing = ns.missing + [route.name ~ ' (' ~ p.path ~ ' to the Service ' ~ p.service ~ ')'] -%}
+          {%-   endfor -%}
+          {%- endfor -%}
+          {{ ns.missing }}
+      ansible.builtin.assert:
+        that:
+          - k8s_route_missing | length == 0
+        fail_msg: >-
+          The routes {{ k8s_route_missing | join(', ') }} name a Service that doesn't exist in the namespace
+          {{ k8s_route_namespace }}: apply the app's Services before its routes, or fix the service: of the path.
+        quiet: true
+
+    # Traefik doesn't build a route whose Middleware is missing: its requests would go to whatever else answers the
+    # host
+    - name: Find the single sign-on's forwardAuth Middleware
+      when: k8s_route_sso_routes | length > 0
+      kubernetes.core.k8s_info:
+        api_version: traefik.io/v1alpha1
+        kind: Middleware
+        namespace: "{{ k8s_config.sso.traefik.namespace }}"
+        name: "{{ k8s_config.sso.traefik.middleware }}"
+      register: k8s_route_middleware
+
+    - name: Fail if the single sign-on isn't deployed
+      when: k8s_route_sso_routes | length > 0
+      ansible.builtin.assert:
+        that:
+          - k8s_route_middleware.resources | length > 0
+        fail_msg: >-
+          {{ k8s_route_sso_routes | map(attribute='name') | join(', ') }} sit behind the single sign-on, but its
+          forwardAuth Middleware {{ k8s_config.sso.traefik.middleware }} doesn't exist in the namespace
+          {{ k8s_config.sso.traefik.namespace }} (k8s.sso.traefik): deploy it first (foundation/authelia,
+          run_role_k8s_authelia: true, tag role_k8s_authelia). A dry run (--check) of its first deploy creates no
+          Middleware, so this check fails then too.
+        quiet: true
+
+    - name: Find the cluster's certificate issuer
+      when: k8s_route_tls_routes | length > 0 or k8s_route_tls_wildcard | length > 0
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: ClusterIssuer
+        name: "{{ k8s_config.tls.issuer }}"
+      register: k8s_route_issuer
+
+    - name: Fail if the certificate issuer isn't deployed
+      when: k8s_route_tls_routes | length > 0 or k8s_route_tls_wildcard | length > 0
+      ansible.builtin.assert:
+        that:
+          - k8s_route_issuer.resources | length > 0
+        fail_msg: >-
+          {{ k8s_route_owner }} asks for TLS certificates, but the ClusterIssuer {{ k8s_config.tls.issuer }}
+          (k8s.tls.issuer) doesn't exist: deploy cert-manager first (core/certmanager, run_role_k8s_certmanager: true,
+          tag role_k8s_certmanager). A dry run (--check) of its first deploy creates no issuer, so this check fails
+          then too.
+        quiet: true
+
+    # Two catch-alls would both have the lowest priority: either could answer a host no route names
+    - name: Find the routes of the cluster
+      when: k8s_route_routes | rejectattr('hosts') | list | length > 0
+      kubernetes.core.k8s_info:
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+        label_selectors:
+          - autobott-k8s/route
+      register: k8s_route_cluster
+
+    - name: Fail if another namespace has the catch-all
+      when: k8s_route_routes | rejectattr('hosts') | list | length > 0
+      vars:
+        k8s_route_other_catch_all: >-
+          {%- set ns = namespace(found=[]) -%}
+          {%- for i in k8s_route_cluster.resources if i.metadata.namespace != k8s_route_namespace -%}
+          {%-   if i.spec.rules | default([]) | selectattr('host', 'defined') | list | length == 0 -%}
+          {%-     set ns.found = ns.found + [i.metadata.namespace ~ '/' ~ i.metadata.name] -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ ns.found }}
+      ansible.builtin.assert:
+        that:
+          - k8s_route_other_catch_all | length == 0
+        fail_msg: >-
+          The route {{ k8s_route_routes | rejectattr('hosts') | map(attribute='name') | join(', ') }} of
+          {{ k8s_route_owner }} is the catch-all (hosts: []), but {{ k8s_route_other_catch_all | join(', ') }} already
+          is one: give one of them a host.
+        quiet: true
+
+    # ==========================================================================================================
+    # Single sign-on: close the Ingresses that reach an app without a login of its own
+    # ==========================================================================================================
+    - name: Find the Ingresses of {{ k8s_route_namespace }}
+      kubernetes.core.k8s_info:
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+        namespace: "{{ k8s_route_namespace }}"
+      register: k8s_route_found
+
+    - name: Find the Services without a login of their own
+      ansible.builtin.set_fact:
+        k8s_route_sso_required: >-
+          {%- set ns = namespace(required=[]) -%}
+          {%- for s in k8s_route_services.resources -%}
+          {%-   if (s.metadata.labels | default({}, true))['autobott-k8s/sso'] | default('') == 'required' -%}
+          {%-     set ns.required = ns.required + [s.metadata.name] -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ ns.required }}
+
+    # An Ingress counts as open when it routes to a Service labelled autobott-k8s/sso=required and doesn't name the
+    # Middleware (with another controller than Traefik, none is guarded): left from a run before the app's sso was on,
+    # or made by hand. Kept: the bypass Ingresses this run renders.
+    - name: Find the Ingresses that reach an app without the single sign-on, and the routes that would
+      ansible.builtin.set_fact:
+        # The routes of this run that go to such a Service without sso: "<route> (<path> to the Service <service>)"
+        k8s_route_refused: >-
+          {%- set ns = namespace(refused=[]) -%}
+          {%- for route in k8s_route_routes if not route.sso -%}
+          {%-   for p in route.paths if p.service in k8s_route_sso_required -%}
+          {%-     set ns.refused = ns.refused + [route.name ~ ' (' ~ p.path ~ ' to the Service ' ~ p.service ~ ')'] -%}
+          {%-   endfor -%}
+          {%- endfor -%}
+          {{ ns.refused }}
+        k8s_route_open: >-
+          {%- set annotation = 'traefik.ingress.kubernetes.io/router.middlewares' -%}
+          {%- set ns = namespace(open=[]) -%}
+          {%- for i in k8s_route_found.resources if i.metadata.name not in k8s_route_bypass_names -%}
+          {%-   set middlewares = (i.metadata.annotations | default({}, true))[annotation] | default('') -%}
+          {%-   set guarded = k8s_config.sso.controller == 'traefik'
+                              and k8s_route_middleware_ref in middlewares.split(',') | map('trim') | list -%}
+          {%-   set backends = [] -%}
+          {%-   if i.spec.defaultBackend is defined -%}
+          {%-     set _ = backends.append(i.spec.defaultBackend) -%}
+          {%-   endif -%}
+          {%-   for rule in i.spec.rules | default([]) -%}
+          {%-     for p in (rule.http | default({})).paths | default([]) -%}
+          {%-       set _ = backends.append(p.backend) -%}
+          {%-     endfor -%}
+          {%-   endfor -%}
+          {%-   set services = backends | map(attribute='service') | select('defined') | map(attribute='name') | list -%}
+          {%-   if not guarded and services | select('in', k8s_route_sso_required) | list | length > 0 -%}
+          {%-     set ns.open = ns.open + [i.metadata.name] -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ ns.open }}
+
+    # The one change before the last check: the app may already run without its login, and such an Ingress would
+    # keep routing to it. Deleted, the app has no address until its route is fixed: closed, not open.
+    - name: Delete the Ingresses that reach an app without the single sign-on
+      kubernetes.core.k8s:
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+        namespace: "{{ k8s_route_namespace }}"
+        name: "{{ item }}"
+        state: absent
+      loop: "{{ k8s_route_open }}"
+
+    - name: Fail if a route leaves an app without a login of its own outside the single sign-on
+      when: k8s_route_refused | length > 0
+      ansible.builtin.fail:
+        msg: >-
+          These routes of {{ k8s_route_owner }} go to a Service with no login of its own (label
+          autobott-k8s/sso=required), but are not behind the single sign-on: {{ k8s_route_refused | join(', ') }}. The
+          helper {{ 'would delete (check mode)' if ansible_check_mode else 'deleted' }} their Ingresses, so the app is
+          closed until you set sso: true on the routes, or turn the app's own login back on, and run the role again.
+
+    # ==========================================================================================================
+    # Prune: what the role dropped
+    # ==========================================================================================================
+    - name: Render the Ingresses and the wildcard Certificate
+      ansible.builtin.set_fact:
+        k8s_route_ingress_docs: >-
+          {{ query('ansible.builtin.template', 'ingress.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
+        k8s_route_certificate_docs: >-
+          {{ query('ansible.builtin.template', 'certificate.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
+
+    - name: Find the Certificates the helper made in {{ k8s_route_namespace }}
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: Certificate
+        namespace: "{{ k8s_route_namespace }}"
+        label_selectors: "{{ k8s_route_certificate_selector }}"
+      register: k8s_route_owned_certificates
+
+    # The Ingresses with the owner label and autobott-k8s/route (the selector), from the list found above, without
+    # those the sign-on check just deleted. A cluster without cert-manager has no Certificates, and finds none.
+    - name: Find the Ingresses and Certificates the role dropped
+      ansible.builtin.set_fact:
+        k8s_route_stale: >-
+          {%- set ns = namespace(stale=[]) -%}
+          {%- set rendered = k8s_route_ingress_docs | map(attribute='metadata.name') | list -%}
+          {%- for i in k8s_route_found.resources -%}
+          {%-   set labels = i.metadata.labels | default({}, true) -%}
+          {%-   if labels['autobott-k8s/owner'] | default('') == k8s_route_owner and 'autobott-k8s/route' in labels
+                   and i.metadata.name not in rendered and i.metadata.name not in k8s_route_open -%}
+          {%-     set ns.stale = ns.stale + [{'api_version': 'networking.k8s.io/v1', 'kind': 'Ingress',
+                                              'name': i.metadata.name}] -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- set rendered = k8s_route_certificate_docs | map(attribute='metadata.name') | list -%}
+          {%- for c in k8s_route_owned_certificates.resources | default([]) if c.metadata.name not in rendered -%}
+          {%-   set ns.stale = ns.stale + [{'api_version': 'cert-manager.io/v1', 'kind': 'Certificate',
+                                            'name': c.metadata.name}] -%}
+          {%- endfor -%}
+          {{ ns.stale }}
+
+    # Before anything is applied: a removed bypass (a path that skipped the sign-on) closes even when a later step
+    # fails. A Certificate deleted here leaves its Secret.
+    - name: Delete the Ingresses and Certificates the role dropped
+      kubernetes.core.k8s:
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ k8s_route_namespace }}"
+        name: "{{ item.name }}"
+        state: absent
+      loop: "{{ k8s_route_stale }}"
+      loop_control:
+        label: "{{ item.kind }} {{ k8s_route_namespace }}/{{ item.name }}"
+
+    # ==========================================================================================================
+    # Apply
+    # ==========================================================================================================
+    # One resource per loop item, so the output shows which ones changed and --diff shows their diffs. Server-side
+    # apply as autobott-k8s: fields removed from a template are removed from the cluster too, and changes made by hand
+    # (e.g. kubectl edit) are taken back. The Certificate first: the routes with tls: wildcard name its Secret.
+    - name: Apply the wildcard Certificate and the Ingresses
+      kubernetes.core.k8s:
+        definition: "{{ item }}"
+        namespace: "{{ k8s_route_namespace }}"
+        apply: true
+        server_side_apply:
+          field_manager: autobott-k8s
+          force_conflicts: true
+        wait: "{{ item.kind == 'Ingress' }}"
+      loop: "{{ k8s_route_certificate_docs + k8s_route_ingress_docs }}"
+      loop_control:
+        label: "{{ item.kind }} {{ k8s_route_namespace }}/{{ item.metadata.name }}"

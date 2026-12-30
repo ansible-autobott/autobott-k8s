@@ -4,11 +4,11 @@
 
 Runs one PostgreSQL for every app of the cluster that keeps its data in PostgreSQL, on the CloudNativePG operator (CNPG),
 which `core/cnpg` installs before this role (`roles/core/cnpg/About.md`). One server instead of one per app means one memory cache and one
-set of background processes for all of them. The server is a CNPG `Cluster` named `k8s_postgres.cluster`, in the
-namespace `k8s_postgres.namespace` (both `postgres` by default), settings of this role: the apps never read them. Each
-app gets a login and a database of its own from `provisioning/databases` (right after this role), for its
-service with `database: true` (see "Logins and databases"), and reaches only those. PostgreSQL's data stays in a host
-directory, reserved for the server as a local PersistentVolume.
+set of background processes for all of them. The server is a CNPG `Cluster` named `k8s.postgres.cluster`, in the
+namespace `k8s.postgres.namespace` (both `postgres` by default): cluster settings (`group_vars/all/k8s.yaml`), which this
+role and the PostgreSQL helper (`roles/foundation/_helpers/k8s_postgres`) read, so they are written once. Each app role
+makes a login and a database of its own with that helper (see "Logins and databases"), and reaches only those.
+PostgreSQL's data stays in a host directory, reserved for the server as a local PersistentVolume.
 
 ## Decisions
 
@@ -20,16 +20,14 @@ directory, reserved for the server as a local PersistentVolume.
   - The role makes its namespace itself, with the namespace helper (`roles/foundation/_helpers/k8s_namespace`), reserves its
     data directory (the `k8s_volumes` helper) and applies its manifests with the admin kubeconfig (`k8s_admin_access`),
     like every role.
-  - No app may live in it: an app there would sit next to every app's data, and its service's `state: absent` would
-    delete the server. the provisioning roles refuse a service in `k8s_provision.postgres.namespace`, before it changes
-    anything. That name check is the only guard: a service in the PostgreSQL's namespace under another name than
-    `k8s_provision.postgres.namespace` (the two settings disagree) passes it.
-  - Its namespace is written twice in the inventory: `k8s_postgres.namespace` (this role) and
-    `k8s_provision.postgres.namespace` (where the logins and databases go). Nothing checks that they agree, like
-    Zitadel's `host` and its service.
-  - the provisioning roles also refuse `cnpg-system` to every app by name (`k8s_cnpg_namespace`): the
-    operator's ServiceAccount reaches every namespace's Secrets and pods. It does the same for `cert-manager`.
-- **A login and a database per app, declared by `provisioning/databases`, not by this role:** see "Logins and databases".
+  - No app may live in it: an app there would sit next to every app's data, and its `state: absent` would delete the
+    server. The namespace carries the owner label `autobott-k8s/owner: postgres` (the helper's
+    `k8s_namespace_owner`), the label an app role claims its namespace with: an app role that names it finds it owned
+    by another role and fails. The PostgreSQL helper refuses it as an app's namespace too.
+  - The role refuses CloudNativePG's namespace (`k8s.cnpg.namespace`, a cluster setting) as its own, by name. Its
+    NetworkPolicy lets the operator in from there.
+- **A login and a database per app, declared by the app role through the PostgreSQL helper, not by this role:** see
+  "Logins and databases".
 - **Each app reaches only its own database:**
   - A NetworkPolicy lets in the pods that carry the label `autobott-k8s/postgres-client: "true"`, in any namespace, on
     5432, plus the operator (`app.kubernetes.io/name: cloudnative-pg` in `cnpg-system`) on 8000, the instance manager's
@@ -64,11 +62,11 @@ directory, reserved for the server as a local PersistentVolume.
 - **Settings:** `parameters` are postgresql.conf settings on top of CNPG's. The role passes them as strings, which is
   how CNPG takes them. Some restart PostgreSQL, and with it every app's connections.
 - **Removing it:** `k8s_postgres.state: absent`.
-  - Refused, before anything changes, while the cluster still holds a CNPG `Database` object with the label
-    `autobott-k8s/vhost` in the namespace (one per service of `provisioning/databases` with a database on it); the message
-    names them. Take `database: true` off those services first, in an earlier run: `provisioning/databases`
-    databases, which deletes those objects, runs after this role, so the change in the same run would come too late.
-    Once the PostgreSQL is gone, a service with `database: true` fails that phase: it finds no server to put it on.
+  - Refused, before anything changes, while the namespace still holds a CNPG `Database` object (one per app database,
+    whatever its labels); the message names them. Remove those apps first (`state: absent`, which deletes their
+    database objects), in an earlier run: the app roles run after this role, so the change in the same run would come
+    too late. Once the PostgreSQL is gone, an app that asks for a database fails: the helper finds no server to put it
+    on.
   - Otherwise it deletes the namespace, with the Cluster and its Secrets, and the PV. `data_dir` stays, and so does the
     operator (`core/cnpg`, which has no state: see its About.md).
   - Deploying it again is refused while `data_dir` holds the old data (next point).
@@ -82,7 +80,7 @@ directory, reserved for the server as a local PersistentVolume.
   - move `data_dir/pgdata` out of `data_dir`, and deploy the shared PostgreSQL alone: it starts empty;
   - load the old databases into it, with `pg_dumpall` from a temporary PostgreSQL (same major version) started on the
     moved directory;
-  - then run `provisioning/databases`: it takes the logins and databases over, with new passwords.
+  - then run the app roles: the PostgreSQL helper takes the logins and databases over, with new passwords.
 
   To start empty instead, move `data_dir/pgdata` away.
 - **No backups yet.** Copying `data_dir` while PostgreSQL runs may not restore. The options for later are CNPG's
@@ -93,19 +91,18 @@ directory, reserved for the server as a local PersistentVolume.
 
 ## Logins and databases
 
-`provisioning/databases` makes them after this role and before the apps run, for each of its
-present services with `database: true`, as CNPG objects next to the server, applied by root (see
-`roles/provisioning/databases/tasks/databases.yaml`):
+Each app role makes them with the PostgreSQL helper, before its workload, as CNPG objects next to the server, applied
+by root (see the header of `roles/foundation/_helpers/k8s_postgres/tasks/main.yaml`):
 
 - a `DatabaseRole` `<namespace>-<name>`: a login that can log in and nothing more, with the password of the Secret
-  `<namespace>-<name>-login` next to it. `provisioning/databases` makes the password once and reads it back on the next runs;
+  `<namespace>-<name>-login` next to it. The helper makes the password once and reads it back on the next runs;
 - a `Database` `<namespace>-<name>`, owned by that login, which creates its own schemas and tables in it;
-- the Secret `<name>-database` in the app's namespace, with `POSTGRES_HOST` (`<cluster>-rw.<namespace>.svc`),
+- the Secret `<name>-postgres` in the app's namespace, with `POSTGRES_HOST` (`<cluster>-rw.<namespace>.svc`),
   `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
 
-Both objects are `retain`: a service that loses its database (or goes, or is `absent`) has them deleted, and the login
-and the database stay in PostgreSQL with their data. Turned on again, the service takes them over (with a new password, if its Secret was
-deleted too). CNPG makes them over the local socket, as `postgres`, so the server needs no login that can create
+Both objects are `retain`: an app that drops its database (or is `absent`) has them deleted, and the login and the
+database stay in PostgreSQL with their data, and so does the login's password Secret. Asked for again, the app takes
+them over with the same password. CNPG makes them over the local socket, as `postgres`, so the server needs no login that can create
 logins or databases.
 
 **Not tested yet:** this replaced db-operator (which made the logins and databases from `Database` objects that the
@@ -114,7 +111,7 @@ apps declared in their own namespaces) on 2026-11-14 and has not run on a cluste
 refused, and a second run changes nothing.
 
 **Upgrading a cluster that ran db-operator:** the old database of Zitadel is `zitadel-zitadel`, the name
-`provisioning/databases` gives it too, so `provisioning/databases` takes it and its login over (the database's owner becomes the login). Then, by hand:
+the PostgreSQL helper gives it too, so the helper takes it and its login over (the database's owner becomes the login). Then, by hand:
 
 - delete db-operator's `Database` objects (`kubectl get databases.kinda.rocks -A`; they are deletion protected, so the
   databases stay), with db-operator and its webhook still running, or they keep their namespace in `Terminating`;
@@ -130,14 +127,15 @@ refused, and a second run changes nothing.
 | Setting (`k8s_postgres.*`) | Default | Purpose |
 |----------------------------|---------|---------|
 | `state` | `present` | `absent` deletes the server's namespace and PV (`data_dir` and the operator stay); refused while apps still have a database on it |
-| `namespace`, `cluster` | `postgres`, `postgres` | the server's namespace (made by this role) and name; `provisioning/databases` has its own copy (`k8s_provision.postgres`) |
 | `version` | `18.6-standard-trixie` | image tag of `ghcr.io/cloudnative-pg/postgresql` |
 | `uid`, `gid` | `26`, `26` | user and group of PostgreSQL, owner of `data_dir` |
 | `data_dir` | `/var/lib/autobott-k8s/postgres` | PostgreSQL's data (the claim `<cluster>-1`) |
 | `parameters` | `{}` | postgresql.conf settings, e.g. `max_connections: 200` |
 | `resources` | 50m / 256Mi, 1Gi limit | of the PostgreSQL container |
 
-The apps connect to `<cluster>-rw.<namespace>.svc` (`provisioning/databases` puts it in their Secret as `POSTGRES_HOST`).
+The namespace and the server's name are the cluster settings `k8s.postgres.namespace` and `k8s.postgres.cluster`
+(default `postgres`, `postgres`; lowercase names of up to 50 letters, digits and '-'). The apps connect to
+`<cluster>-rw.<namespace>.svc` (the PostgreSQL helper puts it in their Secret as `POSTGRES_HOST`).
 
 | File | Purpose |
 |------|---------|
