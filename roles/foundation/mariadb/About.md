@@ -54,11 +54,12 @@ PersistentVolume.
 
 Each app role makes them with the MariaDB helper, before its workload, as operator objects next to the server, applied
 by root (see the header of `roles/foundation/_helpers/k8s_mariadb/tasks/main.yaml`). For each database `<name>` of an
-app in the namespace `<namespace>`:
+app in the namespace `<namespace>` (the name is taken as given: by convention the namespace, with a suffix when a
+namespace needs more than one database):
 
-- a `User` `<namespace>-<name>` (host `%`, TLS required), with the password of the Secret `<namespace>-<name>-login`
+- a `User` `<name>` (host `%`, TLS required), with the password of the Secret `<name>-login`
   next to it. The helper makes the password once and reads it back on the next runs;
-- a `Database` `<namespace>-<name>` (`utf8mb4`), and a `Grant` of `ALL PRIVILEGES` on it to that login;
+- a `Database` `<name>` (`utf8mb4`), and a `Grant` of `ALL PRIVILEGES` on it to that login;
 - the Secret `<name>-mariadb` in the app's namespace, with `MARIADB_HOST` (`<name>.<namespace>.svc` of the server),
   `MARIADB_PORT`, `MARIADB_DATABASE`, `MARIADB_USER` and `MARIADB_PASSWORD`.
 

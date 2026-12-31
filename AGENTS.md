@@ -93,7 +93,8 @@ single sign-on). The order:
    the forwardAuth Middleware that the routes with `sso: true` name, and its portal's route), before the apps that sit
    behind it; `foundation/zitadel`, the identity provider
 3. **services** — `services/servarr`, `services/transmission`, `services/jellyfin`: each deploys one app (servarr: the
-   *arrs) into its own namespace, with its own volumes, database and routes
+   *arrs) into its own namespace, with its own volumes, database and routes; `services/vhosts`: shared hosting, one
+   namespace per tenant (claimed for `vhosts`), each with its site, host folder, databases and routes
 4. **front page** — `services/samplecontent`, last: it lists the Ingresses of the cluster labelled
    `autobott-k8s/link`, so it runs after every role that applies routes
 
@@ -146,8 +147,9 @@ roles/
                  # PostgreSQL), k8s_mariadb (the same on the shared MariaDB), k8s_route (an app's Ingresses,
                  # certificates, single sign-on check, front-page labels)
   services/      # the apps people use, depend on core and foundation: servarr (the *arrs), transmission,
-                 # jellyfin, samplecontent (the cluster's front page, with links to the apps; the template for new
-                 # app roles)
+                 # jellyfin, vhosts (shared hosting: one namespace per tenant, with its PHP or static site,
+                 # databases and routes), samplecontent (the cluster's front page, with links to the apps; the
+                 # template for new app roles)
 ```
 
 ### Role Conventions
@@ -231,19 +233,20 @@ Key rules:
   `roles/services/jellyfin`
 - An app that keeps its data in PostgreSQL uses the shared one, never a server of its own: it imports `k8s_postgres`
   after its namespace (`k8s_postgres_namespace`, `k8s_postgres_names`, e.g. `[myapp]`), which makes the login and the
-  database `<namespace>-<name>` and the Secret `<name>-postgres` in the app's namespace. The app labels its pods
+  database `<name>` (the name as given; by convention the namespace's own name, a namespace with more than one adds a
+  suffix: `zitadel-stage`) and the Secret `<name>-postgres` in the app's namespace. The app labels its pods
   `autobott-k8s/postgres-client: "true"`, reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and
   `POSTGRES_PASSWORD` from that Secret, connects over TLS (`sslmode=require`: the server refuses it without), and
   fails before its workload when the Secret is missing. The app must support the shared server's
   PostgreSQL major version. See `roles/foundation/zitadel` and "Shared PostgreSQL" in
   `docs/deploy-model.md`
 - An app that keeps its data in MariaDB (or MySQL) uses the shared MariaDB the same way: it imports `k8s_mariadb`
-  (`k8s_mariadb_namespace`, `k8s_mariadb_names`), which makes the login, the database and its grant
-  `<namespace>-<name>` and the Secret `<name>-mariadb`. The app labels its pods `autobott-k8s/mariadb-client: "true"`,
-  reads `MARIADB_HOST`, `MARIADB_PORT`, `MARIADB_DATABASE`, `MARIADB_USER` and `MARIADB_PASSWORD`, and connects over
-  TLS without checking the server's certificate (the server and the login refuse it without), and fails before its
-  workload when the Secret is missing. See
-  `roles/foundation/mariadb` and "Shared MariaDB" in `docs/deploy-model.md`
+  (`k8s_mariadb_namespace`, `k8s_mariadb_names`), which makes the login, the database and its grant `<name>` (as
+  given, the same convention) and the Secret `<name>-mariadb`. The app labels its pods
+  `autobott-k8s/mariadb-client: "true"`, reads `MARIADB_HOST`, `MARIADB_PORT`, `MARIADB_DATABASE`, `MARIADB_USER`
+  and `MARIADB_PASSWORD`, and connects over TLS without checking the server's certificate (the server and the login
+  refuse it without), and fails before its workload when the Secret is missing. See `roles/foundation/mariadb` and
+  "Shared MariaDB" in `docs/deploy-model.md`
 - Apply manifests as root, one resource per loop item, with server-side apply (field manager `autobott-k8s`) — copy
   the deploy block of `roles/services/samplecontent`
 - Never spell out the API login. Take it from `group_vars/all/k8s.yaml` as `module_defaults`: `group/kubernetes.core.k8s:
@@ -310,6 +313,7 @@ inventory vagrant generates.
 | `roles/core/certmanager/files/` | cert-manager's release manifest, as published; excluded from lint (`roles/.ansible-lint`) |
 | `roles/core/mariadb_operator/files/` | mariadb-operator's resource types, as published, and an autobott variant of its manifest, edited by hand (the edits: its header and the role's About.md); excluded from lint |
 | `roles/services/samplecontent` | The cluster's front page with links to the apps — the template for new app roles |
+| `roles/services/vhosts` | Shared hosting: one namespace per tenant (`k8s_vhosts.tenants`), all owned by `vhosts`; `tasks/tenant.yaml` runs once per tenant and imports the helpers with its values — the pattern for a role with many namespaces |
 | `scripts/role_boundaries.py` | Run by `make lint`: fails when a role reads another role's or autobott's settings; its allowed exceptions are listed in it |
 | `Makefile` | All commands — read before running anything |
 | `inventory/vagrant.yaml` | Overlay on autobott's vagrant inventory |

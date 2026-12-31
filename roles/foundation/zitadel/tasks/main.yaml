@@ -106,7 +106,7 @@
             k8s_namespace_name: "{{ k8s_zitadel_config.namespace }}"
             k8s_namespace_owner: zitadel
 
-        # The login and the database <namespace>-zitadel, and the Secret zitadel-postgres that Zitadel reads
+        # The login and the database zitadel, and the Secret zitadel-postgres that Zitadel reads
         - name: Zitadel's database on the shared PostgreSQL
           ansible.builtin.import_role:
             name: k8s_postgres

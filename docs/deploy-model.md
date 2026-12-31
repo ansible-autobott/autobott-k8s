@@ -57,8 +57,9 @@ maintains the cluster and provides the admin kubeconfig and the packages.
 |-------|-------------------|-------------------|
 | Admin kubeconfig, root-only, with the API server's CA and address in it | `admin_kubeconfig: /etc/rancher/k3s/k3s.yaml` | yes |
 | `python3-kubernetes` 24.2 or newer (Debian 13) on the host | | yes (k3s role) |
-| Ingress controller with its CRDs (Traefik `Middleware`) | `ingress.class: traefik` (pods `app.kubernetes.io/name: traefik` in `kube-system`) | k3s default |
-| NetworkPolicy enforcement (the apps' NetworkPolicies) | | yes (Calico) |
+| Ingress controller with its CRDs (Traefik `Middleware`, and for the route helper's redirects `IngressRoute` and the internal service `noop@internal`) | `ingress.class: traefik` (pods `app.kubernetes.io/name: traefik` in `kube-system`) | k3s default |
+| A LoadBalancer implementation (the SFTP Services of `services/vhosts`) | | ServiceLB, k3s default |
+| NetworkPolicy enforcement (the apps' NetworkPolicies) | | yes (k3s' built-in controller, kube-router) |
 | Pod Security admission (the namespace labels) | | built into Kubernetes |
 
 The namespace helper (`k8s_namespace`) fails early, with a message and before anything changes, when the admin
@@ -142,6 +143,12 @@ The owner label and the task's `namespace:` keep a role in its own namespace; no
   its own label, the volumes helper the
   PersistentVolumes of the namespace).
 - **No Ingress in an app role's templates:** the route helper writes them from the role's routes.
+- **Egress is open** in the app roles' NetworkPolicies (they only limit what comes in), except for the vhosts
+  tenants, which run other people's code: their sites reach DNS, their own databases, the internet (but no private,
+  link-local or CGNAT range, and no node address) and the ingress controller's pods on the ports behind 80/443, so a
+  site calls its own domain only through the public entry; their SFTP servers reach nothing. On k3s, kube-proxy
+  rewrites a pod's connection to a node's 80/443 to the controller's pod before the NetworkPolicy sees it. See
+  "Network" in `roles/services/vhosts/About.md`.
 
 ## Addresses
 
@@ -158,6 +165,20 @@ builds its URLs from its `route.host`, and Authelia's portal answers on the host
 - **The catch-all:** a route with `hosts: []` answers every request no other route matches, at the lowest priority.
   At most one in the cluster (the route helper refuses a second), without TLS. The front page
   (`services/samplecontent`) is the catch-all by default.
+- **Basic auth:** a route with `basic_auth: {users: [{user, password}]}` needs one of those logins for the whole route
+  (Traefik only; not together with `sso: true`). The route helper makes the Secret `<route>-basic-auth` (key `users`,
+  htpasswd lines with bcrypt hashes; the salt is derived from the namespace, route and user unless the user gives
+  one, so the Secret stays the same between runs) and the Middleware `<route>-basic-auth` in the app's namespace, and
+  names it in the route's Ingress. Dropping `basic_auth` deletes both. Put the passwords in the inventory secrets.
+- **Redirects:** a route with `redirect: {to: <URL>, permanent: true}` has no backend: every request on its hosts
+  gets a redirect to `to` (an absolute `http(s)://` URL; the request path is not kept). `permanent` (default `true`):
+  301 for GET, 308 for other methods (HEAD too); `permanent: false`: 302 for GET, 307 for the others. Traefik's
+  `redirectRegex` picks the code by the method, so there is no fixed code to set. Traefik only; the route has hosts
+  and no paths, `basic_auth`, `sso` or `sso_except_paths`. The route helper makes the IngressRoute `<route>` (HTTPS,
+  with the route's `tls`) and, unless `https_only`, `<route>-http`, both to Traefik's `noop@internal` service, the
+  Middleware `<route>-redirect`, and with `tls: host` the Certificate and Secret `<route>-redirect-tls` (an
+  IngressRoute has no cert-manager annotation). Dropping the route deletes them (the Secret stays). Any app role can
+  use it, not only a vhosts role.
 - **The defaults fit the vagrant VM:** browsers and curl resolve every `*.localhost` name to the local machine, so
   `http://<app>.k3s.localhost:8083/` reaches the VM (vagrant forwards 8083 to the same port there, Traefik's HTTP
   port) without DNS. Plain `localhost` would have no dot, hence `k3s.localhost`.
@@ -204,9 +225,9 @@ What keeps it safe:
   Only for apps whose API asks for its own key (the *arrs).
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
   `https://<host>/`: on the vagrant VM `https://<app>.k3s.localhost:8446/` (vagrant forwards 8446 to the
-  same port there, Traefik's HTTPS port), with the certificate of the cluster's issuer (see "HTTPS"). Where the
-  cluster redirects HTTP to HTTPS (autobott's `k3s.https_redirect`, on for the vagrant VM), plain HTTP gets there too;
-  without the redirect Authelia refuses it (`400`).
+  same port there, Traefik's HTTPS port), with the certificate of the cluster's issuer (see "HTTPS"). The cluster
+  redirects HTTP to HTTPS (autobott's `k3s.https_redirect`, on by default), so plain HTTP gets there too; where a host
+  opts out of the redirect, Authelia refuses plain HTTP (`400`).
 - The Middleware is a resource of Traefik's CRDs (`middlewares.traefik.io`, `traefik.io/v1alpha1`), which k3s
   installs with Traefik.
 
@@ -244,10 +265,12 @@ PostgreSQL helper read. Its About.md covers the server, its limits and how apps 
 PostgreSQL gets a login and a database there, instead of a server of its own.
 
 - **The app role asks for it:** it imports the PostgreSQL helper (`k8s_postgres`) after its namespace, with the names
-  of its databases. The helper makes, as root, a login and a database on the server, both named `<namespace>-<name>`,
-  as CloudNativePG objects next to it, waits until CloudNativePG has made them, and writes the connection details into
-  the Secret `<name>-postgres` in the app's namespace. The app role then fails before its workload while that Secret
-  is missing. See `roles/foundation/zitadel` for the pattern.
+  of its databases. The helper makes, as root, a login and a database on the server, both named `<name>` as given (by
+  convention the namespace's own name; a namespace that needs more than one adds a suffix itself, e.g.
+  `zitadel-stage`, and a name another namespace already holds fails the run), as CloudNativePG objects next to it,
+  waits until CloudNativePG has made them, and writes the connection details into the Secret `<name>-postgres` in the
+  app's namespace. The app role then fails before its workload while that Secret is missing. See
+  `roles/foundation/zitadel` for the pattern.
 - **The order of the run:** `foundation/postgres` runs before the apps. With a database to make and no shared
   PostgreSQL, the helper fails before it changes anything.
 - **The app connects** with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`
@@ -278,10 +301,10 @@ namespace and the name of its `MariaDB` object (also the name of its Service) ar
 Its About.md covers the server, its limits and how apps reach it.
 
 - **The app role asks for it:** it imports the MariaDB helper (`k8s_mariadb`) after its namespace, with the names of
-  its databases. The helper makes, as root, a login, a database and a grant on the server, named `<namespace>-<name>`,
-  as operator objects (`User`, `Database`, `Grant`) next to it, waits until the operator has made them, and writes the
-  connection details into the Secret `<name>-mariadb` in the app's namespace. The app role then fails before its
-  workload while that Secret is missing.
+  its databases. The helper makes, as root, a login, a database and a grant on the server, named `<name>` as given
+  (the same convention and the same check for a name that is taken), as operator objects (`User`, `Database`, `Grant`)
+  next to it, waits until the operator has made them, and writes the connection details into the Secret
+  `<name>-mariadb` in the app's namespace. The app role then fails before its workload while that Secret is missing.
 - **The order of the run:** `foundation/mariadb` runs before the apps. With a database to make and no shared MariaDB,
   the helper fails before it changes anything.
 - **The app connects** with `MARIADB_HOST`, `MARIADB_PORT`, `MARIADB_DATABASE`, `MARIADB_USER` and `MARIADB_PASSWORD`

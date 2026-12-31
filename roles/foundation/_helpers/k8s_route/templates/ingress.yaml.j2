@@ -36,13 +36,21 @@
       secretName: {{ (route.name ~ '-tls') if route.tls == 'host' else k8s_route_wildcard_secret }}
 {% endif %}
 {% endmacro %}
-{% for route in k8s_route_routes %}
+{% for route in k8s_route_routes if not route.redirect %}
 {% set labels = {'app.kubernetes.io/managed-by': 'autobott-k8s', 'autobott-k8s/owner': k8s_route_owner,
                  'autobott-k8s/route': route.name} %}
 {% set annotations = {} %}
+{% set middlewares = [] %}
 {% if route.sso %}
 {#   Behind the cluster's single sign-on: Traefik asks the forwardAuth Middleware about every request #}
-{%   set _ = annotations.update({'traefik.ingress.kubernetes.io/router.middlewares': k8s_route_middleware_ref}) %}
+{%   set _ = middlewares.append(k8s_route_middleware_ref) %}
+{% endif %}
+{% if route.basic_auth %}
+{#   Basic auth: the route's own Middleware (middleware.yaml.j2), <namespace>-<name>@kubernetescrd #}
+{%   set _ = middlewares.append(k8s_route_namespace ~ '-' ~ route.name ~ '-basic-auth@kubernetescrd') %}
+{% endif %}
+{% if middlewares %}
+{%   set _ = annotations.update({'traefik.ingress.kubernetes.io/router.middlewares': middlewares | join(',')}) %}
 {% endif %}
 {% if route.https_only %}
 {#   HTTPS only: the app takes passwords, which plain HTTP would carry in clear text #}

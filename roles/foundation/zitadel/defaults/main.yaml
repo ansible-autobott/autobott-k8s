@@ -18,8 +18,8 @@ k8s_zitadel: {}
 
 # Default configuration structure
 k8s_zitadel_defaults:
-  # The namespace the app deploys into: the role makes it and claims it (the namespace helper, k8s_namespace). It is
-  # also the first part of the name of its login and database on the shared PostgreSQL, <namespace>-zitadel.
+  # The namespace the app deploys into: the role makes it and claims it (the namespace helper, k8s_namespace). The name
+  # of its login and database on the shared PostgreSQL is zitadel, whatever the namespace.
   namespace: zitadel
 
   # present, or absent to delete the namespace with everything in it. Removed, its database and its login stay in the

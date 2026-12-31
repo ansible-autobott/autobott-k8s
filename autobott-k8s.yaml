@@ -98,6 +98,10 @@
     - services/transmission
     - services/jellyfin
 
+    # ===============  Services: hosting  =============== #
+    # shared hosting: one namespace per tenant, each with its site, host folder, databases and routes
+    - services/vhosts
+
     # ===============  Services: front page  =============== #
     # the cluster's front page, with links to the apps: it reads them from the Ingresses of the cluster labelled
     # autobott-k8s/link, so it runs last, after every role that applies routes

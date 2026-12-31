@@ -94,9 +94,10 @@ PostgreSQL's data stays in a host directory, reserved for the server as a local 
 Each app role makes them with the PostgreSQL helper, before its workload, as CNPG objects next to the server, applied
 by root (see the header of `roles/foundation/_helpers/k8s_postgres/tasks/main.yaml`):
 
-- a `DatabaseRole` `<namespace>-<name>`: a login that can log in and nothing more, with the password of the Secret
-  `<namespace>-<name>-login` next to it. The helper makes the password once and reads it back on the next runs;
-- a `Database` `<namespace>-<name>`, owned by that login, which creates its own schemas and tables in it;
+- a `DatabaseRole` `<name>`: a login that can log in and nothing more, with the password of the Secret
+  `<name>-login` next to it. The helper makes the password once and reads it back on the next runs. The name is taken
+  as given: by convention the app's namespace, with a suffix when a namespace needs more than one database;
+- a `Database` `<name>`, owned by that login, which creates its own schemas and tables in it;
 - the Secret `<name>-postgres` in the app's namespace, with `POSTGRES_HOST` (`<cluster>-rw.<namespace>.svc`),
   `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
 
@@ -110,8 +111,8 @@ apps declared in their own namespaces) on 2026-11-14 and has not run on a cluste
 `applied`, Zitadel starts on its database, `pg_stat_ssl` shows TLS on its connections, a connection without TLS is
 refused, and a second run changes nothing.
 
-**Upgrading a cluster that ran db-operator:** the old database of Zitadel is `zitadel-zitadel`, the name
-the PostgreSQL helper gives it too, so the helper takes it and its login over (the database's owner becomes the login). Then, by hand:
+**Upgrading a cluster that ran db-operator:** the old database of Zitadel is `zitadel-zitadel`; since 2026-12-30 the
+PostgreSQL helper names it `zitadel`, so it starts on a new, empty database and the old one stays in the server. Then, by hand:
 
 - delete db-operator's `Database` objects (`kubectl get databases.kinda.rocks -A`; they are deletion protected, so the
   databases stay), with db-operator and its webhook still running, or they keep their namespace in `Terminating`;

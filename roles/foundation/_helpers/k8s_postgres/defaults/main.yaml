@@ -8,7 +8,8 @@
 # The app's namespace (required): its database Secrets go there, and its logins and databases are named after it
 k8s_postgres_namespace: ""
 
-# The names of the app's databases, e.g. [myapp]: each gets the login and database <namespace>-<name> on the shared
-# PostgreSQL and the Secret <name>-postgres in the namespace. Lowercase letters, digits and '-'. []: none, and the
-# objects of the databases the role had before are deleted (their data stays in PostgreSQL)
+# The names of the app's databases, e.g. [myapp]: each gets the login and database <name> on the shared PostgreSQL and
+# the Secret <name>-postgres in the namespace. By convention the namespace's own name; a namespace with more than one
+# adds a suffix. A DNS label of at most 63 characters. []: none, and the objects of the databases the role had before
+# are deleted (their data stays in PostgreSQL)
 k8s_postgres_names: []

@@ -3,8 +3,8 @@
 # MariaDB helper: an app's databases on the shared MariaDB, run as root
 # ============================================================================================================
 # With the admin kubeconfig (k8s_admin_access): for each name of k8s_mariadb_names, a login and a database
-# <namespace>-<name> on the shared MariaDB (mariadb-operator User, Database and Grant objects, with the login's password
-# in the Secret <namespace>-<name>-login, all in the shared MariaDB's namespace), and the Secret <name>-mariadb in the
+# <name> on the shared MariaDB (mariadb-operator User, Database and Grant objects, with the login's password
+# in the Secret <name>-login, all in the shared MariaDB's namespace), and the Secret <name>-mariadb in the
 # app's namespace. The app's pods read MARIADB_HOST, MARIADB_PORT, MARIADB_DATABASE, MARIADB_USER and MARIADB_PASSWORD
 # from that Secret, and connect over TLS (the server and the login require it). The shared MariaDB is the cluster's
 # (k8s_config.mariadb: its namespace and the name of its MariaDB object); with a database to make and no such MariaDB,
@@ -15,13 +15,19 @@
 # PostgreSQL helper's carry autobott-k8s/database instead, so neither touches the other's): it deletes the objects of
 # its namespace that it no longer renders (a database the role dropped, or all of them with []), and never those of
 # another namespace. The database, the login and its grant stay in MariaDB with their data (cleanupPolicy: Skip), and
-# so does the login's password Secret: asked for again, the app gets its database and the same password back. A login
-# <namespace>-<name> that another namespace's objects already hold (a-b/c and a/b-c) fails the run.
+# so does the login's password Secret: asked for again, the app gets its database and the same password back. A name
+# that another namespace's objects already hold fails the run (the names are the server's, one per database, whoever
+# asks).
+#
+# The name is taken as is. By convention an app uses its namespace as its name; a namespace that needs more than one
+# database adds a suffix itself (zitadel-stage, zitadel-prod).
 #
 # Inputs (defaults/main.yaml):
 #   k8s_mariadb_namespace   the app's namespace (required); it must exist, unless the list is empty
-#   k8s_mariadb_names       the names of the app's databases, e.g. [myapp]; []: none, the old ones' objects are
-#                           deleted (default)
+#   k8s_mariadb_names       the names of the app's databases, e.g. [myapp]: each is the name of the login, the
+#                           database and the Secret <name>-mariadb; a DNS label of at most 63 characters (MariaDB
+#                           allows 64 for a database and 80 for a user; 63 is kept). []: none, the old ones' objects
+#                           are deleted (default)
 # Reads the shared cluster settings and admin login (group_vars/all/k8s.yaml).
 # Output:
 #   k8s_mariadb_logins      the logins as {name, login, password} (no_log: it holds the passwords)
@@ -49,14 +55,12 @@
       - k8s_mariadb_names is sequence and k8s_mariadb_names is not string and k8s_mariadb_names is not mapping
       - k8s_mariadb_names | map('string') | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z') | list | length == 0
       - k8s_mariadb_names | unique | length == k8s_mariadb_names | length
-      - >-
-        k8s_mariadb_names | map('string') | map('regex_replace', '^', k8s_mariadb_namespace ~ '-')
-        | map('length') | select('gt', 63) | list | length == 0
+      - k8s_mariadb_names | map('string') | map('length') | select('gt', 63) | list | length == 0
     fail_msg: >-
       k8s_mariadb_namespace must be the app's namespace, a DNS label other than the shared MariaDB's
       ({{ k8s_config.mariadb.namespace }}) (got '{{ k8s_mariadb_namespace }}'), and k8s_mariadb_names a list of unique
-      names of lowercase letters, digits and '-', with <namespace>-<name> at most 63 characters (a Kubernetes name,
-      under MariaDB's limit of 64 for a database) (got {{ k8s_mariadb_names | to_json }}).
+      names, each a DNS label (lowercase letters, digits and '-') of at most 63 characters (a Kubernetes name, under
+      MariaDB's limit of 64 for a database) (got {{ k8s_mariadb_names | to_json }}).
     quiet: true
 
 - name: As root, the MariaDB databases of {{ k8s_mariadb_namespace }}
@@ -93,7 +97,7 @@
           inventory to where it runs.
         quiet: true
 
-    # <namespace>-<name> can come out the same for two apps (a-b/c and a/b-c): they would share one login and database
+    # A name is one login and database of the server: two namespaces can't both hold it
     - name: Find the logins on the shared MariaDB
       when: k8s_mariadb_names | length > 0
       kubernetes.core.k8s_info:
@@ -108,12 +112,11 @@
         that:
           - k8s_mariadb_taken | length == 0
         fail_msg: >-
-          The login(s) {{ k8s_mariadb_taken | join(', ') }} on the shared MariaDB don't belong to the namespace
-          {{ k8s_mariadb_namespace }} (label autobott-k8s/namespace): <namespace>-<name> comes out the same for both.
-          Give one of the databases another name.
+          The name(s) {{ k8s_mariadb_taken | join(', ') }} on the shared MariaDB belong to another namespace than
+          {{ k8s_mariadb_namespace }} (label autobott-k8s/namespace, in parentheses). Give the database another name.
         quiet: true
       vars:
-        k8s_mariadb_wanted: "{{ k8s_mariadb_names | map('regex_replace', '^', k8s_mariadb_namespace ~ '-') | list }}"
+        k8s_mariadb_wanted: "{{ k8s_mariadb_names | map('string') | list }}"
         # The wanted logins that exist with another namespace's label, or none: "<login> (<its namespace>)"
         k8s_mariadb_taken: >-
           {%- set ns = namespace(taken=[]) -%}
@@ -140,7 +143,7 @@
       register: k8s_mariadb_login_secrets
       no_log: true
 
-    # One login per database, named <namespace>-<name>: its password from its Secret, or a new one. Letters and digits
+    # One login per database, named like it: its password from its Secret, or a new one. Letters and digits
     # only, so that no app has to quote it in a connection string. Runs with [] too: no login of an earlier import
     # stays in the fact.
     - name: Set the logins of the databases
@@ -148,7 +151,7 @@
         k8s_mariadb_logins: >-
           {%- set ns = namespace(logins=[]) -%}
           {%- for name in k8s_mariadb_names -%}
-          {%-   set login = k8s_mariadb_namespace ~ '-' ~ name -%}
+          {%-   set login = name | string -%}
           {%-   set found = k8s_mariadb_login_secrets.resources | default([])
                             | selectattr('metadata.name', 'equalto', login ~ '-login') | list -%}
           {%-   set password = (found | first).data.password | default('') | b64decode if found else '' -%}

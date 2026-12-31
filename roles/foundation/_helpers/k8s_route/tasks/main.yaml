@@ -9,10 +9,12 @@
 # none of them: it says what a route wants (sso: true, tls: host), and this helper writes it for the controller. Only
 # Traefik is implemented: sso: true with another k8s_config.sso.controller fails.
 #
-# Everything the helper makes carries the labels autobott-k8s/owner=<owner> and, on an Ingress,
-# autobott-k8s/route=<route name> (the bypass Ingress too), on the wildcard Certificate autobott-k8s/certificate=wildcard.
-# It deletes the Ingresses and Certificates of its namespace with its owner label that it no longer renders (a route
-# the role dropped, or all of them with []), and never another namespace's, nor those of another owner. One import per
+# Everything the helper makes carries the labels autobott-k8s/owner=<owner> and, on an Ingress, an IngressRoute, a
+# Middleware and a Secret, autobott-k8s/route=<route name> (the bypass Ingress too), on the wildcard Certificate
+# autobott-k8s/certificate=wildcard, on a redirect route's one autobott-k8s/certificate=redirect. It deletes the
+# Ingresses, IngressRoutes, Middlewares, Secrets and Certificates of its namespace
+# with its owner label that it no longer renders (a route the role dropped, or all of them with []), and never another
+# namespace's, nor those of another owner. One import per
 # role: a second one with the same owner would delete the first one's routes.
 #
 # Single sign-on: the app's Services that have no login of their own carry the label autobott-k8s/sso=required. Before
@@ -58,6 +60,25 @@
 #                      covers the paths below it (/api covers /api/v3/..., not /apix or /api itself). Absolute, not /
 #                      alone, no trailing /. They go over HTTPS only, to the Service of the first path, in the Ingress
 #                      <name>-bypass
+#   basic_auth         none (default); {users: [{user, password, salt}]}: the whole route needs one of these logins
+#                      (HTTP basic auth, Traefik only). The helper makes the Secret <name>-basic-auth (key users, the
+#                      htpasswd lines with bcrypt hashes) and the Middleware <name>-basic-auth in the namespace, and the
+#                      Ingress names it. user has no ":" or whitespace; password is a non-empty string (from the
+#                      inventory secrets). salt is optional, 22 characters of ./A-Za-z0-9: by default one derived from
+#                      the namespace, the route and the user, so the Secret doesn't change between runs. Not with
+#                      sso: true (two logins). Both are deleted when the route drops basic_auth
+#   redirect           none (default); {to: <URL>, permanent: true}: the route has no backend, it answers every request
+#                      on its hosts with a redirect to to (an absolute http:// or https:// URL; the request path is not
+#                      kept). permanent is true or false without quotes; true (default): 301 for GET, 308 for other
+#                      methods (HEAD too); false: 302 for GET, 307 for the others (Traefik's redirectRegex picks the
+#                      code by the method). No other key. Traefik only. The helper makes an IngressRoute <name>
+#                      (websecure, with the route's tls; and <name>-http on web unless https_only) to Traefik's
+#                      noop@internal service, and the Middleware <name>-redirect; with tls: host also the Certificate
+#                      <name>-redirect-tls, with the Secret of the same name (an IngressRoute has no cert-manager
+#                      annotation; the name never meets the Certificate <name>-tls that cert-manager made for the
+#                      route's Ingress before it was a redirect). No Ingress, so no front-page link. Needs hosts, and
+#                      no paths, basic_auth, sso or sso_except_paths. Name at most 54 characters. All deleted with the
+#                      route (the Secret stays)
 #   https_only         false (default); true: only the controller's HTTPS entrypoint (Traefik's websecure)
 #   tls                off (default), host or wildcard (see TLS above)
 #   link               true (default); false: the front page doesn't list it
@@ -100,20 +121,21 @@
       - k8s_route_tls_wildcard is match('^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?\Z')
     fail_msg: >-
       k8s_route_namespace must be the app's namespace, a DNS label (got '{{ k8s_route_namespace }}'), k8s_route_owner
-      the role's name (got '{{ k8s_route_owner }}'), k8s_route_list a list of routes, each a mapping (got
-      {{ k8s_route_list | to_json }}), and k8s_route_tls_wildcard "" or a domain of lowercase letters, digits, - and .
-      (got {{ k8s_route_tls_wildcard | to_json }}).
+      the role's name (got '{{ k8s_route_owner }}'), k8s_route_list a list of routes, each a mapping (got a
+      {{ k8s_route_list | type_debug }}; not shown, it may hold basic auth passwords), and k8s_route_tls_wildcard ""
+      or a domain of lowercase letters, digits, - and . (got {{ k8s_route_tls_wildcard | to_json }}).
     quiet: true
 
-# A bare off in YAML is false: taken as "off"
+# A bare off in YAML is false: taken as "off". no_log: the routes hold the basic auth passwords
 - name: Set the routes with their defaults
+  no_log: true
   ansible.builtin.set_fact:
     k8s_route_routes: >-
       {%- set ns = namespace(routes=[]) -%}
       {%- for route in k8s_route_list -%}
       {%-   set name = route.name | default('') -%}
       {%-   set paths = [] -%}
-      {%-   for p in route.paths | default(k8s_route_field_defaults.paths) -%}
+      {%-   for p in route.paths | default([] if route.redirect | default(none) else k8s_route_field_defaults.paths) -%}
       {%-     set _ = paths.append({'path': p.path | default(''), 'service': p.service | default(name),
                                     'port': p.port | default('http')}) -%}
       {%-   endfor -%}
@@ -124,51 +146,132 @@
       {%- endfor -%}
       {{ ns.routes }}
 
+# The three checks below loop over the indexes of the routes, with the route in k8s_route_r: a loop over the routes
+# themselves would print each route, with its basic auth passwords, as the loop item. Their messages name the route and
+# its fields, never basic_auth.
+#
 # The switches are checked as booleans: a quoted "false" is a string, which reads as true
 - name: Fail if a route is malformed
+  vars:
+    k8s_route_r: "{{ k8s_route_routes[item] }}"
   ansible.builtin.assert:
     that:
-      - item.name is string
-      - item.name is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
-      - item.name | length <= (56 if item.sso_except_paths else 63)
-      - item.sso is boolean
-      - item.https_only is boolean
-      - item.link is boolean
-      - item.title is string
-      - item.link_path is string and item.link_path is match('^/')
-      - item.hosts is sequence
-      - item.hosts is not string
-      - item.hosts | map('string') | reject('match', '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?\Z') | list | length == 0
-      - item.paths | length > 0
-      - item.paths | map(attribute='path') | map('string') | select('match', '^/') | list | length == item.paths | length
-      - item.paths | map(attribute='service') | map('string') | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
-        | list | length == 0
-      - item.sso_except_paths is sequence
-      - item.sso_except_paths is not string
-      - item.sso_except_paths | length == 0 or (item.sso is true and item.hosts | length > 0)
-      - item.sso_except_paths | map('string') | reject('match', '^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]\Z') | list | length == 0
-      - item.tls in ['off', 'host', 'wildcard']
-      - item.tls == 'off' or item.hosts | length > 0
+      - k8s_route_r.name is string
+      - k8s_route_r.name is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z')
       - >-
-        item.tls != 'wildcard' or (k8s_route_tls_wildcard | length > 0
-        and item.hosts | map('string')
+        k8s_route_r.name | length
+        <= (56 if k8s_route_r.sso_except_paths else 54 if k8s_route_r.redirect is not none else 63)
+      - k8s_route_r.sso is boolean
+      - k8s_route_r.https_only is boolean
+      - k8s_route_r.link is boolean
+      - k8s_route_r.title is string
+      - k8s_route_r.link_path is string and k8s_route_r.link_path is match('^/')
+      - k8s_route_r.hosts is sequence
+      - k8s_route_r.hosts is not string
+      - k8s_route_r.hosts | map('string') | reject('match', '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?\Z') | list | length == 0
+      - (k8s_route_r.paths | length > 0) != (k8s_route_r.redirect is not none)
+      - >-
+        k8s_route_r.paths | map(attribute='path') | map('string') | select('match', '^/') | list | length
+        == k8s_route_r.paths | length
+      - >-
+        k8s_route_r.paths | map(attribute='service') | map('string')
+        | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z') | list | length == 0
+      - k8s_route_r.sso_except_paths is sequence
+      - k8s_route_r.sso_except_paths is not string
+      - k8s_route_r.sso_except_paths | length == 0 or (k8s_route_r.sso is true and k8s_route_r.hosts | length > 0)
+      - >-
+        k8s_route_r.sso_except_paths | map('string') | reject('match', '^/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]\Z') | list
+        | length == 0
+      - k8s_route_r.tls in ['off', 'host', 'wildcard']
+      - k8s_route_r.tls == 'off' or k8s_route_r.hosts | length > 0
+      - >-
+        k8s_route_r.tls != 'wildcard' or (k8s_route_tls_wildcard | length > 0
+        and k8s_route_r.hosts | map('string')
             | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\.' ~ (k8s_route_tls_wildcard | regex_escape) ~ '\Z')
             | list | length == 0)
     fail_msg: >-
-      The route '{{ item.name | default('') }}' of {{ k8s_route_owner }} is malformed: name is a DNS label (lowercase
-      letters, digits and -) of at most 63 characters, 56 with sso_except_paths (so that <name>-bypass is one too);
+      The route '{{ k8s_route_r.name | default('') }}' of {{ k8s_route_owner }} is malformed: name is a DNS label
+      (lowercase letters, digits and -) of at most 63 characters, 56 with sso_except_paths (so that <name>-bypass is one
+      too), 54 with a redirect (<name>-redirect); a redirect route has no paths;
       sso, https_only and link are true or false, without quotes; title is a string and link_path starts with /;
       hosts is a list ([] for the catch-all) of host names (lowercase letters, digits, - and .); every path starts
       with / and names a Service by a DNS label; sso_except_paths needs sso: true and a host, and holds absolute paths
       without a trailing / and not / alone, made of letters, digits and ._~/-; tls is off, host or wildcard, needs a
       host, and wildcard needs k8s_route_tls_wildcard (now {{ k8s_route_tls_wildcard | to_json }}) with every host
-      one label below it (got hosts {{ item.hosts | to_json }}, paths {{ item.paths | to_json }}, sso
-      {{ item.sso | to_json }}, sso_except_paths {{ item.sso_except_paths | to_json }}, https_only
-      {{ item.https_only | to_json }}, tls {{ item.tls | to_json }}, link {{ item.link | to_json }}).
+      one label below it (got hosts {{ k8s_route_r.hosts | to_json }}, paths {{ k8s_route_r.paths | to_json }}, sso
+      {{ k8s_route_r.sso | to_json }}, sso_except_paths {{ k8s_route_r.sso_except_paths | to_json }}, https_only
+      {{ k8s_route_r.https_only | to_json }}, tls {{ k8s_route_r.tls | to_json }}, link
+      {{ k8s_route_r.link | to_json }}).
     quiet: true
-  loop: "{{ k8s_route_routes }}"
+  loop: "{{ range(k8s_route_routes | length) | list }}"
   loop_control:
-    label: "{{ item.name | default('') }}"
+    label: "{{ k8s_route_r.name | default('') }}"
+
+# Without a loop over the users, so that the message names the route and never shows a password or a salt
+- name: Fail if the basic auth of a route is malformed
+  when: k8s_route_r.basic_auth is not none
+  vars:
+    k8s_route_r: "{{ k8s_route_routes[item] }}"
+    k8s_route_basic_auth_valid: >-
+      {%- set ns = namespace(ok=k8s_route_r.basic_auth is mapping and k8s_route_r.basic_auth.users is defined
+                                 and k8s_route_r.basic_auth.users is sequence
+                                 and k8s_route_r.basic_auth.users is not string
+                                 and k8s_route_r.basic_auth.users | length > 0) -%}
+      {%- if ns.ok -%}
+      {%-   for u in k8s_route_r.basic_auth.users -%}
+      {%-     if u is not mapping or u.user is not defined or u.user is not string
+                 or u.user is not match('^[^:\s]+\Z')
+                 or u.password is not defined or u.password is not string or u.password | length == 0
+                 or (u.salt | default('', true) is not string)
+                 or (u.salt | default('', true) | length > 0 and u.salt is not match('^[./A-Za-z0-9]{22}\Z')) -%}
+      {%-       set ns.ok = false -%}
+      {%-     endif -%}
+      {%-   endfor -%}
+      {%- endif -%}
+      {{ ns.ok }}
+  ansible.builtin.assert:
+    that:
+      - k8s_route_basic_auth_valid | bool
+      - k8s_route_r.sso is false
+      - k8s_config.ingress.class == 'traefik'
+    fail_msg: >-
+      The route '{{ k8s_route_r.name }}' of {{ k8s_route_owner }} has a malformed basic_auth: it needs users, a
+      non-empty list of {user, password} (user without ":" or whitespace, password a non-empty string, salt empty or 22
+      characters of ./A-Za-z0-9), it can't be combined with sso: true (two logins), and only k8s.ingress.class: traefik
+      is implemented (got '{{ k8s_config.ingress.class }}').
+    quiet: true
+  loop: "{{ range(k8s_route_routes | length) | list }}"
+  loop_control:
+    label: "{{ k8s_route_r.name | default('') }}"
+
+# A redirect has only to and permanent: a leftover key (code:, from before permanent) fails here, not silently
+- name: Fail if the redirect of a route is malformed
+  when: k8s_route_r.redirect is not none
+  vars:
+    k8s_route_r: "{{ k8s_route_routes[item] }}"
+  ansible.builtin.assert:
+    that:
+      - k8s_route_r.redirect is mapping
+      - k8s_route_r.redirect.keys() | difference(['to', 'permanent']) | length == 0
+      - k8s_route_r.redirect.to is defined and k8s_route_r.redirect.to is string
+      - k8s_route_r.redirect.to is match('^https?://[^\s"]+\Z')
+      - k8s_route_r.redirect.permanent | default(true) is boolean
+      - k8s_route_r.hosts | length > 0
+      - k8s_route_r.basic_auth is none
+      - k8s_route_r.sso is false
+      - k8s_route_r.sso_except_paths | length == 0
+      - k8s_config.ingress.class == 'traefik'
+    fail_msg: >-
+      The route '{{ k8s_route_r.name }}' of {{ k8s_route_owner }} has a malformed redirect: it is {to: <URL>,
+      permanent: true} with an absolute http:// or https:// URL without spaces or quotes and no other key (got
+      {{ k8s_route_r.redirect | to_json }}); permanent is true or false without quotes (true, the default: 301 for
+      GET, 308 for other methods; false: 302 for GET, 307 for the others); the route needs hosts and has no paths,
+      basic_auth, sso or sso_except_paths, and only k8s.ingress.class: traefik is implemented (got
+      '{{ k8s_config.ingress.class }}').
+    quiet: true
+  loop: "{{ range(k8s_route_routes | length) | list }}"
+  loop_control:
+    label: "{{ k8s_route_r.name | default('') }}"
 
 # One namespace holds one Ingress per name, the bypass ones too
 - name: Fail if two routes give an Ingress the same name, or more than one is the catch-all
@@ -211,6 +314,10 @@
     k8s_route_bypass_names: >-
       {{ k8s_route_routes | selectattr('sso_except_paths') | map(attribute='name') | map('regex_replace', '$', '-bypass')
          | list }}
+    # The Secrets, Middlewares and IngressRoutes the helper made (the Ingresses carry the same labels)
+    k8s_route_route_selector:
+      - autobott-k8s/owner={{ k8s_route_owner }}
+      - autobott-k8s/route
     # The Certificates the helper made in this namespace, and only those
     k8s_route_certificate_selector:
       - autobott-k8s/owner={{ k8s_route_owner }}
@@ -402,10 +509,21 @@
     # ==========================================================================================================
     # Prune: what the role dropped
     # ==========================================================================================================
-    - name: Render the Ingresses and the wildcard Certificate
+    # no_log: the Secrets hold the basic auth hashes
+    - name: Render the Ingresses and IngressRoutes, the Secrets, Middlewares and Certificates
+      no_log: true
       ansible.builtin.set_fact:
+        k8s_route_secret_docs: >-
+          {{ query('ansible.builtin.template', 'secret.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
+        k8s_route_middleware_docs: >-
+          {{ query('ansible.builtin.template', 'middleware.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
         k8s_route_ingress_docs: >-
           {{ query('ansible.builtin.template', 'ingress.yaml.j2')
+             | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
+        k8s_route_ingressroute_docs: >-
+          {{ query('ansible.builtin.template', 'ingressroute.yaml.j2')
              | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) | select | list }}
         k8s_route_certificate_docs: >-
           {{ query('ansible.builtin.template', 'certificate.yaml.j2')
@@ -419,9 +537,27 @@
         label_selectors: "{{ k8s_route_certificate_selector }}"
       register: k8s_route_owned_certificates
 
+    # The Secrets and Middlewares with the owner and route labels. A cluster without Traefik's or cert-manager's types
+    # has none of them, and finds none.
+    - name: Find the basic auth Secrets and Middlewares the helper made in {{ k8s_route_namespace }}
+      kubernetes.core.k8s_info:
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ k8s_route_namespace }}"
+        label_selectors: "{{ k8s_route_route_selector }}"
+      # The Secrets come back whole, with the basic auth hashes: only their names are used
+      no_log: "{{ item.kind == 'Secret' }}"
+      loop:
+        - {api_version: v1, kind: Secret}
+        - {api_version: traefik.io/v1alpha1, kind: Middleware}
+        - {api_version: traefik.io/v1alpha1, kind: IngressRoute}
+      loop_control:
+        label: "{{ item.kind }}"
+      register: k8s_route_owned_others
+
     # The Ingresses with the owner label and autobott-k8s/route (the selector), from the list found above, without
     # those the sign-on check just deleted. A cluster without cert-manager has no Certificates, and finds none.
-    - name: Find the Ingresses and Certificates the role dropped
+    - name: Find the Ingresses, Secrets, Middlewares and Certificates the role dropped
       ansible.builtin.set_fact:
         k8s_route_stale: >-
           {%- set ns = namespace(stale=[]) -%}
@@ -439,11 +575,20 @@
           {%-   set ns.stale = ns.stale + [{'api_version': 'cert-manager.io/v1', 'kind': 'Certificate',
                                             'name': c.metadata.name}] -%}
           {%- endfor -%}
+          {%- for r in k8s_route_owned_others.results | default([]) -%}
+          {%-   set docs = {'Secret': k8s_route_secret_docs, 'Middleware': k8s_route_middleware_docs,
+                              'IngressRoute': k8s_route_ingressroute_docs}[r.item.kind] -%}
+          {%-   set rendered = docs | map(attribute='metadata.name') | list -%}
+          {%-   for o in r.resources | default([]) if o.metadata.name not in rendered -%}
+          {%-     set ns.stale = ns.stale + [{'api_version': r.item.api_version, 'kind': r.item.kind,
+                                              'name': o.metadata.name}] -%}
+          {%-   endfor -%}
+          {%- endfor -%}
           {{ ns.stale }}
 
     # Before anything is applied: a removed bypass (a path that skipped the sign-on) closes even when a later step
     # fails. A Certificate deleted here leaves its Secret.
-    - name: Delete the Ingresses and Certificates the role dropped
+    - name: Delete the Ingresses, Secrets, Middlewares and Certificates the role dropped
       kubernetes.core.k8s:
         api_version: "{{ item.api_version }}"
         kind: "{{ item.kind }}"
@@ -459,8 +604,9 @@
     # ==========================================================================================================
     # One resource per loop item, so the output shows which ones changed and --diff shows their diffs. Server-side
     # apply as autobott-k8s: fields removed from a template are removed from the cluster too, and changes made by hand
-    # (e.g. kubectl edit) are taken back. The Certificate first: the routes with tls: wildcard name its Secret.
-    - name: Apply the wildcard Certificate and the Ingresses
+    # (e.g. kubectl edit) are taken back. The Certificate first: the routes with tls: wildcard name its Secret. The
+    # Secrets before the Middlewares that read them, the Middlewares before the Ingresses that name them.
+    - name: Apply the Certificates, the Secrets and Middlewares, the Ingresses and the IngressRoutes
       kubernetes.core.k8s:
         definition: "{{ item }}"
         namespace: "{{ k8s_route_namespace }}"
@@ -469,6 +615,10 @@
           field_manager: autobott-k8s
           force_conflicts: true
         wait: "{{ item.kind == 'Ingress' }}"
-      loop: "{{ k8s_route_certificate_docs + k8s_route_ingress_docs }}"
+      # The basic auth Secrets: their hashes stay out of the output (and so does their line)
+      no_log: "{{ item.kind == 'Secret' }}"
+      loop: >-
+        {{ k8s_route_certificate_docs + k8s_route_secret_docs + k8s_route_middleware_docs + k8s_route_ingress_docs
+           + k8s_route_ingressroute_docs }}
       loop_control:
         label: "{{ item.kind }} {{ k8s_route_namespace }}/{{ item.metadata.name }}"

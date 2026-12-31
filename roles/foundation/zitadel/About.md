@@ -39,8 +39,8 @@ sign-on, which stays in front of the protected apps. Its data stays in the clust
   migrates on its first start, and `Recreate` keeps one version on the database at a time. The very first start takes
   a minute or two; the run waits up to 10 minutes for each pod.
 - **Database:** the shared PostgreSQL (`roles/foundation/postgres`), through the PostgreSQL helper, which the role
-  imports with the one database `zitadel`. The helper makes the login and the database `<namespace>-zitadel`
-  (`zitadel-zitadel`) and writes the Secret `zitadel-postgres` into this namespace: `POSTGRES_HOST`, `POSTGRES_PORT`,
+  imports with the one database `zitadel`. The helper makes the login and the database `zitadel`
+  and writes the Secret `zitadel-postgres` into this namespace: `POSTGRES_HOST`, `POSTGRES_PORT`,
   `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` (a password the helper makes once: nobody sets it). The
   shared PostgreSQL's major version must stay in Zitadel's range: 14 to 18.
   - **The check:** the helper runs right before the manifests and writes the Secret. The role still checks that it is
@@ -55,8 +55,8 @@ sign-on, which stays in front of the protected apps. Its data stays in the clust
     zitadel` needs no admin. The login reaches no other database.
   - **The Secret is the helper's,** not a template of this role: the role leaves it out of the pod's
     `checksum/config`. The password stays the same from run to run. Zitadel reads it at start.
-- **An older database:** a host with Zitadel's data in an older, per-app database would need a copy into
-  `zitadel-zitadel` first. No such host exists: only the test VM ever had one.
+- **An older database:** before 2026-12-30 the helper named it `<namespace>-zitadel` (`zitadel-zitadel`). Zitadel now
+  starts on a new, empty `zitadel` database; the old one stays in the server, to delete by hand. No migration.
 - **The login UI's key:** the login UI calls Zitadel's API as the system user `login-client` (role
   `IAM_LOGIN_CLIENT`), with JWTs signed by an RSA key, and Zitadel checks them with the public half (`SystemAPIUsers`,
   in the ConfigMap). That is how Zitadel's Helm chart connects them, instead of the token file that Zitadel writes once,
@@ -99,7 +99,7 @@ sign-on, which stays in front of the protected apps. Its data stays in the clust
 - **Removing it:** `k8s_zitadel.state: absent`. The namespace helper deletes the namespace first, with the pods, the
   Secrets, the login UI's key and the route (its owner check refuses a namespace of another role before anything
   goes); then the PostgreSQL helper, with no database, deletes the login's and the database's objects (they are
-  `retain`, so the database `zitadel-zitadel` and its login stay in the shared PostgreSQL with the data, and so does
+  `retain`, so the database `zitadel` and its login stay in the shared PostgreSQL with the data, and so does
   the login's password). None of the other settings are checked then. Set back to `present`,
   with the same masterkey, the helper takes the database over again with the same password, and Zitadel finds its
   instance. To give the database up for good, drop it by hand.
@@ -139,8 +139,7 @@ run again since):
 | `route.link`, `route.title` | `true`, `Zitadel` | its entry on the front page (a link to `/ui/console/`) |
 | `resources`, `login_resources` | 50m / 256Mi, 1Gi limit; 10m / 128Mi, 512Mi limit | `resources` also for the init container |
 
-The namespace is also the first part of the name of its login and database on the shared PostgreSQL
-(`<namespace>-zitadel`).
+Its login and database on the shared PostgreSQL are named `zitadel`, whatever the namespace.
 
 | File | Purpose |
 |------|---------|
