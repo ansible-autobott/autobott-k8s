@@ -7,9 +7,12 @@
 
 # The namespace (required)
 k8s_namespace_name: ""
-# Pod Security level enforced on it: restricted or baseline ("privileged" is refused: its pods could mount the host's
-# / or join its network, and no app here needs that)
+# Pod Security level enforced on it: restricted or baseline. privileged only with k8s_namespace_allow_privileged: its
+# pods could mount the host's / or join its network
 k8s_namespace_pod_security: restricted
+# true: privileged is accepted too. The importing role sets it only for a feature of its own settings that needs it
+# (e.g. a sidecar with NET_ADMIN and root): never an inventory setting of its own
+k8s_namespace_allow_privileged: false
 # present, or absent to delete the namespace with everything in it, and its PersistentVolumes
 k8s_namespace_state: present
 # The role that owns the namespace, a literal role name (e.g. myapp; not role_name, which inside the helper is the

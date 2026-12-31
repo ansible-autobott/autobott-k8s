@@ -36,7 +36,8 @@ spec:
     - from:
         - podSelector: {}
 ---
-# Download clients: the pods of the namespaces in rpc_clients reach the RPC port
+# Download clients: the pods labelled autobott-k8s/transmission-client, in any namespace, reach the RPC port. They
+# log in with the RPC login. The role names no client: a client role labels its own pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -47,17 +48,14 @@ spec:
       app.kubernetes.io/name: transmission
   policyTypes:
     - Ingress
-{% if config.rpc_clients %}
   ingress:
     - from:
-{% for namespace in config.rpc_clients %}
-        - namespaceSelector:
+        - namespaceSelector: {}
+          podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ namespace }}
-{% endfor %}
+              autobott-k8s/transmission-client: "true"
       ports:
         - port: 9091
-{% endif %}
 ---
 # Peers from anywhere reach the peer port, when it is exposed
 apiVersion: networking.k8s.io/v1

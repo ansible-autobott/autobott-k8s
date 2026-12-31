@@ -13,6 +13,7 @@ k8s_route_field_defaults:
   sso: false
   sso_except_paths: []
   basic_auth: null
+  upstream_basic_auth: null
   redirect: null
   https_only: false
   tls: "off"

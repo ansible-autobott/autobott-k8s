@@ -14,9 +14,11 @@
     - role_k8s_servarr
   when: run_role_k8s_servarr | bool
   block:
+    # no_log: from -v on, the result would print the whole configuration, transmission's RPC password included
     - name: Set merged servarr configuration
       ansible.builtin.set_fact:
         k8s_servarr_config: "{{ k8s_servarr_defaults | combine(k8s_servarr, recursive=true) }}"
+      no_log: true
 
     - name: Fail if the state is not valid
       ansible.builtin.assert:
@@ -112,6 +114,16 @@
           loop: "{{ k8s_servarr_present }}"
           vars:
             k8s_servarr_route: "{{ k8s_servarr_config.apps[item].route | default({}) }}"
+
+        - name: Fail if transmission's RPC password is not set
+          when: k8s_servarr_config.post_setup.transmission.enabled | bool
+          ansible.builtin.assert:
+            that:
+              - k8s_servarr_config.post_setup.transmission.password | length > 0
+            fail_msg: >-
+              Set transmission's RPC password in k8s_servarr.post_setup.transmission.password (in the inventory secrets,
+              the same as k8s_transmission.rpc.password), or turn the step off (post_setup.transmission.enabled: false).
+            quiet: true
 
         - name: Fail if the wildcard domain is not a string
           ansible.builtin.assert:
@@ -254,6 +266,15 @@
                | map('ansible.builtin.from_yaml_all') | map('list') | flatten(levels=1) }}
           loop_control:
             label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+        # After the Deployments: the apps are ready and have written their API keys. Not in check mode: a new app
+        # has no config.xml yet, and the API calls would change the apps.
+        - name: Post setup
+          when:
+            - k8s_servarr_config.post_setup.prowlarr.enabled | bool
+              or k8s_servarr_config.post_setup.transmission.enabled | bool
+            - not ansible_check_mode
+          ansible.builtin.import_tasks: setup.yaml
 
     # ==========================================================================================================
     # Remove

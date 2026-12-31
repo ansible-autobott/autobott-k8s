@@ -48,6 +48,12 @@ k8s_postgres_defaults:
   # every app's connections.
   parameters: {}
 
+  # The image of the VectorChord extension (only with the cluster setting k8s.postgres.vectorchord: true): a scratch
+  # image with vchord's library and SQL files, mounted into the PostgreSQL pod. Its tag names PostgreSQL's major version
+  # (pg18): it must match the one of version above. VectorChord's own version must fit the apps that use it (immich:
+  # 0.4 or later, before 2). A new version needs ALTER EXTENSION vchord UPDATE in each database (About.md).
+  vectorchord_image: ghcr.io/tensorchord/vchord-scratch:pg18-v1.1.1
+
   resources:
     requests:
       cpu: 50m

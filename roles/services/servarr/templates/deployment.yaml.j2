@@ -18,6 +18,8 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{ app }}
+        # transmission's download clients: its NetworkPolicy lets these pods reach its RPC port
+        autobott-k8s/transmission-client: "true"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

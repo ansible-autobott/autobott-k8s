@@ -98,7 +98,8 @@ changes with the settings: `k8s_admin_access` takes your kubeconfig and context.
 
 Every role deploys as root with the admin kubeconfig (`k8s_admin_access`). An app role has its own settings for
 everything it deploys, in its `k8s_<app>` dict: `namespace` (default the role's name; servarr: one for all its apps),
-`state`, `pod_security` (`restricted`, or `baseline` for an app that can't run `restricted`), its routes, and where it
+`state`, `pod_security` (`restricted`, or `baseline` for an app that can't run `restricted`; `privileged` only through
+the namespace helper's opt-in, for a feature that needs it, such as transmission's VPN sidecar), its routes, and where it
 needs them its volumes, its database and its wildcard domain. Its tasks run in this order:
 
 1. **The namespace** (`k8s_namespace`): created with the label `app.kubernetes.io/managed-by=autobott-k8s` and the Pod
@@ -170,6 +171,13 @@ builds its URLs from its `route.host`, and Authelia's portal answers on the host
   htpasswd lines with bcrypt hashes; the salt is derived from the namespace, route and user unless the user gives
   one, so the Secret stays the same between runs) and the Middleware `<route>-basic-auth` in the app's namespace, and
   names it in the route's Ingress. Dropping `basic_auth` deletes both. Put the passwords in the inventory secrets.
+- **Upstream basic auth:** a route with `sso: true` and `upstream_basic_auth: {user, password}` adds the app's own
+  HTTP basic auth login to every request after the sign-on, so the browser logs in once, at the sign-on (Traefik
+  only). For an app that keeps its own login for clients that reach its Service directly (transmission's RPC). The
+  browser must not send that login itself: Authelia checks an `Authorization` header before its session cookie and
+  refuses one that isn't its user's. The route helper makes the headers Middleware `<route>-upstream-auth`, which holds
+  the login in the clear (Traefik reads no Secret there), and names it after the sign-on's in the route's Ingress,
+  never in the bypass Ingress. Dropping the field deletes it.
 - **Redirects:** a route with `redirect: {to: <URL>, permanent: true}` has no backend: every request on its hosts
   gets a redirect to `to` (an absolute `http(s)://` URL; the request path is not kept). `permanent` (default `true`):
   301 for GET, 308 for other methods (HEAD too); `permanent: false`: 302 for GET, 307 for the others. Traefik's
@@ -211,16 +219,17 @@ What keeps it safe:
   says why. So the route helper checks that the Middleware exists before it routes anything, and fails the run when it
   doesn't: deploy Authelia first (`run_role_k8s_authelia: true`, tag `role_k8s_authelia`). A dry run of Authelia's
   first deploy creates no Middleware, so `--check` fails there too.
-- **No app without a login left open:** an app with no login of its own (the *arrs always; transmission with
-  `sso: true`) labels its Service `autobott-k8s/sso: required`. Before anything else changes, the route helper deletes
+- **No app without a login left open:** an app with no login of its own (the *arrs), or one put behind the sign-on on
+  top of its own login (transmission with `sso: true`), labels its Service `autobott-k8s/sso: required`. Before anything else changes, the route helper deletes
   the Ingresses of the namespace (any owner, or made by hand) that route to such a Service without the Middleware; the
   bypass Ingresses it renders are kept. Then a route of the run to such a Service without `sso: true` fails the run:
   its Ingress was just deleted, so the app is closed, not open, until the route is fixed.
 - **Isolated before it starts:** the app applies its NetworkPolicy before its workload, so its first pods (a new
   namespace has no NetworkPolicy) never answer any pod of the cluster. It applies its Services (with the label) before
   the route helper, and its workload, the pods that may run without a login, after it. The check runs in every run of
-  the role, also when it runs alone by its tag. Transmission turns this around for `sso: false` (its own login is on):
-  the workload first, then the routes (its About.md, "Order of the routes and the workload").
+  the role, also when it runs alone by its tag. Transmission turns this around for `sso: false`: the workload first,
+  then the routes, for a pod from an older run without its login (its About.md, "Order of the routes and the
+  workload").
 - **Bypass paths:** `sso_except_paths` of a route skip the sign-on, over HTTPS only, in an Ingress `<name>-bypass`.
   Only for apps whose API asks for its own key (the *arrs).
 - **HTTPS:** Authelia's session cookie only travels over HTTPS, so the protected apps are used at
@@ -277,6 +286,10 @@ PostgreSQL gets a login and a database there, instead of a server of its own.
   from that Secret, over TLS (`sslmode=require`; the server's certificate isn't checked: the traffic never leaves the
   node). The server refuses a connection without TLS. The host is `<cluster>-rw.<namespace>.svc` on 5432. The app must
   support the server's PostgreSQL major version.
+- **Extensions:** an extension that the app's login may not create goes in `k8s_postgres_extensions`, and
+  CloudNativePG creates it in the app's database as the superuser. `vchord` (VectorChord, for immich) is not in the
+  server's image: the cluster setting `k8s.postgres.vectorchord: true` loads it from an image of its own (see
+  "VectorChord" in `roles/foundation/postgres/About.md`).
 - **What a new host needs:** `run_role_k8s_cnpg: true` and `run_role_k8s_postgres: true`. No password to set: the
   helper makes one per login, keeps it next to the server and reads it back on the next runs.
 - **Each app reaches only its own database:** the login only gets into the database with its own name (`pg_hba`). The

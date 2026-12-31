@@ -26,6 +26,9 @@
 #   k8s_postgres_names       the names of the app's databases, e.g. [myapp]: each is the name of the login, the
 #                            database and the Secret <name>-postgres; a DNS label of at most 63 characters. []: none,
 #                            the old ones' objects are deleted (default)
+#   k8s_postgres_extensions  extensions CloudNativePG creates in each of those databases as the superuser, in order,
+#                            e.g. [vector, vchord, cube, earthdistance] (immich). vchord needs the cluster setting
+#                            k8s.postgres.vectorchord. An extension taken off the list stays. Default []
 # Reads the shared cluster settings and admin login (group_vars/all/k8s.yaml).
 # Output:
 #   k8s_postgres_logins      the logins as {name, login, password} (no_log: it holds the passwords)
@@ -54,11 +57,30 @@
       - k8s_postgres_names | map('string') | reject('match', '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z') | list | length == 0
       - k8s_postgres_names | unique | length == k8s_postgres_names | length
       - k8s_postgres_names | map('string') | map('length') | select('gt', 63) | list | length == 0
+      - k8s_postgres_extensions is sequence and k8s_postgres_extensions is not string
+      - k8s_postgres_extensions is not mapping
+      - k8s_postgres_extensions | map('string') | reject('match', '^[a-z_][a-z0-9_-]*\Z') | list | length == 0
     fail_msg: >-
       k8s_postgres_namespace must be the app's namespace, a DNS label other than the shared PostgreSQL's
-      ({{ k8s_config.postgres.namespace }}) (got '{{ k8s_postgres_namespace }}'), and k8s_postgres_names a list of
+      ({{ k8s_config.postgres.namespace }}) (got '{{ k8s_postgres_namespace }}'), k8s_postgres_names a list of
       unique names, each a DNS label (lowercase letters, digits and '-') of at most 63 characters (PostgreSQL's
-      limit for a name) (got {{ k8s_postgres_names | to_json }}).
+      limit for a name) (got {{ k8s_postgres_names | to_json }}), and k8s_postgres_extensions a list of extension
+      names (got {{ k8s_postgres_extensions | to_json }}).
+    quiet: true
+
+# vchord's library is only in the shared PostgreSQL when the cluster setting loads it: CloudNativePG would fail to
+# create the extension, and the wait below would run out with a less clear message
+- name: Fail if an extension isn't on the shared PostgreSQL
+  when:
+    - k8s_postgres_names | length > 0
+    - "'vchord' in k8s_postgres_extensions"
+  ansible.builtin.assert:
+    that:
+      - k8s_config.postgres.vectorchord | default(false) | bool
+    fail_msg: >-
+      {{ k8s_postgres_namespace }} needs the extension vchord (VectorChord) in its database, but the shared PostgreSQL
+      doesn't load it: set the cluster setting k8s.postgres.vectorchord: true in the inventory, run foundation/postgres
+      (tag role_k8s_postgres), then this role again.
     quiet: true
 
 - name: As root, the databases of {{ k8s_postgres_namespace }}

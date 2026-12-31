@@ -51,6 +51,11 @@ k8s_defaults:
   postgres:
     namespace: postgres
     cluster: postgres
+    # VectorChord (the vchord extension, for vector search: immich needs it). true: foundation/postgres loads it into
+    # the shared PostgreSQL from an image of its own (CloudNativePG image volumes), with shared_preload_libraries, and
+    # the PostgreSQL helper may create it in an app's database. Switching it restarts PostgreSQL, and with it every
+    # app's connections. See roles/foundation/postgres/About.md ("VectorChord").
+    vectorchord: false
 
   # The mariadb-operator (core/mariadb_operator installs it): its namespace, fixed by the autobott variant of its
   # manifest, don't set it. foundation/mariadb lets the operator in with a NetworkPolicy, and never takes that namespace

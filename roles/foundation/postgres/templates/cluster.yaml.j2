@@ -1,6 +1,8 @@
 {% set config = k8s_postgres_config %}
 {# CloudNativePG takes the postgresql.conf settings as strings #}
 {% set parameters = dict(config.parameters.keys() | zip(config.parameters.values() | map('string'))) %}
+{% set major = config.version | string | regex_search('^[0-9]+') %}
+{% set vectorchord = k8s_config.postgres.vectorchord | default(false) %}
 ---
 # One PostgreSQL for every app that keeps its data here, without a standby: on a single node a standby would only cost
 # memory. Each app role makes a login and a database of its own on it (the PostgreSQL helper, k8s_postgres).
@@ -41,6 +43,21 @@ spec:
   resources: {{ config.resources | to_json }}
   postgresql:
     parameters: {{ parameters | to_json }}
+{% if vectorchord %}
+    # VectorChord (k8s.postgres.vectorchord): CloudNativePG mounts its image into the pod (an image volume, at
+    # /extensions/vchord) and adds its directories to PostgreSQL's paths; the library is preloaded, as vchord requires.
+    # The apps create the extension in their own database through the PostgreSQL helper (k8s_postgres_extensions).
+    shared_preload_libraries:
+      - vchord
+    extensions:
+      - name: vchord
+        image:
+          reference: {{ config.vectorchord_image }}
+        extension_control_path:
+          - /usr/share/postgresql/{{ major }}
+        dynamic_library_path:
+          - /usr/lib/postgresql/{{ major }}/lib
+{% endif %}
     # An app's login reaches only the database with its own name, and only over TLS. These rules come after
     # CloudNativePG's own (its local socket and replication logins), before its default, which they make unreachable.
     # The logins and databases themselves are made by CloudNativePG over the local socket (the PostgreSQL helper declares

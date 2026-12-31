@@ -23,7 +23,10 @@
 #   k8s_namespace_name           the namespace (required)
 #   k8s_namespace_owner          the role that owns it, a literal role name (not role_name: in here that is the
 #                                helper's); "": no owner (not checked or set)
-#   k8s_namespace_pod_security   Pod Security level it enforces: restricted (default) or baseline
+#   k8s_namespace_pod_security   Pod Security level it enforces: restricted (default) or baseline; privileged only
+#                                with k8s_namespace_allow_privileged
+#   k8s_namespace_allow_privileged
+#                                true: privileged is accepted (default false)
 #   k8s_namespace_state          present (default) or absent
 #   k8s_namespace_reserved       namespaces it may never be, on top of default and kube-* (default none)
 # Reads the shared cluster settings and admin login (group_vars/all/k8s.yaml). No volumes: the importing role adds them
@@ -69,15 +72,19 @@
       '{{ k8s_namespace_name }}').
     quiet: true
 
-# privileged would let the apps' pods mount the host's / or join its network: root on the node
+# privileged would let the apps' pods mount the host's / or join its network: root on the node. So only on the
+# importing role's explicit opt-in (k8s_namespace_allow_privileged), for a feature that needs it.
 - name: Fail if the inputs are not valid
   ansible.builtin.assert:
     that:
-      - k8s_namespace_pod_security in ['baseline', 'restricted']
+      - >-
+        k8s_namespace_pod_security in ['baseline', 'restricted']
+        or (k8s_namespace_pod_security == 'privileged' and k8s_namespace_allow_privileged | bool)
       - k8s_namespace_state in ['present', 'absent']
       - k8s_namespace_owner is match('^([A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)?\Z')
     fail_msg: >-
-      k8s_namespace_pod_security must be baseline or restricted (got '{{ k8s_namespace_pod_security }}'),
+      k8s_namespace_pod_security must be baseline or restricted, or privileged with k8s_namespace_allow_privileged
+      (got '{{ k8s_namespace_pod_security }}'),
       k8s_namespace_state present or absent (got '{{ k8s_namespace_state }}'), and k8s_namespace_owner a role name
       usable as a label value (got '{{ k8s_namespace_owner }}').
     quiet: true

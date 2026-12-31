@@ -31,14 +31,32 @@
           - k8s_postgres_config.data_dir | string is match('/')
           - k8s_postgres_config.parameters is mapping
           - k8s_config.cnpg.namespace | default('', true) | string | length > 0
+          - k8s_config.postgres.vectorchord | default(false) is boolean
         fail_msg: >-
           Check the shared PostgreSQL's settings: k8s_postgres.state is present or absent; k8s.postgres.namespace and
           k8s.postgres.cluster are lowercase names of up to 50 letters, digits and '-'; k8s_postgres.version is an image
           tag; uid and gid are numbers; data_dir is an absolute path; parameters is a mapping; k8s.cnpg.namespace (the
-          CloudNativePG operator's) is set.
+          CloudNativePG operator's) is set; k8s.postgres.vectorchord is true or false (without quotes).
         quiet: true
       vars:
         k8s_postgres_name_pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z'
+
+    # The extension's library is built for one PostgreSQL major version: a mismatch would keep PostgreSQL from starting
+    # (shared_preload_libraries), with every app's database. The image's tag names it (pg18).
+    - name: Fail if VectorChord's image doesn't fit PostgreSQL's major version
+      when:
+        - k8s_postgres_config.state == 'present'
+        - k8s_config.postgres.vectorchord | default(false)
+      ansible.builtin.assert:
+        that:
+          - k8s_postgres_config.vectorchord_image | string is search(':pg' ~ k8s_postgres_major ~ '-')
+        fail_msg: >-
+          k8s.postgres.vectorchord is on, but k8s_postgres.vectorchord_image
+          ({{ k8s_postgres_config.vectorchord_image }}) is not built for PostgreSQL {{ k8s_postgres_major }}
+          (k8s_postgres.version {{ k8s_postgres_config.version }}): pick the tag pg{{ k8s_postgres_major }}-v<version>.
+        quiet: true
+      vars:
+        k8s_postgres_major: "{{ k8s_postgres_config.version | string | regex_search('^[0-9]+') }}"
 
     # Removing the PostgreSQL deletes its namespace with everything in it: not while an app still has a database on it
     # (a CloudNativePG Database object next to the server, made for an app by the PostgreSQL helper). Any Database

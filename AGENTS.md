@@ -92,9 +92,13 @@ single sign-on). The order:
    apps that keep their data in them; `foundation/authelia` (the cluster's single sign-on: Authelia,
    the forwardAuth Middleware that the routes with `sso: true` name, and its portal's route), before the apps that sit
    behind it; `foundation/zitadel`, the identity provider
-3. **services** — `services/servarr`, `services/transmission`, `services/jellyfin`: each deploys one app (servarr: the
+3. **services** — `services/transmission`, `services/servarr` (after transmission: its post setup adds it to the
+   *arrs as their download client), `services/jellyfin`: each deploys one app (servarr: the
    *arrs) into its own namespace, with its own volumes, database and routes; `services/vhosts`: shared hosting, one
-   namespace per tenant (claimed for `vhosts`), each with its site, host folder, databases and routes
+   namespace per tenant (claimed for `vhosts`), each with its site, host folder, databases and routes;
+   `services/aether`, `services/docmost`, `services/immich` (on the shared PostgreSQL with VectorChord,
+   `k8s.postgres.vectorchord`), `services/dashi` and `services/etnafinance` (placeholders until their images are
+   published), `services/minecraft` (a TCP game server on a LoadBalancer Service, no route)
 4. **front page** — `services/samplecontent`, last: it lists the Ingresses of the cluster labelled
    `autobott-k8s/link`, so it runs after every role that applies routes
 
@@ -148,7 +152,9 @@ roles/
                  # certificates, single sign-on check, front-page labels)
   services/      # the apps people use, depend on core and foundation: servarr (the *arrs), transmission,
                  # jellyfin, vhosts (shared hosting: one namespace per tenant, with its PHP or static site,
-                 # databases and routes), samplecontent (the cluster's front page, with links to the apps; the
+                 # databases and routes), aether (music, SQLite), docmost (wiki), immich (photos), dashi and
+                 # etnafinance (placeholders until their images are published), minecraft (game server, TCP on a
+                 # LoadBalancer Service), samplecontent (the cluster's front page, with links to the apps; the
                  # template for new app roles)
 ```
 
@@ -190,7 +196,8 @@ Key rules:
 - Sensitive defaults (passwords, keys) use empty string `""` — must be overridden in the inventory secrets
 - **An app role owns its namespace:** its settings `namespace` (default the role's name; servarr: one for all its
   apps), `state` (`present` or `absent`) and `pod_security` (`restricted`, or `baseline` only if the app can't run
-  `restricted`). It imports `k8s_namespace` first (`k8s_namespace_name`, `k8s_namespace_owner`: the role's name as a
+  `restricted`; `privileged` only through the helper's opt-in `k8s_namespace_allow_privileged`, set by the role for a
+  feature that needs it: transmission's VPN sidecar). It imports `k8s_namespace` first (`k8s_namespace_name`, `k8s_namespace_owner`: the role's name as a
   literal, `k8s_namespace_pod_security`), which creates the namespace and claims it (label `autobott-k8s/owner`: one
   role per namespace, a second one fails). On `state: absent` it imports `k8s_namespace` with `k8s_namespace_state: absent` first (its owner check
   fails before anything is deleted), then `k8s_postgres` or `k8s_mariadb` with `[]` (if it has a database): the namespace goes with
@@ -217,11 +224,12 @@ Key rules:
   ClusterIssuer `k8s.tls.issuer`, which `core/certmanager` makes). A role whose apps share one domain may offer a
   wildcard (servarr's `tls_wildcard`): one Certificate in the namespace for `*.<domain>`, named by the routes with
   `tls: wildcard`. See "HTTPS" in `docs/deploy-model.md`
-- **Single sign-on:** an app with no login of its own (the *arrs always, transmission with `sso: true`) labels its
-  Service `autobott-k8s/sso: required`, and its routes default to `sso: true`. The route helper deletes the Ingresses
+- **Single sign-on:** an app with no login of its own (the *arrs), or one put behind the sign-on (transmission with
+  `sso: true`, on top of its RPC login), labels its Service `autobott-k8s/sso: required`, and its routes default to
+  `sso: true`. The route helper deletes the Ingresses
   of the namespace that reach such a Service outside the sign-on, and fails the run on a route to it without
   `sso: true`. So the role applies its NetworkPolicy and its Services (with the label) before `k8s_route`, and its
-  workload after it (transmission with `sso: false`, its own login on, turns that around: see its About.md). See
+  workload after it (transmission with `sso: false` turns that around: see its About.md). See
   "Single sign-on" in `docs/deploy-model.md`
 - **The front page finds the apps:** the route helper labels the Ingress of every route with `link: true` (the
   default) and a host; samplecontent lists them. `link: false` keeps a route off the page. Nothing to add to
@@ -238,8 +246,9 @@ Key rules:
   `autobott-k8s/postgres-client: "true"`, reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and
   `POSTGRES_PASSWORD` from that Secret, connects over TLS (`sslmode=require`: the server refuses it without), and
   fails before its workload when the Secret is missing. The app must support the shared server's
-  PostgreSQL major version. See `roles/foundation/zitadel` and "Shared PostgreSQL" in
-  `docs/deploy-model.md`
+  PostgreSQL major version. Extensions its login may not create go in `k8s_postgres_extensions` (CloudNativePG creates
+  them as the superuser); `vchord` also needs the cluster setting `k8s.postgres.vectorchord` (see
+  `roles/services/immich`). See `roles/foundation/zitadel` and "Shared PostgreSQL" in `docs/deploy-model.md`
 - An app that keeps its data in MariaDB (or MySQL) uses the shared MariaDB the same way: it imports `k8s_mariadb`
   (`k8s_mariadb_namespace`, `k8s_mariadb_names`), which makes the login, the database and its grant `<name>` (as
   given, the same convention) and the Secret `<name>-mariadb`. The app labels its pods

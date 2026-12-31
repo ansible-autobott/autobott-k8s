@@ -52,15 +52,30 @@
               {{ k8s_transmission_config.umask }}: without quotes YAML reads 0027 as the number 23.
             quiet: true
 
-        # With sso there is no RPC login: the single sign-on logs the user in
+        # The RPC login is always on, also with sso: the download clients log in with it
         - name: Fail if the RPC password is not set
-          when: not k8s_transmission_config.sso | bool
           ansible.builtin.assert:
             that:
               - k8s_transmission_config.rpc.password | length > 0
             fail_msg: >-
-              Set the transmission RPC password in the inventory secrets (k8s_transmission.rpc.password), or put
-              transmission behind the cluster's single sign-on (k8s_transmission.sso: true).
+              Set the transmission RPC password in the inventory secrets (k8s_transmission.rpc.password).
+            quiet: true
+
+        # A typo such as ture would deploy transmission without the VPN. Without VPN_SERVICE_PROVIDER Gluetun would try
+        # its default provider. The peer port can't be published on the host's address: peers come in through the VPN.
+        - name: Fail if the VPN settings are not valid
+          ansible.builtin.assert:
+            that:
+              - k8s_transmission_config.vpn.enabled is boolean
+              - >-
+                not k8s_transmission_config.vpn.enabled
+                or (k8s_transmission_config.vpn.env is mapping
+                    and k8s_transmission_config.vpn.env.VPN_SERVICE_PROVIDER | default('') | length > 0
+                    and not k8s_transmission_config.expose_peer_port | bool)
+            fail_msg: >-
+              k8s_transmission.vpn.enabled must be true or false (without quotes). With it on, vpn.env must be a map
+              with at least VPN_SERVICE_PROVIDER (Gluetun's settings, in the inventory secrets), and expose_peer_port
+              must be false.
             quiet: true
 
         # The cleanup job only mounts the download directory. days must be a whole number of days: anything that reads
@@ -106,8 +121,10 @@
       module_defaults:
         group/kubernetes.core.k8s: "{{ k8s_admin_access }}"
       block:
-        # The defaults of a route that the inventory may leave out. With sso the app has no login of its own: its
-        # routes sit behind the single sign-on (the route helper refuses one that doesn't).
+        # The defaults of a route that the inventory may leave out. With sso its routes sit behind the single sign-on
+        # (the route helper refuses one that doesn't), and add the RPC login after it (upstream_basic_auth): the browser
+        # logs in once, at the sign-on, and never sends transmission's login, which the sign-on would check and refuse.
+        # no_log: the routes hold the RPC password.
         - name: Set the routes with their defaults
           ansible.builtin.set_fact:
             k8s_transmission_routes: >-
@@ -115,9 +132,16 @@
               {%- for route in k8s_transmission_config.routes -%}
               {%-   set defaults = {'name': 'transmission', 'sso': k8s_transmission_config.sso, 'tls': 'host',
                                       'link_path': '/transmission/web/'} -%}
-              {%-   set ns.routes = ns.routes + [defaults | combine(route)] -%}
+              {%-   set route = defaults | combine(route) -%}
+              {%-   if route.sso | bool -%}
+              {%-     set route = {'upstream_basic_auth': {'user': k8s_transmission_config.rpc.username,
+                                                           'password': k8s_transmission_config.rpc.password}}
+                                  | combine(route) -%}
+              {%-   endif -%}
+              {%-   set ns.routes = ns.routes + [route] -%}
               {%- endfor -%}
               {{ ns.routes }}
+          no_log: true
 
         - name: The app's namespace
           ansible.builtin.import_role:
@@ -125,7 +149,11 @@
           vars:
             k8s_namespace_name: "{{ k8s_transmission_config.namespace }}"
             k8s_namespace_owner: transmission
-            k8s_namespace_pod_security: "{{ k8s_transmission_config.pod_security }}"
+            # The VPN sidecar needs NET_ADMIN and root: privileged, and only then. With the VPN off again, the level
+            # goes back to pod_security before the new pod, without the sidecar, replaces the old one.
+            k8s_namespace_pod_security: >-
+              {{ 'privileged' if k8s_transmission_config.vpn.enabled else k8s_transmission_config.pod_security }}
+            k8s_namespace_allow_privileged: "{{ k8s_transmission_config.vpn.enabled }}"
 
         - name: Reserve the host directories of the app as PersistentVolumes
           ansible.builtin.import_role:
@@ -145,7 +173,7 @@
                              if k8s_transmission_config.downloads.create | default(false) | bool else {}) }}
 
         # One template per resource kind, applied in the order of k8s_transmission_manifests. The NetworkPolicies go
-        # first: with sso the RPC has no login, and no pod may start unisolated. The Secrets, the ConfigMap, the claims
+        # first, so no pod starts unisolated. The Secrets, the ConfigMap, the claims
         # and the Services before the routes (the route helper reads the Services' sso label), the Deployment and the
         # CronJob. The manifests don't set the namespace: the task does. Same apply as
         # roles/services/samplecontent; the Secrets are applied with no_log.
@@ -172,11 +200,12 @@
               - pvc.yaml.j2
               - service.yaml.j2
 
-        # The order keeps transmission behind a login at every moment, also while the pod is replaced:
-        # - sso off (its RPC login on): the workload first. The pod with the login replaces the one without it while
-        #   the routes of the last run still sit behind the single sign-on; then the routes drop the sign-on.
-        # - sso on (its RPC login off): the routes first. The helper deletes any Ingress that reaches transmission
-        #   without the single sign-on and refuses a route without sso; then the pod without the login starts.
+        # The RPC login is always on now. The order still covers a pod from an older run, which ran without it under
+        # sso, while that pod is replaced:
+        # - sso off: the workload first. The pod with the login replaces the old one while the routes of the last run
+        #   still sit behind the single sign-on; then the routes drop the sign-on.
+        # - sso on: the routes first. The helper deletes any Ingress that reaches transmission without the single
+        #   sign-on and refuses a route without sso; then the pod starts.
         - name: Transmission's workload, before its routes
           when: not k8s_transmission_config.sso
           ansible.builtin.import_tasks: workload.yaml

@@ -45,6 +45,10 @@
 {#   Behind the cluster's single sign-on: Traefik asks the forwardAuth Middleware about every request #}
 {%   set _ = middlewares.append(k8s_route_middleware_ref) %}
 {% endif %}
+{% if route.upstream_basic_auth %}
+{#   The app's own login, after the sign-on (middleware.yaml.j2): Traefik runs them in this order #}
+{%   set _ = middlewares.append(k8s_route_namespace ~ '-' ~ route.name ~ '-upstream-auth@kubernetescrd') %}
+{% endif %}
 {% if route.basic_auth %}
 {#   Basic auth: the route's own Middleware (middleware.yaml.j2), <namespace>-<name>@kubernetescrd #}
 {%   set _ = middlewares.append(k8s_route_namespace ~ '-' ~ route.name ~ '-basic-auth@kubernetescrd') %}

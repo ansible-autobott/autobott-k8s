@@ -123,6 +123,31 @@ PostgreSQL helper names it `zitadel`, so it starts on a new, empty database and 
   which takes its grants away, then `DROP ROLE "db-operator"`; and delete the Secret `db-operator-login` next to the
   server.
 
+## VectorChord
+
+Some apps need the `vchord` extension (VectorChord, vector search): immich. CNPG's standard image doesn't ship it.
+The cluster setting `k8s.postgres.vectorchord: true` (default `false`) loads it:
+
+- **From an image of its own, not another PostgreSQL image:** the role adds `vchord` to the Cluster's
+  `postgresql.extensions`, with the image `vectorchord_image` (`ghcr.io/tensorchord/vchord-scratch`, a scratch image
+  with only the library and the SQL files). CNPG mounts it into the pod as an image volume and adds its directories to
+  `extension_control_path` and `dynamic_library_path` (PostgreSQL 18). The server keeps its own image. Tensorchord's
+  full images (`cloudnative-vectorchord`) are built on Debian bookworm: switching an existing cluster from trixie to
+  them would change glibc, and with it the collation order of the text indexes.
+- **Preloaded:** `shared_preload_libraries: [vchord]`, as vchord requires. Switching the setting restarts
+  PostgreSQL, and with it every app's connections.
+- **Its tag names the major version** (`pg18-v1.1.1`): the role fails when it doesn't match `version`'s.
+- **In an app's database:** the app role asks the PostgreSQL helper for it (`k8s_postgres_extensions`, e.g.
+  `[vector, vchord, cube, earthdistance]`). CNPG creates the extensions there as the superuser (the `Database`
+  object's `extensions`), because an app's login can't. The helper fails when an app asks for `vchord` while the
+  setting is off.
+- **A new VectorChord version:** a new `vectorchord_image` restarts PostgreSQL on the new library. Each database that
+  has the extension then needs, as the superuser (`kubectl exec -n postgres -it postgres-1 -c postgres -- psql -d
+  <database>`): `ALTER EXTENSION vchord UPDATE;` and the app's own reindex (immich: `REINDEX INDEX face_index;
+  REINDEX INDEX clip_index;`).
+- **Needs Kubernetes' ImageVolume feature** and a container runtime that supports it (k3s 1.35). Turning the setting
+  off while an app's database still has the extension leaves that app without its vector search.
+
 ## Configuration Reference
 
 | Setting (`k8s_postgres.*`) | Default | Purpose |
@@ -132,6 +157,7 @@ PostgreSQL helper names it `zitadel`, so it starts on a new, empty database and 
 | `uid`, `gid` | `26`, `26` | user and group of PostgreSQL, owner of `data_dir` |
 | `data_dir` | `/var/lib/autobott-k8s/postgres` | PostgreSQL's data (the claim `<cluster>-1`) |
 | `parameters` | `{}` | postgresql.conf settings, e.g. `max_connections: 200` |
+| `vectorchord_image` | `ghcr.io/tensorchord/vchord-scratch:pg18-v1.1.1` | the VectorChord extension's image, with `k8s.postgres.vectorchord: true` |
 | `resources` | 50m / 256Mi, 1Gi limit | of the PostgreSQL container |
 
 The namespace and the server's name are the cluster settings `k8s.postgres.namespace` and `k8s.postgres.cluster`

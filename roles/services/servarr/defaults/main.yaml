@@ -68,6 +68,28 @@ k8s_servarr_defaults:
   #                             (setgid). Otherwise it must exist. An existing directory is never changed.
   volumes: []
 
+  # After the Deployments, the role connects the present apps over their APIs, with the API keys it reads from their
+  # config.xml. An entry is matched by name: a missing one is added, one that differs is updated. Skipped in check
+  # mode. See About.md.
+  post_setup:
+    # With prowlarr present: every present *arr in prowlarr's Applications (Settings → Apps, named Sonarr, ...), so
+    # prowlarr pushes its indexers to them. An absent app's entry is deleted. false: prowlarr's Applications stay
+    # as they are.
+    prowlarr:
+      enabled: true
+    # Transmission as a download client (named Transmission) of every present *arr but prowlarr, with the RPC login.
+    # The *arrs' pods carry the label autobott-k8s/transmission-client, which lets them reach transmission's RPC.
+    transmission:
+      enabled: false
+      # transmission's Service: <service>.<namespace>
+      host: transmission.transmission
+      port: 9091
+      url_base: /transmission/
+      # transmission's RPC login (k8s_transmission.rpc). The password is required with enabled: set it in the
+      # inventory secrets, from the same secret as k8s_transmission.rpc.password.
+      username: transmission
+      password: ""
+
   apps:
     sonarr:
       # present or absent: absent deletes the app, its config directory stays on the host

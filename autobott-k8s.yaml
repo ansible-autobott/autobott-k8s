@@ -93,14 +93,31 @@
     - foundation/zitadel
 
     # ===============  Services: media  =============== #
-    # the apps that find and download media, and the library people watch
-    - services/servarr
+    # the apps that find and download media, and the library people watch. transmission before servarr: servarr's
+    # post setup adds it to the *arrs as their download client
     - services/transmission
+    - services/servarr
     - services/jellyfin
 
     # ===============  Services: hosting  =============== #
     # shared hosting: one namespace per tenant, each with its site, host folder, databases and routes
     - services/vhosts
+
+    # ===============  Services: web apps  =============== #
+    # music server (SQLite)
+    - services/aether
+    # personal landing page: a placeholder until its image is published
+    - services/dashi
+    # wiki, on the shared PostgreSQL
+    - services/docmost
+    # personal finance: a placeholder until its image is published
+    - services/etnafinance
+    # photos and videos, on the shared PostgreSQL with VectorChord (k8s.postgres.vectorchord)
+    - services/immich
+
+    # ===============  Services: games  =============== #
+    # Minecraft Java server, on a port of the node of its own (a LoadBalancer Service, published by k3s's ServiceLB)
+    - services/minecraft
 
     # ===============  Services: front page  =============== #
     # the cluster's front page, with links to the apps: it reads them from the Ingresses of the cluster labelled

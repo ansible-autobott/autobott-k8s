@@ -20,4 +20,12 @@ spec:
   name: {{ login.login }}
   owner: {{ login.login }}
   databaseReclaimPolicy: retain
+{% if k8s_postgres_extensions %}
+  # Created by CloudNativePG as the superuser, for the extensions the login may not create itself (k8s_postgres_extensions)
+  extensions:
+{%   for extension in k8s_postgres_extensions %}
+    - name: {{ extension }}
+      ensure: present
+{%   endfor %}
+{% endif %}
 {% endfor %}
