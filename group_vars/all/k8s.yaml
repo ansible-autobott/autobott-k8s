@@ -29,6 +29,9 @@ k8s_defaults:
     namespace: kube-system
     pod_labels:
       app.kubernetes.io/name: traefik
+    # The name of the controller pods' container port that serves Prometheus metrics (services/monitoring scrapes it
+    # for the request traffic). k3s's Traefik serves them on its port "metrics". Empty: not scraped.
+    metrics_port: metrics
     # The port browsers reach the ingress controller's HTTPS on: the apps that build their own URLs (Zitadel) or link
     # to the others (samplecontent) use it, and leave it out of the URLs when it is 443. Set it when the cluster's
     # HTTPS port differs, e.g. 8446 on autobott's k3s vagrant VM.

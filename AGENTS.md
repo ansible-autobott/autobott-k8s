@@ -98,7 +98,9 @@ single sign-on). The order:
    namespace per tenant (claimed for `vhosts`), each with its site, host folder, databases and routes;
    `services/aether`, `services/docmost`, `services/immich` (on the shared PostgreSQL with VectorChord,
    `k8s.postgres.vectorchord`), `services/dashi` and `services/etnafinance` (placeholders until their images are
-   published), `services/minecraft` (a TCP game server on a LoadBalancer Service, no route)
+   published), `services/minecraft` (a TCP game server on a LoadBalancer Service, no route), `services/monitoring`
+   (Prometheus, Alertmanager, Grafana behind the sign-on, kube-state-metrics; it owns two ClusterRoles and their
+   bindings, and scrapes the ingress controller on `k8s.ingress.metrics_port`)
 4. **front page** — `services/samplecontent`, last: it lists the Ingresses of the cluster labelled
    `autobott-k8s/link`, so it runs after every role that applies routes
 
@@ -154,7 +156,8 @@ roles/
                  # jellyfin, vhosts (shared hosting: one namespace per tenant, with its PHP or static site,
                  # databases and routes), aether (music, SQLite), docmost (wiki), immich (photos), dashi and
                  # etnafinance (placeholders until their images are published), minecraft (game server, TCP on a
-                 # LoadBalancer Service), samplecontent (the cluster's front page, with links to the apps; the
+                 # LoadBalancer Service), monitoring (Prometheus, Alertmanager, Grafana: the node, the pods and
+                 # the request traffic), samplecontent (the cluster's front page, with links to the apps; the
                  # template for new app roles)
 ```
 

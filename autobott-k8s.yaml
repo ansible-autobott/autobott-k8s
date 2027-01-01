@@ -119,6 +119,11 @@
     # Minecraft Java server, on a port of the node of its own (a LoadBalancer Service, published by k3s's ServiceLB)
     - services/minecraft
 
+    # ===============  Services: monitoring  =============== #
+    # Prometheus, Alertmanager and Grafana: the node (from the kubelet), the pods (kube-state-metrics) and the request
+    # traffic (the ingress controller), Grafana behind the single sign-on
+    - services/monitoring
+
     # ===============  Services: front page  =============== #
     # the cluster's front page, with links to the apps: it reads them from the Ingresses of the cluster labelled
     # autobott-k8s/link, so it runs last, after every role that applies routes
