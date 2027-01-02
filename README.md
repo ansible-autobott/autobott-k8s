@@ -1,4 +1,10 @@
 # AutoBott K8s
+
+> [!WARNING]
+> **Deprecated.** This repository is no longer maintained. Its work continues in AutoBott itself, on the
+> [`v0.3.0` branch](https://github.com/ansible-autobott/autobott/tree/v0.3.0). Use that instead; this repo is kept
+> for reference only.
+
 Ansible playbooks to deploy self-hosted apps to Kubernetes, on the hosts managed by
 [AutoBott](https://github.com/ansible-autobott/autobott).
 
